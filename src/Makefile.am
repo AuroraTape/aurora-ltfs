@@ -36,7 +36,7 @@
 PLAT_DRV =
 
 if PLATFORM_LINUX
-PLAT_DRV += tape_drivers/linux/sg
+PLAT_DRV += tape_drivers/linux/sg changer_drivers/linux/sg
 endif
 
 if PLATFORM_MAC
@@ -86,6 +86,8 @@ noinst_HEADERS = \
 	libltfs/arch/filename_handling.h \
 	libltfs/arch/uuid_internal.h \
 	libltfs/arch/version.h \
+	changer_drivers/smc.h \
+	changer_drivers/smc_op_codes.h \
 	changer_drivers/smc_sense.h
 
 nobase_pkginclude_HEADERS = \

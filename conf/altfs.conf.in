@@ -15,6 +15,7 @@ plugin tape itdtimg __LIBDIR__/altfs/libtape-itdtimg.so
 
 # Medium changer plugins
 # Syntax: plugin changer PLUGIN-NAME PLUGIN-PATH
+__PLATFORM_CHANGERS__
 plugin changer file __LIBDIR__/altfs/libchanger-file.so
 
 # I/O scheduler plugins

@@ -1,0 +1,57 @@
+//
+//
+//  AA_Copyright_BEGIN
+//
+//
+//  Copyright 2026,      Aurora Tape Project contributors. All rights reserved.
+//
+//  Redistribution and use in source and binary forms, with or without
+//   modification, are permitted provided that the following conditions
+//  are met:
+//  1. Redistributions of source code must retain the above copyright
+//     notice, this list of conditions and the following disclaimer.
+//  2. Redistributions in binary form must reproduce the above copyright
+//     notice, this list of conditions and the following disclaimer in the
+//  documentation and/or other materials provided with the distribution.
+//  3. Neither the name of the copyright holder nor the names of its
+//     contributors may be used to endorse or promote products derived from
+//     this software without specific prior written permission.
+//
+//  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS ``AS IS''
+//  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+//  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+//  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+//  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+//  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+//  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+//  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+//  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+//  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+//  POSSIBILITY OF SUCH DAMAGE.
+//
+//
+//  AA_Copyright_END
+//
+
+// Messages for the medium changer plugin over the Linux sg driver.
+root:table {
+	messages:table {
+		prefix:string { "ACG" }
+
+		ACG0001I:string { "Opening a medium changer (%s)" }
+		ACG0002E:string { "Cannot open the medium changer %s (errno %d)" }
+		ACG0003I:string { "Medium changer %s: %s %s serial %s, %u transport, %u storage, %u import/export, %u drive elements" }
+		ACG0004D:string { "%s (0x%02x) failed (%d)" }
+		ACG0005I:string { "Sense %06x on %s: %s" }
+		ACG0006I:string { "No medium changer with serial %s is reachable" }
+		ACG0007I:string { "Lost the path %s to the medium changer %s, looking for another path" }
+		ACG0008I:string { "Reconnected to the medium changer %s through %s" }
+		ACG0009E:string { "No path to the medium changer %s is reachable" }
+		ACG0010I:string { "Unexpected host status (%u) or driver status (%u)" }
+		ACG0011I:string { "Cannot scan /dev for medium changers (errno %d)" }
+		ACG0012I:string { "%s does not accept %s, using %s instead" }
+		ACG0013I:string { "sg medium changer plugin options:\n    (none; the changer is named by its serial number or /dev/sgN)\n" }
+		ACG0014E:string { "Unexpected SCSI status (0x%02x)" }
+		ACG0015D:string { "%s is not a medium changer (peripheral type 0x%02x), skipped" }
+	}
+}

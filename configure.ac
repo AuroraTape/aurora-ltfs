@@ -262,13 +262,17 @@ if test -z "$DEFAULT_KMI" ; then
 fi
 
 if test -z "$DEFAULT_CHANGER" ; then
-    DEFAULT_CHANGER=file
+    if test "x${host_linux}" = "xyes" ; then
+        DEFAULT_CHANGER=sg
+    else
+        DEFAULT_CHANGER=file
+    fi
 fi
 
 AC_ARG_VAR([DEFAULT_TAPE], [default tape device plugin, e.g. sg])
 AC_ARG_VAR([DEFAULT_IOSCHED], [default I/O scheduler plugin, e.g. unified])
 AC_ARG_VAR([DEFAULT_KMI], [default key manager interface plugin, e.g. none])
-AC_ARG_VAR([DEFAULT_CHANGER], [default medium changer plugin, e.g. file])
+AC_ARG_VAR([DEFAULT_CHANGER], [default medium changer plugin, e.g. sg])
 
 dnl
 dnl Check for pkg-config
@@ -634,6 +638,7 @@ AC_CONFIG_FILES([
     src/tape_drivers/freebsd/cam/Makefile
     src/tape_drivers/netbsd/scsipi-ibmtape/Makefile
     src/changer_drivers/generic/file/Makefile
+    src/changer_drivers/linux/sg/Makefile
     src/iosched/Makefile
     src/kmi/Makefile
     src/cmd/altfs/Makefile

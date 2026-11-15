@@ -49,7 +49,7 @@ root:table {
 		ACH0009E:string { "Invalid element type %s (transport, storage, ie, drive or any)" }
 		ACH0010I:string { "Usage: %s [options] <command> [arguments]\n"
 			"Options:\n"
-			"    -d, --device=<name>       Medium changer; for the file plugin a library directory\n"
+			"    -d, --device=<name>       Medium changer: serial number or /dev/sgN (sg), library directory (file)\n"
 			"    -e, --backend=<name>      Medium changer plugin (default: the default changer of altfs.conf)\n"
 			"    -i, --config=<file>       Configuration file (default: altfs.conf)\n"
 			"    -o <option>               Option passed to the plugin\n"

@@ -30,7 +30,7 @@ has changed and does not repeat a move whose outcome is unknown.
 
 | Option | Meaning |
 |:-------|:--------|
-| `-d, --device=<name>` | The changer. For the `file` plugin, a library directory, or the name or serial number of a library directory under `$ALTFS_FILE_CHANGER_ROOT` |
+| `-d, --device=<name>` | The changer. For the `sg` plugin (Linux), the serial number of the changer or a `/dev/sg` device; for the `file` plugin, a library directory, or the name or serial number of a library directory under `$ALTFS_FILE_CHANGER_ROOT` |
 | `-e, --backend=<name>` | Changer plugin (default: `default changer` of the configuration file) |
 | `-i, --config=<file>` | Configuration file |
 | `-o <option>` | Option for the plugin; `help` lists them |
