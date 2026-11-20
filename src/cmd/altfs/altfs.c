@@ -105,6 +105,9 @@ static struct fuse_opt ltfs_options[] = {
 	LTFS_OPT("atime",                  atime, 1),
 	LTFS_OPT("noatime",                atime, 0),
 	LTFS_OPT("tape_backend=%s",        tape_backend_name, 0),
+	LTFS_OPT("changer=%s",             changer, 0),
+	LTFS_OPT("changer_backend=%s",     changer_backend_name, 0),
+	LTFS_OPT("drives=%s",              drives, 0),
 	LTFS_OPT("iosched_backend=%s",     iosched_backend_name, 0),
 	LTFS_OPT("kmi_backend=%s",         kmi_backend_name, 0),
 	LTFS_OPT("umask=%s",               force_umask, 0),
@@ -178,6 +181,9 @@ void single_drive_advanced_usage(const char *default_device, const char *default
 	ltfsresult(AFS0128I);                              /* -o symlink_type=type */
 	ltfsresult(AFS0127I);                              /* -o capture_index */
 	ltfsresult(AFS0163I);                              /* -o index_cache_dir */
+	ltfsresult(AFS0168I);                              /* -o changer */
+	ltfsresult(AFS0171I);                              /* -o changer_backend */
+	ltfsresult(AFS0172I);                              /* -o drives */
 	ltfsresult(AFS0129I);                              /* -o scsi_append_only_mode=<on|off> */
 	ltfsresult(AFS0103I);                              /* -V, --version */
 	ltfsresult(AFS0104I);                              /* -h, --help */
@@ -1036,7 +1042,7 @@ int main(int argc, char **argv)
 	}
 
 	/* Make sure we have a device name */
-	if (! priv->devname && ! priv->index_only) {
+	if (! priv->devname && ! priv->index_only && ! priv->changer) {
 		priv->devname = ltfs_default_device_name(priv->tape_plugin.ops);
 		if (! priv->devname) {
 			/* The backend \'%s\' does not have a default device */
@@ -1057,7 +1063,10 @@ int main(int argc, char **argv)
 		ltfsmsg(AFS0089E);
 		return 1;
 	}
-	ret = single_drive_main(&args, priv);
+	if (priv->changer)
+		ret = library_main(&args, priv);
+	else
+		ret = single_drive_main(&args, priv);
 
 	/* Unload plugins */
 	plugin_unload(&priv->iosched_plugin);

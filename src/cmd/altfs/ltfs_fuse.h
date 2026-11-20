@@ -104,6 +104,9 @@ struct ltfs_fuse_data {
 	const char *iosched_backend_name; /**< Name or path to the I/O scheduler backend library */
 	const char *dcache_backend_name;  /**< Name or path to the dentry cache library */
 	const char *kmi_backend_name;     /**< Name or path to the key manager interface backend library */
+	const char *changer;              /**< Medium changer of the library to mount (-o changer) */
+	const char *changer_backend_name; /**< Name or path to the medium changer backend library */
+	const char *drives;               /**< Drives a library mount uses, serial numbers apart by ':' (-o drives) */
 
 	const char *config_file;       /**< Path to ltfs.conf */
 	const char *work_directory;    /**< The directory where LTFS will put its temporary files */
@@ -214,5 +217,7 @@ struct file_info {
  * Actually used in libltfs for handling periodic sync
 #define REQ_SYNC        fffe
 */
+
+int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv);
 
 #endif /* __ltfs_fuse_h__ */

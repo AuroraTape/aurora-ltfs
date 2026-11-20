@@ -260,5 +260,14 @@ root:table {
 		AFS0161D:string { "Refused to write \'%s\': the file is read-only" }
 		AFS0162E:string { "The index_cache_dir option cannot be used with the capture_index option" }
 		AFS0163I:string { "    -o index_cache_dir=<dir>  Keep a copy of the latest index in the directory and mount from it when the tape was not written since" }
+		AFS0164E:string { "Cannot load the medium changer backend \'%s\' (%d)" }
+		AFS0165E:string { "No medium changer backend is known: give -o changer_backend=<name>, or set \'default changer\' in the configuration file" }
+		AFS0166E:string { "Cannot open the medium changer \'%s\' (%d)" }
+		AFS0167I:string { "Mounting the library of the medium changer %s %s (serial number %s): %zu drives, %zu cartridges" }
+		AFS0168I:string { "    -o changer=<name>         Mount a tape library instead of one tape: the medium changer to open (device name or serial number)" }
+		AFS0169E:string { "Cannot parse the options of the medium changer backend (%d)" }
+		AFS0170W:string { "Cannot start the thread that watches the medium changer for changes (%d). The inventory will not follow what is done at the panel" }
+		AFS0171I:string { "    -o changer_backend=<name> Medium changer backend to use with -o changer (default: the one of the configuration file)" }
+		AFS0172I:string { "    -o drives=<serial>[:<serial>...]  Drives of the library that this mount uses, with -o changer (default: none)" }
 	}
 }
