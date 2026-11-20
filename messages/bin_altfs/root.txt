@@ -269,5 +269,10 @@ root:table {
 		AFS0170W:string { "Cannot start the thread that watches the medium changer for changes (%d). The inventory will not follow what is done at the panel" }
 		AFS0171I:string { "    -o changer_backend=<name> Medium changer backend to use with -o changer (default: the one of the configuration file)" }
 		AFS0172I:string { "    -o drives=<serial>[:<serial>...]  Drives of the library that this mount uses, with -o changer (default: none)" }
+		AFS0173I:string { "Drive %s is used by this mount (device %s)" }
+		AFS0174W:string { "Cannot use the drive %s (%d). It stays excluded" }
+		AFS0175I:string { "Drive %s is no longer used by this mount" }
+		AFS0176W:string { "Drive %s is named in -o drives, but the library has no such drive" }
+		AFS0177E:string { "Cannot start a thread for the operation \'%s\' on the drive %s (%d)" }
 	}
 }

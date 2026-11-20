@@ -8,7 +8,12 @@ library, on the file medium changer.
     excluded/tapes/, excluded/drives/     what the mount does not use
 
 A read returns ``key=value`` lines for one object and one line per object for a list.
-Nothing is written to them yet.
+
+An operation is a rename. It returns when the request is accepted; the object moves when
+the operation has ended well, and its text tells how the last one ended:
+
+    mv excluded/drives/<serial> drives/     use the drive (open and reserve it)
+    mv drives/<serial> excluded/drives/     stop using it
 """
 
 import errno
@@ -55,7 +60,7 @@ class Mount:
         self.mnt.mkdir()
 
     def mount(self, *opts):
-        cmd = ["altfs", "-o", f"changer={self.lib.dir}", "-o", "changer_backend=file"]
+        cmd = ["altfs", "-o", f"changer={self.lib.dir}", "-o", "changer_backend=file", "-o", "tape_backend=file"]
         for opt in opts:
             cmd += ["-o", opt]
         return subprocess.run(cmd + [str(self.mnt)], capture_output=True, text=True)
@@ -69,10 +74,10 @@ class Mount:
 def library(tmp_path):
     mounts = []
 
-    def make(drives="DRV001", **kwargs):
+    def make(drives="DRV001", opts=(), **kwargs):
         m = Mount(tmp_path, **kwargs)
         mounts.append(m)
-        r = m.mount(*([f"drives={drives}"] if drives else []))
+        r = m.mount(*([f"drives={drives}"] if drives else []), *opts)
         assert r.returncode == 0, r.stderr[-2000:]
         return m
 
@@ -134,8 +139,10 @@ def test_tape_reads_the_same_under_each_of_its_names(library):
 def test_drives_the_mount_uses_and_those_it_does_not(library):
     m = library(drives="DRV002", cartridges={D1: "AAA001L5", D2: "AAA002L5"})
     (drive,) = read(m.mnt / "drives" / "DRV002" / "status")
+    assert drive.pop("last_finished")
     assert drive == {"serial": "DRV002", "address": str(D2), "used": "yes", "tape": "AAA002L5",
-                     "accessible": "yes", "exception": ""}
+                     "accessible": "yes", "exception": "", "device": str(m.lib.drive_files[1]),
+                     "job": "", "last_job": "use", "last_result": "0"}
     (drive,) = read(m.mnt / "excluded" / "drives" / "DRV001")
     assert drive["used"] == "no" and drive["tape"] == "AAA001L5"
     assert not (m.mnt / "drives" / "DRV001").exists()
@@ -205,6 +212,121 @@ def test_inventory_follows_a_change_at_the_panel(library):
     (tape,) = read(m.mnt / "tapes" / "AAA009L5")
     assert tape["address"] == str(S2)
     assert len(read_list(m.mnt / "tapes" / "list")) == 2
+
+
+def _wait(predicate, timeout=10):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
+def _mv(src, dst):
+    return subprocess.run(["mv", str(src), str(dst)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+
+def test_drive_is_used_and_excluded_with_mv(library):
+    m = library(cartridges={D2: "AAA002L5"})
+    used, excluded = m.mnt / "drives", m.mnt / "excluded" / "drives"
+    (before,) = read(excluded / "DRV002")
+    assert before["used"] == "no" and before["device"] == "" and before["last_job"] == ""
+
+    assert _mv(excluded / "DRV002", str(used) + "/").returncode == 0
+    assert _wait(lambda: (used / "DRV002").is_dir())
+    assert sorted(os.listdir(used)) == ["DRV001", "DRV002", "list"]
+    assert sorted(os.listdir(excluded)) == ["list"]
+    (status,) = read(used / "DRV002" / "status")
+    assert status["used"] == "yes" and status["job"] == ""
+    assert status["last_job"] == "use" and status["last_result"] == "0" and status["last_finished"]
+    assert status["device"] == str(m.lib.drive_files[1])
+    # The cartridge that was in the drive is where it was, and shows in the drive now
+    assert sorted(os.listdir(used / "DRV002")) == ["AAA002L5", "status"]
+    assert m.lib.content(D2) == "AAA002L5"
+
+    assert _mv(used / "DRV002", str(excluded) + "/").returncode == 0
+    assert _wait(lambda: (excluded / "DRV002").is_file())
+    assert sorted(os.listdir(used)) == ["DRV001", "list"]
+    (after,) = read(excluded / "DRV002")
+    assert after["used"] == "no" and after["device"] == ""
+    assert after["last_job"] == "exclude" and after["last_result"] == "0"
+    assert m.lib.content(D2) == "AAA002L5"
+
+    # And once more: the drive can be taken again
+    os.rename(excluded / "DRV002", used / "DRV002")
+    assert _wait(lambda: (used / "DRV002").is_dir())
+
+
+def test_drive_that_cannot_be_opened_stays_excluded(library):
+    if os.geteuid() == 0:
+        pytest.skip("root opens the drive file whatever its mode is")
+    m = library()
+    used, excluded = m.mnt / "drives", m.mnt / "excluded" / "drives"
+    os.chmod(m.lib.drive_files[1], 0o444)
+    # The request is accepted; the failure is in the text of the drive
+    os.rename(excluded / "DRV002", used / "DRV002")
+    assert _wait(lambda: read(excluded / "DRV002")[0]["last_job"] == "use")
+    (status,) = read(excluded / "DRV002")
+    assert status["used"] == "no" and status["job"] == "" and int(status["last_result"]) > 0
+    assert not (used / "DRV002").exists()
+
+    os.chmod(m.lib.drive_files[1], 0o644)
+    os.rename(excluded / "DRV002", used / "DRV002")
+    assert _wait(lambda: (used / "DRV002").is_dir())
+    assert read(used / "DRV002" / "status")[0]["last_result"] == "0"
+
+
+def test_renames_that_are_no_operation(library):
+    m = library()
+    used, excluded = m.mnt / "drives", m.mnt / "excluded" / "drives"
+
+    def refused(src, dst, *errnos):
+        with pytest.raises(OSError) as e:
+            os.rename(src, dst)
+        assert e.value.errno in errnos, e.value
+
+    refused(excluded / "DRV002", used / "DRV009", errno.EINVAL)        # a drive has one name
+    refused(used / "DRV001", excluded / "DRV009", errno.EINVAL)
+    refused(excluded / "DRV009", used / "DRV009", errno.ENOENT)
+    refused(used / "DRV002", excluded / "DRV002", errno.ENOENT)        # not used
+    refused(excluded / "DRV002", m.mnt / "DRV002", errno.EPERM)
+    refused(used / "list", excluded / "list", errno.EPERM)
+    refused(m.mnt / "tapes", m.mnt / "tapes2", errno.EPERM)
+    assert sorted(os.listdir(used)) == ["DRV001", "list"]
+    assert sorted(os.listdir(excluded)) == ["DRV002", "list"]
+
+
+def test_drive_named_at_the_mount_that_is_not_there_or_cannot_be_opened(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root opens the drive file whatever its mode is")
+    m = Mount(tmp_path)
+    os.chmod(m.lib.drive_files[1], 0o444)
+    r = m.mount("drives=DRV001:DRV002:DRV009")
+    try:
+        assert r.returncode == 0, r.stderr[-2000:]
+        assert "AFS0173I" in r.stderr and "AFS0174W" in r.stderr and "AFS0176W" in r.stderr
+        assert sorted(os.listdir(m.mnt / "drives")) == ["DRV001", "list"]
+        (status,) = read(m.mnt / "excluded" / "drives" / "DRV002")
+        assert status["last_job"] == "use" and int(status["last_result"]) > 0
+    finally:
+        m.umount()
+
+
+@pytest.mark.parametrize("drives", ["", "DRV001"])
+def test_option_of_the_tape_backend_with_and_without_a_drive(library, drives):
+    # The option is the tape backend's, and FUSE must not see it: also when no drive is open
+    m = library(drives=drives, opts=("strict_drive",))
+    assert sorted(os.listdir(m.mnt / "drives")) == ([drives] if drives else []) + ["list"]
+    os.rename(m.mnt / "excluded" / "drives" / "DRV002", m.mnt / "drives" / "DRV002")
+    assert _wait(lambda: (m.mnt / "drives" / "DRV002").is_dir())
+
+
+def test_unmount_closes_the_drives(library, tmp_path):
+    m = library("DRV001:DRV002")
+    pid = subprocess.run(["pgrep", "-x", "altfs", "-n"], capture_output=True, text=True).stdout.strip()
+    m.umount()
+    assert _wait(lambda: not pid or not os.path.exists(f"/proc/{pid}"))
 
 
 def test_mount_fails_without_a_changer_to_open(tmp_path):

@@ -59,8 +59,14 @@
 **                  a command to the changer, and nothing but an explicit operation moves a
 **                  cartridge.
 **
-**                  This file has the read side only. The operations and the volumes of the
-**                  mounted tapes come on top.
+**                  An operation is a rename. The call checks the request and returns; the
+**                  work is done by a thread of its own, and how it ended is read from the
+**                  object:
+**
+**                    mv excluded/drives/<serial> drives/     use the drive: open and reserve it
+**                    mv drives/<serial> excluded/drives/     stop using it: release and close it
+**
+**                  The moves of the cartridges and the volumes of the mounted tapes come on top.
 **
 *************************************************************************************
 */
@@ -75,9 +81,11 @@
 #include <pthread.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <limits.h>
 
 #include "ltfs_fuse.h"
 #include "libltfs/ltfs.h"
+#include "libltfs/tape.h"
 #include "libltfs/plugin.h"
 #include "libltfs/config_file.h"
 #include "libaltfschanger/changer.h"
@@ -122,12 +130,45 @@ struct where {
 	char tape[CHANGER_VOLTAG_MAX + 16];     /* <BARCODE> or unlabeled<n> of the path, if it has one */
 };
 
+/* The operations on a drive */
+enum job {
+	JOB_NONE,
+	JOB_USE,        /* open and reserve the drive */
+	JOB_EXCLUDE,    /* release and close it */
+};
+
+static const char *job_name(enum job job)
+{
+	switch (job) {
+		case JOB_USE:     return "use";
+		case JOB_EXCLUDE: return "exclude";
+		default:          return "";
+	}
+}
+
+/* A drive this mount uses, or was asked to use */
+struct drive {
+	struct drive *next;
+	char serial[TAPE_SERIAL_LEN_MAX + 1];
+	bool used;                /* open and reserved by this mount */
+	enum job job;             /* the operation that runs on the drive */
+	enum job last_job;        /* the operation that ended last */
+	int last_result;          /* 0, or the LTFS error code of last_job */
+	struct ltfs_timespec last_finished;
+	char *devname;            /* what the tape backend opened */
+	struct ltfs_volume *vol;  /* holds the open device */
+};
+
+
 static struct {
 	struct changer *ch;
 	uid_t owner;
 	gid_t group;
-	char **drives;            /* serial numbers of the drives this mount uses (-o drives) */
-	size_t n_drives;
+	struct tape_ops *tape_ops;
+	struct fuse_args tape_args;   /* the options as given, for the tape backend of each drive */
+	struct drive *drives;         /* under lock */
+	unsigned jobs;                /* operations that run now, under lock */
+	pthread_cond_t job_cond;      /* an operation ended */
 
 	pthread_t attention_thread;
 	bool attention_running;
@@ -137,6 +178,7 @@ static struct {
 } lib = {
 	.lock = PTHREAD_MUTEX_INITIALIZER,
 	.cond = PTHREAD_COND_INITIALIZER,
+	.job_cond = PTHREAD_COND_INITIALIZER,
 };
 
 /* The text of one read, made when the file is opened */
@@ -195,15 +237,207 @@ static const char *where_name(enum changer_element_type type)
 	}
 }
 
+/* The record of a drive. Call with the lock held. */
+static struct drive *drive_record(const char *serial, bool create)
+{
+	struct drive *d;
+
+	for (d = lib.drives; d; d = d->next)
+		if (! strcmp(d->serial, serial))
+			return d;
+	if (! create || strlen(serial) >= sizeof(d->serial))
+		return NULL;
+	d = calloc(1, sizeof(*d));
+	if (! d)
+		return NULL;
+	strcpy(d->serial, serial);
+	d->next = lib.drives;
+	lib.drives = d;
+	return d;
+}
+
+/* A copy of the record to make text from. false when the drive was never touched. */
+static bool drive_snapshot(const char *serial, struct drive *out, char *devname, size_t size)
+{
+	struct drive *d;
+
+	memset(out, 0, sizeof(*out));
+	devname[0] = '\0';
+	pthread_mutex_lock(&lib.lock);
+	d = drive_record(serial, false);
+	if (d) {
+		*out = *d;
+		if (d->used && d->devname)
+			snprintf(devname, size, "%s", d->devname);
+	}
+	pthread_mutex_unlock(&lib.lock);
+	out->next = NULL;
+	out->devname = NULL;
+	out->vol = NULL;
+	return d != NULL;
+}
+
 /* Does this mount use the drive? */
 static bool drive_is_used(const char *serial)
 {
-	size_t i;
+	struct drive *d;
+	bool used;
 
-	for (i = 0; i < lib.n_drives; i++)
-		if (! strcmp(lib.drives[i], serial))
-			return true;
-	return false;
+	pthread_mutex_lock(&lib.lock);
+	d = drive_record(serial, false);
+	used = d && d->used;
+	pthread_mutex_unlock(&lib.lock);
+	return used;
+}
+
+static int copy_args(const struct fuse_args *from, struct fuse_args *to)
+{
+	int i;
+
+	memset(to, 0, sizeof(*to));
+	for (i = 0; i < from->argc; i++) {
+		if (fuse_opt_add_arg(to, from->argv[i]) < 0) {
+			fuse_opt_free_args(to);
+			return -LTFS_NO_MEMORY;
+		}
+	}
+	return 0;
+}
+
+/*
+ * Open the drive and reserve it. The cartridge that may be in it is not touched.
+ * The caller owns the record: its job is set, or no thread runs yet.
+ */
+static int drive_open(struct drive *d)
+{
+	struct ltfs_volume *vol = NULL;
+	struct tc_drive_info info;
+	struct fuse_args args;
+	char *devname;
+	int ret;
+
+	ret = ltfs_volume_alloc("altfs", &vol);
+	if (ret < 0)
+		goto out;
+	/*
+	 * By serial number, never by a device name: a drive can have more than one path, and
+	 * the tape backend picks one (the HBA and port with the fewest open drives, not
+	 * reserved by another host) and moves to another one when the path is lost.
+	 */
+	ret = ltfs_device_open(d->serial, lib.tape_ops, vol);
+	if (ret < 0)
+		goto out;
+
+	/* Every drive gets the options that were given to the mount */
+	ret = copy_args(&lib.tape_args, &args);
+	if (ret == 0) {
+		ret = ltfs_parse_tape_backend_opts(&args, vol);
+		fuse_opt_free_args(&args);
+	}
+	if (ret < 0) {
+		ltfs_device_close(vol);
+		goto out;
+	}
+
+	/* The path the backend took, for the text of the drive */
+	memset(&info, 0, sizeof(info));
+	if (tape_get_info(vol->device, &info) < 0)
+		info.name[0] = '\0';
+	devname = strdup(info.name);
+
+	pthread_mutex_lock(&lib.lock);
+	free(d->devname);
+	d->devname = devname;
+	d->vol = vol;
+	pthread_mutex_unlock(&lib.lock);
+	ltfsmsg(AFS0173I, d->serial, info.name);
+	return 0;
+
+out:
+	if (vol)
+		ltfs_volume_free(&vol);
+	ltfsmsg(AFS0174W, d->serial, ret);
+	return ret;
+}
+
+/* Release the drive and close it. The cartridge that may be in it stays there. */
+static int drive_close(struct drive *d)
+{
+	struct ltfs_volume *vol;
+
+	pthread_mutex_lock(&lib.lock);
+	vol = d->vol;
+	d->vol = NULL;
+	pthread_mutex_unlock(&lib.lock);
+
+	if (vol) {
+		ltfs_device_close(vol);
+		ltfs_volume_free(&vol);
+		ltfsmsg(AFS0175I, d->serial);
+	}
+	return 0;
+}
+
+static void job_done(struct drive *d, int ret)
+{
+	pthread_mutex_lock(&lib.lock);
+	if (ret == 0)
+		d->used = d->job == JOB_USE;
+	d->last_job = d->job;
+	d->last_result = ret < 0 ? -ret : ret;
+	get_current_timespec(&d->last_finished);
+	d->job = JOB_NONE;
+	lib.jobs--;
+	pthread_cond_broadcast(&lib.job_cond);
+	pthread_mutex_unlock(&lib.lock);
+}
+
+static void *job_main(void *arg)
+{
+	struct drive *d = arg;
+
+	job_done(d, d->job == JOB_USE ? drive_open(d) : drive_close(d));
+	return NULL;
+}
+
+/*
+ * Start an operation on a drive. The checks are made here, and the caller gets their
+ * result; how the operation itself ends is in the text of the drive.
+ * @return 0 or a negative errno
+ */
+static int job_start(const char *serial, enum job job)
+{
+	pthread_attr_t attr;
+	pthread_t thread;
+	struct drive *d;
+	int ret = 0;
+
+	pthread_mutex_lock(&lib.lock);
+	d = drive_record(serial, true);
+	if (! d)
+		ret = -ENOMEM;
+	else if (lib.stop)
+		ret = -ESHUTDOWN;
+	else if (d->job)
+		ret = -EBUSY;
+	else if (d->used == (job == JOB_USE))
+		ret = -ENOENT;
+	if (ret == 0) {
+		pthread_attr_init(&attr);
+		pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+		d->job = job;
+		lib.jobs++;
+		ret = pthread_create(&thread, &attr, job_main, d);
+		pthread_attr_destroy(&attr);
+		if (ret) {
+			ltfsmsg(AFS0177E, job_name(job), serial, ret);
+			d->job = JOB_NONE;
+			lib.jobs--;
+			ret = -EAGAIN;
+		}
+	}
+	pthread_mutex_unlock(&lib.lock);
+	return ret;
 }
 
 /* The number of unlabeled<n>, or -1 when the name is not of that form */
@@ -373,9 +607,22 @@ static const char *drive_of(const struct changer_tape *tape, const struct change
 
 static void text_drive(struct text *t, const struct changer_drive *d)
 {
+	char devname[PATH_MAX];
+	struct drive rec;
+
+	drive_snapshot(d->serial, &rec, devname, sizeof(devname));
 	text_add(t, "serial=%s\n", d->serial);
 	text_add(t, "address=%u\n", d->address);
-	text_add(t, "used=%s\n", drive_is_used(d->serial) ? "yes" : "no");
+	text_add(t, "used=%s\n", rec.used ? "yes" : "no");
+	text_add(t, "device=%s\n", devname);
+	/* The operation that runs now, and how the one before ended (an LTFS error code, 0 is success) */
+	text_add(t, "job=%s\n", job_name(rec.job));
+	text_add(t, "last_job=%s\n", job_name(rec.last_job));
+	if (rec.last_job)
+		text_add(t, "last_result=%d\n", rec.last_result);
+	else
+		text_add(t, "last_result=\n");
+	text_add_time(t, "last_finished", &rec.last_finished);
 	text_add(t, "tape=%s\n", ! d->full ? "" : d->barcode[0] ? d->barcode : UNLABELED);
 	text_add(t, "accessible=%s\n", d->accessible ? "yes" : "no");
 	if (d->exception)
@@ -646,6 +893,28 @@ static int library_open(const char *path, struct fuse_file_info *fi)
 	return 0;
 }
 
+/*
+ * An operation. The names say what is asked for; nothing is renamed. The call returns
+ * when the request is accepted, and the object moves when the operation has ended well.
+ */
+static int library_rename(const char *from, const char *to)
+{
+	struct where f, t;
+
+	resolve(from, &f);
+	resolve(to, &t);
+	if (! node_exists(&f))
+		return -ENOENT;
+	if (! caller_is_admin())
+		return -EACCES;
+
+	if (f.node == NODE_EXCLUDED_DRIVE && t.node == NODE_DRIVE_DIR)
+		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_USE);
+	if (f.node == NODE_DRIVE_DIR && t.node == NODE_EXCLUDED_DRIVE)
+		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_EXCLUDE);
+	return -EPERM;
+}
+
 static int library_read(const char *path, char *buf, size_t size, off_t offset, struct fuse_file_info *fi)
 {
 	struct text *t = (struct text *) (uintptr_t) fi->fh;
@@ -726,11 +995,15 @@ static void library_destroy(void *data)
 {
 	(void) data;
 
+	/* No new operation from here, and those that run are waited for */
+	pthread_mutex_lock(&lib.lock);
+	lib.stop = true;
+	pthread_cond_signal(&lib.cond);
+	while (lib.jobs)
+		pthread_cond_wait(&lib.job_cond, &lib.lock);
+	pthread_mutex_unlock(&lib.lock);
+
 	if (lib.attention_running) {
-		pthread_mutex_lock(&lib.lock);
-		lib.stop = true;
-		pthread_cond_signal(&lib.cond);
-		pthread_mutex_unlock(&lib.lock);
 		pthread_join(lib.attention_thread, NULL);
 		lib.attention_running = false;
 	}
@@ -742,39 +1015,64 @@ static struct fuse_operations library_ops = {
 	.getattr = library_getattr,
 	.readdir = library_readdir,
 	.open    = library_open,
+	.rename  = library_rename,
 	.read    = library_read,
 	.release = library_release,
 	.statfs  = library_statfs,
 };
 
-/* -o drives=<serial>[:<serial>...]: the drives this mount uses */
-static int parse_drives(const char *list)
+/*
+ * -o drives=<serial>[:<serial>...]: the drives this mount uses from the start. A drive
+ * that cannot be opened stays excluded, and the mount goes on without it.
+ */
+static int open_drives(const char *list)
 {
 	char *copy, *save = NULL, *tok;
-	char **drives;
+	struct changer_drive drive;
+	struct drive *d;
+	int ret;
 
 	if (! list || ! list[0])
 		return 0;
 	copy = strdup(list);
-	if (! copy)
-		goto nomem;
+	if (! copy) {
+		ltfsmsg(ALC0002E, "drives");
+		return -LTFS_NO_MEMORY;
+	}
 	for (tok = strtok_r(copy, ":", &save); tok; tok = strtok_r(NULL, ":", &save)) {
-		drives = realloc(lib.drives, (lib.n_drives + 1) * sizeof(char *));
-		if (! drives)
-			goto nomem;
-		lib.drives = drives;
-		lib.drives[lib.n_drives] = strdup(tok);
-		if (! lib.drives[lib.n_drives])
-			goto nomem;
-		lib.n_drives++;
+		if (changer_find_drive(lib.ch, tok, &drive) < 0) {
+			ltfsmsg(AFS0176W, tok);
+			continue;
+		}
+		d = drive_record(tok, true);
+		if (! d) {
+			free(copy);
+			ltfsmsg(ALC0002E, "drives");
+			return -LTFS_NO_MEMORY;
+		}
+		if (d->used)
+			continue;
+		ret = drive_open(d);
+		d->last_job = JOB_USE;
+		d->last_result = -ret;
+		get_current_timespec(&d->last_finished);
+		if (ret == 0)
+			d->used = true;
 	}
 	free(copy);
 	return 0;
+}
 
-nomem:
-	free(copy);
-	ltfsmsg(ALC0002E, "drives");
-	return -LTFS_NO_MEMORY;
+static void close_drives(void)
+{
+	struct drive *d;
+
+	while ((d = lib.drives)) {
+		lib.drives = d->next;
+		drive_close(d);
+		free(d->devname);
+		free(d);
+	}
 }
 
 static int add_arg(struct fuse_args *args, const char *arg)
@@ -853,7 +1151,19 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 
 	lib.owner = getuid();
 	lib.group = getgid();
-	if (parse_drives(priv->drives) < 0)
+	lib.tape_ops = priv->tape_plugin.ops;
+	if (copy_args(args, &lib.tape_args) < 0) {
+		ltfsmsg(ALC0002E, "arguments");
+		goto out_close;
+	}
+	/* Each drive reads the options of the tape backend from the copy when it is opened.
+	 * Here they only leave the arguments, for FUSE knows none of them. */
+	ret = ltfs_parse_library_backend_opts(args, lib.tape_ops);
+	if (ret < 0) {
+		ltfsmsg(AFS0012E);
+		goto out_close;
+	}
+	if (open_drives(priv->drives) < 0)
 		goto out_close;
 
 	/* Every lookup asks this process: what is in the library changes under the kernel */
@@ -866,6 +1176,8 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	rc = fuse_main(args->argc, args->argv, &library_ops, NULL);
 
 out_close:
+	close_drives();
+	fuse_opt_free_args(&lib.tape_args);
 	free(fsname);
 	changer_close(lib.ch);
 	lib.ch = NULL;

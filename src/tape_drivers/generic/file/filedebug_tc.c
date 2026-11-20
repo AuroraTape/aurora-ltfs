@@ -228,9 +228,14 @@ int filedebug_parse_opts(void *device, void *opt_args)
 {
 	struct filedebug_data *state = (struct filedebug_data *) device;
 	struct fuse_args *args = (struct fuse_args *) opt_args;
+	struct filedebug_data nodevice;
 	int ret;
 
-	/* fuse_opt_parse can handle a NULL device parameter just fine */
+	/* Without a device the options only leave the arguments: their values belong to a device */
+	if (! state) {
+		memset(&nodevice, 0, sizeof(nodevice));
+		state = &nodevice;
+	}
 	ret = fuse_opt_parse(args, state, filedebug_opts, null_parser);
 	if (ret < 0)
 		return ret;
@@ -499,6 +504,8 @@ int filedebug_open(const char *name, void **handle)
 		}
 		strcpy(state->dirbase, p);
 		free(tmp);
+		/* The drive file that was opened, also when the device was named by its serial number */
+		snprintf(state->info.name, TAPE_DEVNAME_LEN_MAX + 1, "%s", devname);
 		free(devname);
 		devname= NULL;
 	}
@@ -538,7 +545,8 @@ int filedebug_open(const char *name, void **handle)
 		d_cur++;
 	}
 
-	snprintf(state->info.name, TAPE_DEVNAME_LEN_MAX + 1, "%s", name);
+	if (! state->info.name[0])
+		snprintf(state->info.name, TAPE_DEVNAME_LEN_MAX + 1, "%s", name);
 	snprintf(state->info.vendor, TAPE_VENDOR_NAME_LEN_MAX + 1, "%s", "DUMMY");
 	snprintf(state->info.model, TAPE_MODEL_NAME_LEN_MAX + 1, "%s", state->product_id);
 	snprintf(state->info.serial_number, TAPE_SERIAL_LEN_MAX + 1, "%s", state->serial_number);
@@ -2631,6 +2639,8 @@ int _set_wp(struct filedebug_data *device, uint64_t wp)
  * all the possible valid devices for this backend.
  */
 #define DRIVE_FILE_PREFIX "Drive_"
+/* Set by the file medium changer (FILE_CHANGER_DRIVE_DIR_ENV there) when it opens a library */
+#define FILEDEBUG_DRIVE_DIR_ENV "ALTFS_FILE_DRIVE_DIR"
 
 int filedebug_get_device_list(struct tc_drive_info *buf, int count)
 {
@@ -2646,23 +2656,32 @@ int filedebug_get_device_list(struct tc_drive_info *buf, int count)
 		original_pid = (long)getpid();
 	}
 
-	/* Create a file to indicate current directory of drive link (for tape file backend) */
-	asprintf(&filename, "%s/ltfs%ld", DRIVE_LIST_DIR, original_pid);
-	if (!filename) {
-		ltfsmsg(ALC0002E, "filechanger_data drive file name");
-		return -LTFS_NO_MEMORY;
-	}
-	ltfsmsg(ATF0082I, filename);
-	infile = fopen(filename, "r");
-	if (!infile) {
-		ltfsmsg(ATF0083I, filename);
-		return 0;
+	/* The file medium changer of this process names the directory of its drive files */
+	devdir = getenv(FILEDEBUG_DRIVE_DIR_ENV);
+	if (devdir && devdir[0] && strlen(devdir) < sizeof(line)) {
+		strcpy(line, devdir);
+		devdir = line;
 	} else {
+		/* Else a file tells where the drive files are */
+		asprintf(&filename, "%s/ltfs%ld", DRIVE_LIST_DIR, original_pid);
+		if (!filename) {
+			ltfsmsg(ALC0002E, "filechanger_data drive file name");
+			return -LTFS_NO_MEMORY;
+		}
+		ltfsmsg(ATF0082I, filename);
+		infile = fopen(filename, "r");
+		if (!infile) {
+			ltfsmsg(ATF0083I, filename);
+			free(filename);
+			return 0;
+		}
 		devdir = fgets(line, sizeof(line), infile);
-		if(devdir[strlen(devdir) - 1] == '\n')
-			devdir[strlen(devdir) - 1] = '\0';
 		fclose(infile);
 		free(filename);
+		if (! devdir)
+			return 0;
+		if (devdir[0] && devdir[strlen(devdir) - 1] == '\n')
+			devdir[strlen(devdir) - 1] = '\0';
 	}
 
 	ltfsmsg(ATF0084I, devdir);
@@ -2695,7 +2714,12 @@ int filedebug_get_device_list(struct tc_drive_info *buf, int count)
 				}
 			}
 
-			snprintf(buf[deventries].name, TAPE_DEVNAME_LEN_MAX, "%s/%s", devdir, entry->d_name);
+			if (snprintf(buf[deventries].name, TAPE_DEVNAME_LEN_MAX, "%s/%s", devdir, entry->d_name)
+				>= TAPE_DEVNAME_LEN_MAX) {
+				/* A name that does not fit cannot be opened: leave the drive out */
+				free(tmp);
+				continue;
+			}
 			snprintf(buf[deventries].vendor, TAPE_VENDOR_NAME_LEN_MAX, "DUMMY");
 			snprintf(buf[deventries].model, TAPE_MODEL_NAME_LEN_MAX, "%s", pid);
 			snprintf(buf[deventries].serial_number, TAPE_SERIAL_LEN_MAX, "%s", ser);

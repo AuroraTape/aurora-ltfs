@@ -89,6 +89,7 @@
 #define FILE_CHANGER_SLOTS       "slots"
 #define FILE_CHANGER_IE          "ie"
 #define FILE_CHANGER_DRIVES      "drives"
+#define FILE_CHANGER_DRIVE_DIR_ENV "ALTFS_FILE_DRIVE_DIR"
 #define FILE_CHANGER_CARTRIDGES  "cartridges"
 #define FILE_CHANGER_DRIVE_PREFIX "Drive_"
 #define FILE_CHANGER_DRIVE_LINK  (36)	/* BARCODE_SIZE of the tape file backend: the drive file is exactly this long */
@@ -1034,6 +1035,11 @@ int file_changer_open(const char *devname, void **handle)
 		free(priv);
 		return -EDEV_NO_MEMORY;
 	}
+
+	/* The tape file backend of this process finds the drives of the library by serial
+	 * number in this directory (FILEDEBUG_DRIVE_DIR_ENV there) */
+	_path(conf, sizeof(conf), dir, FILE_CHANGER_DRIVES, NULL);
+	setenv(FILE_CHANGER_DRIVE_DIR_ENV, conf, 1);
 
 	_path(conf, sizeof(conf), dir, FILE_CHANGER_CONF, NULL);
 	_library_identity(dir, &priv->info);
