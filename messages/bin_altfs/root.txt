@@ -274,5 +274,9 @@ root:table {
 		AFS0175I:string { "Drive %s is no longer used by this mount" }
 		AFS0176W:string { "Drive %s is named in -o drives, but the library has no such drive" }
 		AFS0177E:string { "Cannot start a thread for the operation \'%s\' on the drive %s (%d)" }
+		AFS0178I:string { "Cartridge %s is in the drive %s" }
+		AFS0179W:string { "Cannot move the cartridge %s to the drive %s (%d)" }
+		AFS0180I:string { "Cartridge %s is back in storage from the drive %s" }
+		AFS0181W:string { "Cannot return the cartridge %s from the drive %s (%d)" }
 	}
 }

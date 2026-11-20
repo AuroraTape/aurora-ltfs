@@ -14,10 +14,13 @@ the operation has ended well, and its text tells how the last one ended:
 
     mv excluded/drives/<serial> drives/     use the drive (open and reserve it)
     mv drives/<serial> excluded/drives/     stop using it
+    mv tapes/<BARCODE> drives/<serial>/     move the cartridge into the drive
+    mv drives/<serial>/<BARCODE> tapes/     move it back to storage
 """
 
 import errno
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -142,7 +145,7 @@ def test_drives_the_mount_uses_and_those_it_does_not(library):
     assert drive.pop("last_finished")
     assert drive == {"serial": "DRV002", "address": str(D2), "used": "yes", "tape": "AAA002L5",
                      "accessible": "yes", "exception": "", "device": str(m.lib.drive_files[1]),
-                     "job": "", "last_job": "use", "last_result": "0"}
+                     "job": "", "job_tape": "", "last_job": "use", "last_tape": "", "last_result": "0"}
     (drive,) = read(m.mnt / "excluded" / "drives" / "DRV001")
     assert drive["used"] == "no" and drive["tape"] == "AAA001L5"
     assert not (m.mnt / "drives" / "DRV001").exists()
@@ -187,7 +190,7 @@ def test_what_is_not_there_and_what_is_not_allowed(library):
     for missing in ("tapes/ZZZ999L5", "drives/NOPE", "nothing", "tapes/AAA001L5/x", "drives/DRV001/x/y",
                     "excluded/nothing", "ie-slot/AAA001L5"):
         assert not (m.mnt / missing).exists()
-    # No operation is taken yet: nothing can be opened for writing
+    # Nothing can be opened for writing
     for name in ("tapes/list", "tapes/AAA001L5", "drives/DRV001/status", "excluded/drives/DRV002"):
         with pytest.raises(OSError) as e:
             open(m.mnt / name, "w")
@@ -197,7 +200,9 @@ def test_what_is_not_there_and_what_is_not_allowed(library):
     with pytest.raises(OSError):
         os.mkdir(m.mnt / "NEWDIR")
     with pytest.raises(OSError):
-        os.rename(m.mnt / "tapes" / "AAA001L5", m.mnt / "drives" / "DRV001" / "AAA001L5")
+        os.unlink(m.mnt / "tapes" / "AAA001L5")
+    with pytest.raises(OSError):
+        os.rmdir(m.mnt / "drives" / "DRV001")
 
 
 def test_inventory_follows_a_change_at_the_panel(library):
@@ -311,6 +316,107 @@ def test_drive_named_at_the_mount_that_is_not_there_or_cannot_be_opened(tmp_path
         assert status["last_job"] == "use" and int(status["last_result"]) > 0
     finally:
         m.umount()
+
+
+def _done(path, job):
+    """Wait until the last operation on the object is job; its text."""
+    assert _wait(lambda: read(path)[0]["job"] == "" and read(path)[0]["last_job"] == job), read(path)
+    return read(path)[0]
+
+
+def test_cartridge_is_moved_into_a_drive_and_back_with_mv(library):
+    m = library(cartridges={S0: "AAA001L5", S2: "AAA002L5"})
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+
+    assert _mv(tapes / "AAA002L5", str(drive) + "/").returncode == 0
+    tape = _done(tapes / "AAA002L5", "move")
+    assert tape["last_result"] == "0" and tape["last_drive"] == "DRV001"
+    assert tape["where"] == "drive" and tape["drive"] == "DRV001" and tape["home"] == str(S2)
+    assert sorted(os.listdir(drive)) == ["AAA002L5", "status"]
+    # tapes/ is the list of the cartridges, not a place: the name stays
+    assert sorted(os.listdir(tapes)) == ["AAA001L5", "AAA002L5", "list"]
+    assert read(drive / "AAA002L5") == [tape]
+    status = read(drive / "status")[0]
+    assert status["tape"] == "AAA002L5" and status["last_job"] == "move" and status["last_tape"] == "AAA002L5"
+    assert m.lib.content(D1) == "AAA002L5" and m.lib.content(S2) is None
+
+    # The destination of the way back exists, and mv replaces it without a question
+    assert _mv(drive / "AAA002L5", str(tapes) + "/").returncode == 0
+    tape = _done(tapes / "AAA002L5", "return")
+    assert tape["last_result"] == "0" and tape["where"] == "storage" and tape["address"] == str(S2)
+    assert os.listdir(drive) == ["status"]
+    assert m.lib.content(D1) is None and m.lib.content(S2) == "AAA002L5"
+
+    os.rename(tapes / "AAA001L5", drive / "AAA001L5")
+    assert _done(tapes / "AAA001L5", "move")["where"] == "drive"
+
+
+def test_mv_from_a_terminal_does_not_ask(library):
+    if not shutil.which("script"):
+        pytest.skip("script(1) is needed for a terminal")
+    m = library(cartridges={D1: "AAA001L5"})
+    r = subprocess.run(["script", "-qec", f"mv {m.mnt}/drives/DRV001/AAA001L5 {m.mnt}/tapes/", "/dev/null"],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+    assert r.returncode == 0 and r.stdout.strip() == "", r.stdout
+    assert _done(m.mnt / "tapes" / "AAA001L5", "return")["where"] == "storage"
+
+
+def test_cartridge_goes_back_while_its_file_is_open(library):
+    m = library(cartridges={D1: "AAA001L5"})
+    with open(m.mnt / "tapes" / "AAA001L5") as f:
+        os.rename(m.mnt / "drives" / "DRV001" / "AAA001L5", m.mnt / "tapes" / "AAA001L5")
+        assert "where=drive" in f.read()
+    assert _done(m.mnt / "tapes" / "AAA001L5", "return")["where"] == "storage"
+    assert sorted(os.listdir(m.mnt / "tapes")) == ["AAA001L5", "list"]
+
+
+def test_moves_that_are_refused(library):
+    m = library(drives="DRV001:DRV002", ie=1, slots=6,
+                cartridges={S0: "AAA001L5", S1: "AAA002L5", D2: "AAA003L5", IE0: "AAA004L5",
+                            S2: "DUP001L5", S3: "DUP001L5", S4: "nolabel"})
+    tapes, d1, d2 = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "drives" / "DRV002"
+
+    def refused(src, dst, *errnos):
+        with pytest.raises(OSError) as e:
+            os.rename(src, dst)
+        assert e.value.errno in errnos, e.value
+
+    refused(tapes / "AAA001L5", d2 / "AAA001L5", errno.EBUSY)           # the drive is full
+    refused(tapes / "AAA003L5", d2 / "AAA003L5", errno.EEXIST)          # it is there already
+    refused(tapes / "AAA003L5", d1 / "AAA003L5", errno.EBUSY)           # it is in another drive
+    refused(tapes / "AAA004L5", d1 / "AAA004L5", errno.EPERM)           # import/export station
+    refused(tapes / "DUP001L5", d1 / "DUP001L5", errno.ENOTUNIQ)
+    refused(tapes / "AAA001L5", d1 / "AAA009L5", errno.EPERM)           # no such operation
+    refused(tapes / "AAA009L5", d1 / "AAA009L5", errno.ENOENT)
+    refused(tapes / "AAA001L5", m.mnt / "drives" / "DRV009" / "AAA001L5", errno.ENOENT)
+    refused(m.mnt / "excluded" / "tapes" / "unlabeled0", d1 / "unlabeled0", errno.EPERM)
+    refused(d2 / "AAA003L5", tapes / "AAA001L5", errno.EINVAL)          # a cartridge has one name
+    refused(d1 / "AAA001L5", tapes / "AAA001L5", errno.ENOENT)          # it is not in that drive
+    refused(d2 / "AAA003L5", m.mnt / "ie-slot" / "AAA003L5", errno.EPERM)
+    assert m.lib.content(S0) == "AAA001L5" and m.lib.content(D2) == "AAA003L5"
+
+    # A cartridge in a drive this mount does not use cannot be returned by it
+    os.rename(d2, m.mnt / "excluded" / "drives" / "DRV002")
+    assert _wait(lambda: not d2.exists())
+    refused(d2 / "AAA003L5", tapes / "AAA003L5", errno.ENOENT)
+    refused(tapes / "AAA001L5", d2 / "AAA001L5", errno.ENOENT)
+
+
+def test_move_that_fails_is_told_by_the_cartridge_and_the_drive(library):
+    m = library(cartridges={S0: "AAA001L5"})
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+    m.lib.inject("fail move 05/3B0D")
+    # The request is accepted; the changer refuses the move afterwards
+    os.rename(tapes / "AAA001L5", drive / "AAA001L5")
+    tape = _done(tapes / "AAA001L5", "move")
+    assert int(tape["last_result"]) > 0 and tape["where"] == "storage"
+    status = read(drive / "status")[0]
+    assert status["last_job"] == "move" and status["last_result"] == tape["last_result"]
+    assert os.listdir(drive) == ["status"] and m.lib.content(S0) == "AAA001L5"
+
+    os.rename(tapes / "AAA001L5", drive / "AAA001L5")
+    assert _wait(lambda: read(tapes / "AAA001L5")[0]["where"] == "drive")
+    assert read(tapes / "AAA001L5")[0]["last_result"] == "0"
 
 
 @pytest.mark.parametrize("drives", ["", "DRV001"])

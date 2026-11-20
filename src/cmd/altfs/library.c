@@ -65,8 +65,10 @@
 **
 **                    mv excluded/drives/<serial> drives/     use the drive: open and reserve it
 **                    mv drives/<serial> excluded/drives/     stop using it: release and close it
+**                    mv tapes/<BARCODE> drives/<serial>/     move the cartridge into the drive
+**                    mv drives/<serial>/<BARCODE> tapes/     move it back to storage
 **
-**                  The moves of the cartridges and the volumes of the mounted tapes come on top.
+**                  The volumes of the mounted tapes come on top.
 **
 *************************************************************************************
 */
@@ -135,6 +137,8 @@ enum job {
 	JOB_NONE,
 	JOB_USE,        /* open and reserve the drive */
 	JOB_EXCLUDE,    /* release and close it */
+	JOB_MOVE,       /* move a cartridge into the drive and load it */
+	JOB_RETURN,     /* unload the cartridge and move it back to storage */
 };
 
 static const char *job_name(enum job job)
@@ -142,6 +146,8 @@ static const char *job_name(enum job job)
 	switch (job) {
 		case JOB_USE:     return "use";
 		case JOB_EXCLUDE: return "exclude";
+		case JOB_MOVE:    return "move";
+		case JOB_RETURN:  return "return";
 		default:          return "";
 	}
 }
@@ -152,7 +158,9 @@ struct drive {
 	char serial[TAPE_SERIAL_LEN_MAX + 1];
 	bool used;                /* open and reserved by this mount */
 	enum job job;             /* the operation that runs on the drive */
+	char job_tape[CHANGER_VOLTAG_MAX + 1];  /* the cartridge of job, "" when it has none */
 	enum job last_job;        /* the operation that ended last */
+	char last_tape[CHANGER_VOLTAG_MAX + 1]; /* the cartridge of last_job */
 	int last_result;          /* 0, or the LTFS error code of last_job */
 	struct ltfs_timespec last_finished;
 	char *devname;            /* what the tape backend opened */
@@ -378,11 +386,44 @@ static int drive_close(struct drive *d)
 	return 0;
 }
 
+/*
+ * Move the cartridge into the drive. The layer checks the barcode of what arrived. The
+ * drive is not told to load it; that is left to the mount.
+ */
+static int tape_move(struct drive *d)
+{
+	int ret;
+
+	ret = changer_load(lib.ch, d->job_tape, d->serial);
+	if (ret < 0)
+		ltfsmsg(AFS0179W, d->job_tape, d->serial, ret);
+	else
+		ltfsmsg(AFS0178I, d->job_tape, d->serial);
+	return ret;
+}
+
+/* Unload the cartridge and move it to where it came from, or to a free slot */
+static int tape_return(struct drive *d)
+{
+	int ret;
+
+	ret = ltfs_release_medium(d->vol);
+	if (ret == 0)
+		ret = changer_return(lib.ch, d->serial);
+	if (ret < 0)
+		ltfsmsg(AFS0181W, d->job_tape, d->serial, ret);
+	else
+		ltfsmsg(AFS0180I, d->job_tape, d->serial);
+	return ret;
+}
+
 static void job_done(struct drive *d, int ret)
 {
 	pthread_mutex_lock(&lib.lock);
-	if (ret == 0)
+	if (ret == 0 && (d->job == JOB_USE || d->job == JOB_EXCLUDE))
 		d->used = d->job == JOB_USE;
+	strcpy(d->last_tape, d->job_tape);
+	d->job_tape[0] = '\0';
 	d->last_job = d->job;
 	d->last_result = ret < 0 ? -ret : ret;
 	get_current_timespec(&d->last_finished);
@@ -396,7 +437,16 @@ static void *job_main(void *arg)
 {
 	struct drive *d = arg;
 
-	job_done(d, d->job == JOB_USE ? drive_open(d) : drive_close(d));
+	int ret;
+
+	switch (d->job) {
+		case JOB_USE:     ret = drive_open(d); break;
+		case JOB_EXCLUDE: ret = drive_close(d); break;
+		case JOB_MOVE:    ret = tape_move(d); break;
+		case JOB_RETURN:  ret = tape_return(d); break;
+		default:          ret = -LTFS_UNSUPPORTED; break;
+	}
+	job_done(d, ret);
 	return NULL;
 }
 
@@ -405,11 +455,11 @@ static void *job_main(void *arg)
  * result; how the operation itself ends is in the text of the drive.
  * @return 0 or a negative errno
  */
-static int job_start(const char *serial, enum job job)
+static int job_start(const char *serial, enum job job, const char *tape)
 {
 	pthread_attr_t attr;
 	pthread_t thread;
-	struct drive *d;
+	struct drive *d, *other;
 	int ret = 0;
 
 	pthread_mutex_lock(&lib.lock);
@@ -422,7 +472,12 @@ static int job_start(const char *serial, enum job job)
 		ret = -EBUSY;
 	else if (d->used == (job == JOB_USE))
 		ret = -ENOENT;
+	/* One operation at a time on a cartridge, too */
+	for (other = lib.drives; tape && other && ret == 0; other = other->next)
+		if (other->job && ! strcmp(other->job_tape, tape))
+			ret = -EBUSY;
 	if (ret == 0) {
+		snprintf(d->job_tape, sizeof(d->job_tape), "%s", tape ? tape : "");
 		pthread_attr_init(&attr);
 		pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 		d->job = job;
@@ -432,6 +487,7 @@ static int job_start(const char *serial, enum job job)
 		if (ret) {
 			ltfsmsg(AFS0177E, job_name(job), serial, ret);
 			d->job = JOB_NONE;
+			d->job_tape[0] = '\0';
 			lib.jobs--;
 			ret = -EAGAIN;
 		}
@@ -617,7 +673,9 @@ static void text_drive(struct text *t, const struct changer_drive *d)
 	text_add(t, "device=%s\n", devname);
 	/* The operation that runs now, and how the one before ended (an LTFS error code, 0 is success) */
 	text_add(t, "job=%s\n", job_name(rec.job));
+	text_add(t, "job_tape=%s\n", rec.job_tape);
 	text_add(t, "last_job=%s\n", job_name(rec.last_job));
+	text_add(t, "last_tape=%s\n", rec.last_tape);
 	if (rec.last_job)
 		text_add(t, "last_result=%d\n", rec.last_result);
 	else
@@ -631,6 +689,35 @@ static void text_drive(struct text *t, const struct changer_drive *d)
 		text_add(t, "exception=\n");
 }
 
+/* The operation that runs on the cartridge now, and the last one that ended, with its drive */
+static void text_tape_job(struct text *t, const char *barcode)
+{
+	struct drive *d, *last = NULL;
+	const char *job = "", *job_drive = "";
+
+	pthread_mutex_lock(&lib.lock);
+	for (d = lib.drives; d && barcode[0]; d = d->next) {
+		if (d->job && ! strcmp(d->job_tape, barcode)) {
+			job = job_name(d->job);
+			job_drive = d->serial;
+		}
+		if (d->last_job && ! strcmp(d->last_tape, barcode) &&
+			(! last || d->last_finished.tv_sec > last->last_finished.tv_sec ||
+			 (d->last_finished.tv_sec == last->last_finished.tv_sec &&
+			  d->last_finished.tv_nsec > last->last_finished.tv_nsec)))
+			last = d;
+	}
+	text_add(t, "job=%s\n", job);
+	text_add(t, "job_drive=%s\n", job_drive);
+	text_add(t, "last_job=%s\n", last ? job_name(last->last_job) : "");
+	text_add(t, "last_drive=%s\n", last ? last->serial : "");
+	if (last)
+		text_add(t, "last_result=%d\n", last->last_result);
+	else
+		text_add(t, "last_result=\n");
+	pthread_mutex_unlock(&lib.lock);
+}
+
 static void text_tape(struct text *t, const struct changer_tape *tape, const struct changer_inventory *inv)
 {
 	text_add(t, "barcode=%s\n", tape->barcode);
@@ -640,6 +727,7 @@ static void text_tape(struct text *t, const struct changer_tape *tape, const str
 	text_add(t, "address=%u\n", tape->address);
 	text_add(t, "drive=%s\n", drive_of(tape, inv));
 	text_add(t, "state=%s\n", changer_tape_state_name(tape->state));
+	text_tape_job(t, tape->barcode);
 	if (tape->home)
 		text_add(t, "home=%u\n", tape->home);
 	else
@@ -774,8 +862,11 @@ static int library_getattr(const char *path, struct stat *st)
 		st->st_mode = S_IFDIR | 0755;
 		st->st_nlink = 2;
 	} else {
-		/* The size is not known before the file is opened: it is read with direct I/O */
-		st->st_mode = S_IFREG | 0400;
+		/* The size is not known before the file is opened: it is read with direct I/O.
+		 * A cartridge is the target of a rename: mv asks before it replaces a file that
+		 * its user cannot write, so these carry the write bit. Nothing can be written. */
+		st->st_mode = S_IFREG |
+			(w.node == NODE_TAPE || w.node == NODE_DRIVE_TAPE || w.node == NODE_IE_TAPE ? 0600 : 0400);
 		st->st_nlink = 1;
 	}
 	return 0;
@@ -893,6 +984,31 @@ static int library_open(const char *path, struct fuse_file_info *fi)
 	return 0;
 }
 
+/* The checks of a move into a drive, on the tables as they are now */
+static int rename_move(const char *barcode, const char *serial)
+{
+	struct changer_drive drive;
+	struct changer_tape tape;
+	int ret;
+
+	if (! drive_is_used(serial) || changer_find_drive(lib.ch, serial, &drive) < 0)
+		return -ENOENT;
+	ret = changer_find_tape(lib.ch, barcode, &tape);
+	if (ret == -LTFS_BARCODE_AMBIGUOUS)
+		return -ENOTUNIQ;
+	if (ret < 0)
+		return -ENOENT;
+	if (tape.where == CHANGER_ELEMENT_DATA_TRANSFER)
+		/* In this drive already, or in another one: it goes back to storage first */
+		return tape.address == drive.address ? -EEXIST : -EBUSY;
+	if (tape.state == CHANGER_TAPE_MOVING || drive.full)
+		return -EBUSY;
+	/* From storage only: what is in the import/export station is imported first */
+	if (tape.where != CHANGER_ELEMENT_STORAGE || tape.state != CHANGER_TAPE_AVAILABLE)
+		return -EPERM;
+	return job_start(serial, JOB_MOVE, barcode);
+}
+
 /*
  * An operation. The names say what is asked for; nothing is renamed. The call returns
  * when the request is accepted, and the object moves when the operation has ended well.
@@ -909,9 +1025,14 @@ static int library_rename(const char *from, const char *to)
 		return -EACCES;
 
 	if (f.node == NODE_EXCLUDED_DRIVE && t.node == NODE_DRIVE_DIR)
-		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_USE);
+		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_USE, NULL);
 	if (f.node == NODE_DRIVE_DIR && t.node == NODE_EXCLUDED_DRIVE)
-		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_EXCLUDE);
+		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_EXCLUDE, NULL);
+	if (f.node == NODE_TAPE && t.node == NODE_DRIVE_TAPE)
+		return strcmp(f.tape, t.tape) ? -EPERM : rename_move(f.tape, t.drive);
+	if (f.node == NODE_DRIVE_TAPE && t.node == NODE_TAPE)
+		/* The source exists: the drive is used and holds this cartridge */
+		return strcmp(f.tape, t.tape) ? -EINVAL : job_start(f.drive, JOB_RETURN, f.tape);
 	return -EPERM;
 }
 
@@ -1019,6 +1140,9 @@ static struct fuse_operations library_ops = {
 	.read    = library_read,
 	.release = library_release,
 	.statfs  = library_statfs,
+	/* A rename that is an operation replaces the name of a cartridge. A file that is open
+	 * then (altfs mounts with hard_remove) is still read and released: by its handle. */
+	.flag_nullpath_ok = 1,
 };
 
 /*
