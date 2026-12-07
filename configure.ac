@@ -250,11 +250,8 @@ AC_ARG_VAR([DEFAULT_KMI], [default key manager interface plugin, e.g. none])
 dnl
 dnl Check for pkg-config
 dnl
+PKG_PROG_PKG_CONFIG
 if test -z "$PKG_CONFIG"
-then
-    AC_PATH_PROG(PKG_CONFIG, pkg-config, [no])
-fi
-if test "x${PKG_CONFIG}" = "xno"
 then
     AC_MSG_ERROR([pkg-config was not found])
 fi
