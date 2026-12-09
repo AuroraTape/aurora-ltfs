@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 #
-#  OO_Copyright_BEGIN
+#  AA_Copyright_BEGIN
 #
-#  Copyright 2026 Aurora LTFS project. All rights reserved.
+#
+#  Copyright 2026,      Aurora Tape Project contributors. All rights reserved.
 #
 #  Redistribution and use in source and binary forms, with or without
 #   modification, are permitted provided that the following conditions
@@ -28,7 +29,8 @@
 #  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 #  POSSIBILITY OF SUCH DAMAGE.
 #
-#  OO_Copyright_END
+#
+#  AA_Copyright_END
 #
 """Convert LTFS profiler data (prof_*.dat) to Chrome Trace Event JSON.
 
