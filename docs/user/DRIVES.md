@@ -1,26 +1,26 @@
 # Supported tape drives
 
-| Vendor  | Drive Type              | Minimum F/W Level | Status                     | Verified I/F  |
-|:-------:|:-----------------------:|:-----------------:|:---------------------------|:-------------:|
-| IBM     | LTO5                    | B170              | Maintained                 | Fibre Channel |
-| IBM     | LTO6                    | None              | Community verified (1.5.0) | SAS           |
-| IBM     | LTO7                    | None              | Inherited                  | -             |
-| IBM     | LTO8                    | HB81              | Inherited                  | -             |
-| IBM     | LTO9                    | None              | Inherited                  | -             |
-| IBM     | TS1140                  | 3694              | Inherited                  | -             |
-| IBM     | TS1150                  | None              | Inherited                  | -             |
-| IBM     | TS1155                  | None              | Inherited                  | -             |
-| IBM     | TS1160                  | None              | Inherited                  | -             |
-| HP      | LTO5                    | Not determined    | Community verified (1.5.0) | Fibre Channel |
-| HP      | LTO6                    | Not determined    | Community verified (1.0.0) | Not recorded  |
-| HP      | LTO7                    | Not determined    | Untested                   | -             |
-| HP      | LTO8                    | Not determined    | Untested                   | -             |
-| HP      | LTO9                    | Not determined    | Untested                   | -             |
-| Quantum | LTO5 (Only Half Height) | Not determined    | Untested                   | -             |
-| Quantum | LTO6 (Only Half Height) | Not determined    | Untested                   | -             |
-| Quantum | LTO7 (Only Half Height) | Not determined    | Untested                   | -             |
-| Quantum | LTO8 (Only Half Height) | Not determined    | Untested                   | -             |
-| Quantum | LTO9 (Only Half Height) | Not determined    | Untested                   | -             |
+| Vendor  | Drive Type              | Minimum F/W Level | Status                     | Verified Form Factor | Verified I/F  |
+|:-------:|:-----------------------:|:-----------------:|:---------------------------|:--------------------:|:-------------:|
+| IBM     | LTO5                    | B170              | Maintained                 | Full height          | Fibre Channel |
+| IBM     | LTO6                    | None              | Community verified (1.5.0) | Half height          | SAS           |
+| IBM     | LTO7                    | None              | Inherited                  | -                    | -             |
+| IBM     | LTO8                    | HB81              | Inherited                  | -                    | -             |
+| IBM     | LTO9                    | None              | Inherited                  | -                    | -             |
+| IBM     | TS1140                  | 3694              | Inherited                  | -                    | -             |
+| IBM     | TS1150                  | None              | Inherited                  | -                    | -             |
+| IBM     | TS1155                  | None              | Inherited                  | -                    | -             |
+| IBM     | TS1160                  | None              | Inherited                  | -                    | -             |
+| HP      | LTO5                    | Not determined    | Community verified (1.5.0) | Not recorded         | Fibre Channel |
+| HP      | LTO6                    | Not determined    | Community verified (1.0.0) | Half height          | Not recorded  |
+| HP      | LTO7                    | Not determined    | Untested                   | -                    | -             |
+| HP      | LTO8                    | Not determined    | Untested                   | -                    | -             |
+| HP      | LTO9                    | Not determined    | Untested                   | -                    | -             |
+| Quantum | LTO5 (Only Half Height) | Not determined    | Untested                   | -                    | -             |
+| Quantum | LTO6 (Only Half Height) | Not determined    | Untested                   | -                    | -             |
+| Quantum | LTO7 (Only Half Height) | Not determined    | Untested                   | -                    | -             |
+| Quantum | LTO8 (Only Half Height) | Not determined    | Untested                   | -                    | -             |
+| Quantum | LTO9 (Only Half Height) | Not determined    | Untested                   | -                    | -             |
 
 Status:
 
@@ -41,10 +41,11 @@ Status:
   minimum firmware level was ever established and nobody has reported a
   result with Aurora LTFS. It may work, work with limitations, or fail.
 
-"Verified I/F" is the interface of the drive that a "Maintained" or
-"Community verified" status rests on. A drive of the same generation with
-another interface was not reported; the interface of the HP LTO6 verified
-with 1.0.0 was not recorded.
+"Verified Form Factor" and "Verified I/F" describe the drive that a
+"Maintained" or "Community verified" status rests on. A drive of the same
+generation with another form factor or interface was not reported. "Not
+recorded" means that the report did not say: the form factor of the HP LTO5,
+and the interface of the HP LTO6 verified with 1.0.0.
 
 ## Vendor notes
 
