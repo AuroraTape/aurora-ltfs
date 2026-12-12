@@ -3,7 +3,7 @@
 | Vendor  | Drive Type              | Minimum F/W Level | Status                     |
 |:-------:|:-----------------------:|:-----------------:|:---------------------------|
 | IBM     | LTO5                    | B170              | Maintained                 |
-| IBM     | LTO6                    | None              | Inherited                  |
+| IBM     | LTO6                    | None              | Community verified (1.5.0) |
 | IBM     | LTO7                    | None              | Inherited                  |
 | IBM     | LTO8                    | HB81              | Inherited                  |
 | IBM     | LTO9                    | None              | Inherited                  |
@@ -31,10 +31,12 @@ Status:
   same code. Not re-verified with Aurora LTFS, because the maintainers do not
   have the drive.
 - **Community verified (version)** - a community member verified the drive on
-  real hardware with that Aurora LTFS version. HP LTO6 (1.0.0) and HP LTO5
-  (1.5.0, over Fibre Channel, #298) were verified this way. The firmware
-  level of the reporting drive is not a tested minimum, so the column stays
-  "Not determined".
+  real hardware with that Aurora LTFS version. HP LTO6 (1.0.0), HP LTO5
+  (1.5.0, over Fibre Channel, #298) and IBM LTO6 (1.5.0, half-height over
+  SAS, #343) were verified this way. The firmware level of the reporting
+  drive is not a tested minimum, so the column keeps what it said before the
+  report: "Not determined" for the HP drives, the inherited "None" for the
+  IBM LTO6.
 - **Untested** - the drive is recognized and its code path exists, but no
   minimum firmware level was ever established and nobody has reported a
   result with Aurora LTFS. It may work, work with limitations, or fail.
