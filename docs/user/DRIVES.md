@@ -62,8 +62,10 @@ libltfs skips, silently, what depends on them:
 
 Encryption still works: the key is set without the mode page. These
 adaptations exist in the `sg` backend only: on macOS (`iokit`) and FreeBSD
-(`cam`) the mode page requests go to the drive as they are, and an HP LTO5 or
-LTO6 is expected to fail there.
+(`cam`) the mode page requests go to the drive as they are. An HP LTO6 was
+nevertheless seen working with `iokit` (see
+[Drives the maintainers have](#drives-the-maintainers-have)); an HP LTO5 was
+not tried with `iokit`, and neither drive with `cam`.
 
 **HP LTO, all generations.** With the `sg` backend the `ltfs.mediaEncrypted`
 attribute is answered from the Next Block Encryption Status page (SECURITY
@@ -114,10 +116,10 @@ until it is ready, and the command is issued once more.
 
 ## Drive testing policy
 
-The only tape drive available to the maintainers is an IBM LTO5. CI has no
-tape hardware at all (it exercises the `file` backend), so:
+CI has no tape hardware at all (it exercises the `file` backend), so:
 
-- Releases are tested by the maintainers on the IBM LTO5.
+- Releases are tested by the maintainers on the IBM LTO5, the one drive of
+  [those they have](#drives-the-maintainers-have) that is used for it.
 - Every other row depends on reports from the community. Fixes for those
   drives are developed together with the reporter, who verifies them on the
   real drive.
@@ -125,8 +127,25 @@ tape hardware at all (it exercises the `file` backend), so:
   verified. It is not re-verified for later versions unless someone reports
   again.
 
-**Hardware donations are welcome.** A donated or loaned drive moves its row
-to "Maintained" and gets it tested for every release. Wanted most:
+### Drives the maintainers have
+
+| Drive    | Product ID     | Form factor | Interface     | Used for                        |
+|:---------|:---------------|:------------|:--------------|:--------------------------------|
+| IBM LTO5 | ULT3580-TD5    | Full height | Fibre Channel | Development and release testing |
+| IBM LTO6 | ULTRIUM-TD6    | Full height | Fibre Channel | Checked once, see below         |
+| HP LTO6  | Ultrium 6-SCSI | Full height | Fibre Channel | Checked once, see below         |
+
+The two LTO6 drives were donated. Each was run once through `mkaltfs`, a
+read-write mount, a remount that compared the files written, and `altfsck`,
+all successful, on macOS with the `iokit` backend and a development build
+after 1.5.0. The IBM LTO6 (firmware J450) is a library drive taken out of
+its sled; the HP LTO6 has firmware J5EZ. Releases are not tested on them
+yet, so their rows in the table of supported drives keep the status they
+had.
+
+**Hardware donations are welcome.** A donated or loaned drive is tested for
+every release, and its row moves to "Maintained" with the first release
+tested on it. Wanted most:
 
 - IBM LTO8 and LTO9, the generations most sites run today
 - HP and Quantum drives of any generation, to verify the vendor-specific
