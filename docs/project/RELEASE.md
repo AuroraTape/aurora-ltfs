@@ -134,10 +134,12 @@ tracking issue as they land, so the notes are not written from memory.
 - [ ] Final: `git tag -a vX.Y.Z -m "Aurora LTFS X.Y.Z"` on the same commit
       as the last candidate, `git push origin vX.Y.Z`. For `X.Y.0`, create
       `release/X.Y` at the tag and push it.
-- [ ] Watch `release.yml`: the `.deb` (Ubuntu 24.04) and `.rpm` (Rocky Linux
-      9) jobs, the container image (GHCR, `X.Y.Z` / `X.Y` / `X`, no
-      `latest`) with its smoke test, and the GitHub Release with the
-      packages attached. `X.Y`, `X` and the "Latest" release move only
+- [ ] Watch `release.yml`: the `.deb` (Ubuntu 24.04 and 26.04) and `.rpm`
+      (Rocky Linux 9 and 10) jobs, the container image (GHCR, `X.Y.Z` /
+      `X.Y` / `X`, no `latest`) with its smoke test, and the GitHub Release
+      with one bundle of packages per distribution
+      (`aurora-ltfs-X.Y.Z-<distribution>-<arch>.tar.gz`) and the source
+      tarball attached. `X.Y`, `X` and the "Latest" release move only
       when the tag is the highest final release of the line, the major
       version, or overall (job `moving`), so a patch release of an older
       line leaves them alone. When releases of two lines are due together, push the
@@ -150,8 +152,9 @@ tracking issue as they land, so the notes are not written from memory.
 ### After the workflow
 
 - [ ] Install the packages in clean containers (`ubuntu:24.04`,
-      `rockylinux:9`) from the apt / dnf repositories (for a candidate,
-      from the Release assets): clean install and upgrade from the previous
+      `ubuntu:26.04`, `rockylinux:9`, `rockylinux/rockylinux:10`) from the
+      apt / dnf repositories (for a candidate, from the unpacked bundles
+      of the Release): clean install and upgrade from the previous
       release;
       run `altfs -V`, `altfs -o device_list`, and format, mount, write, unmount
       and `altfsck` a `file` backend volume. `altfs -V` must print the tag
@@ -174,22 +177,29 @@ tracking issue as they land, so the notes are not written from memory.
 The final releases are served as apt and dnf repositories on the GitHub
 Pages site of this repository:
 
-- `apt/`: suite `noble`, component `main`, signed `InRelease` and
-  `Release.gpg`; `aurora-ltfs.sources` is the deb822 entry, `aurora-ltfs.gpg`
-  the key for its `Signed-By`.
-- `rpm/el9/x86_64/`: `createrepo_c` metadata with a signed `repomd.xml`;
+- `apt/`: suites `noble` (Ubuntu 24.04) and `resolute` (Ubuntu 26.04),
+  component `main`, each with its own pool (`pool/<suite>/`, since the
+  packages of a release have the same file names on both) and a signed
+  `InRelease` and `Release.gpg`; `aurora-ltfs.<suite>.sources` is the deb822
+  entry of a suite, `aurora-ltfs.sources` the `noble` one under the name it
+  had first, and `aurora-ltfs.gpg` the key for their `Signed-By`.
+- `rpm/el9/x86_64/` and `rpm/el10/x86_64/`: `createrepo_c` metadata with a
+  signed `repomd.xml`;
   `aurora-ltfs.repo` sets `repo_gpgcheck=1`, and `aurora-ltfs.asc` is the key.
   The packages themselves are not signed: the signed metadata carries the
   checksum of every package.
 
-`packages.yml` builds both from scratch on every run from the `.deb` and
-`.rpm` assets of all final Releases
-(`.github/scripts/build-package-repos.sh`), so the repositories serve exactly
-the files attached to the Releases. Pre-releases are never published there,
+`packages.yml` builds them from scratch on every run from the assets of all
+final Releases (`.github/scripts/build-package-repos.sh`): the bundles, one
+per distribution, and for the releases up to 1.5.0 the loose `.deb` and
+`.rpm` files, which were built on Ubuntu 24.04 and Rocky Linux 9. The
+repositories serve exactly the packages attached to the Releases. A suite or
+target appears with the first release that carries packages for it. Pre-releases are never published there,
 and every final 1.x release stays. `release.yml` starts the workflow on
 `main` after a final release; run it by hand after deleting a release or
-rotating the key. Its last job installs from the published repositories in
-clean `ubuntu:24.04` and `rockylinux:9` containers.
+rotating the key. Its last job installs from every published repository in
+a clean container of that distribution and expects the highest version the
+repository serves.
 
 ### Signing key
 
@@ -254,9 +264,10 @@ that homebrew-core would not take because it needs macFUSE, which is closed
 source. `homebrew.yml` renders it from `.github/homebrew/aurora-ltfs.rb.in`
 for the highest final release:
 
-- The source is the `make dist` tarball the rpm is built from, attached to
-  the release as `aurora-ltfs-X.Y.Z.tar.gz` (for releases that lack it, it
-  is taken out of the src.rpm). It is never replaced once attached.
+- The source is the `make dist` tarball the el9 rpm is built from, which
+  `release.yml` attaches to the release as `aurora-ltfs-X.Y.Z.tar.gz` (for
+  the releases up to 1.5.0 that lack it, `homebrew.yml` takes it out of the
+  src.rpm and attaches it). It is never replaced once attached.
 - A bottle for Apple silicon is built on `macos-15` (`arm64_sequoia`, used
   on later macOS too) and attached to the same release. It is not
   relocatable (the binaries carry the path of `altfs.conf`): it is poured in

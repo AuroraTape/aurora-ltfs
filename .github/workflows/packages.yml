@@ -29,7 +29,7 @@ jobs:
     # Holds the signing subkey; a maintainer approves every run
     environment: packages
     outputs:
-      version: ${{ steps.download.outputs.version }}
+      repos: ${{ steps.repos.outputs.repos }}
     steps:
       - uses: actions/checkout@v4
 
@@ -51,13 +51,13 @@ jobs:
               --limit 1000 --json tagName --jq '.[].tagName' > tags
           while read -r tag; do
             echo "== $tag"
+            # One bundle per distribution (#348); the releases up to 1.5.0 carry
+            # the loose .deb and .rpm files instead
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir assets \
-                --pattern '*.deb' --pattern '*.rpm'
+                --pattern '*.deb' --pattern '*.rpm' \
+                --pattern 'aurora-ltfs-*-amd64.tar.gz' --pattern 'aurora-ltfs-*-x86_64.tar.gz'
           done < tags
           ls -l assets
-          # The highest version, which a fresh install gets (not the newest release:
-          # a patch of an older line can come after it)
-          echo "version=$(sed 's/^v//' tags | sort -V | tail -n1)" >> "$GITHUB_OUTPUT"
 
       - name: Import the signing subkey
         env:
@@ -92,10 +92,18 @@ jobs:
             exit 1
           fi
 
+      # repos: the repositories built, each with the image to install it in and
+      # the highest version it serves, which a fresh install gets (not the newest
+      # release: a patch of an older line can come after it, and a distribution
+      # added later has no packages of the older releases)
       - name: Build the repositories
+        id: repos
         run: |
           .github/scripts/build-package-repos.sh assets site \
-              "${{ steps.pages.outputs.base_url }}" "${{ vars.PACKAGES_SIGNING_KEY_FINGERPRINT }}"
+              "${{ steps.pages.outputs.base_url }}" "${{ vars.PACKAGES_SIGNING_KEY_FINGERPRINT }}" \
+              "$RUNNER_TEMP/repo-versions"
+          echo "repos=$(jq -Rnc '[inputs | split(" ") | {image: .[0], version: .[1]}]' \
+              "$RUNNER_TEMP/repo-versions")" | tee -a "$GITHUB_OUTPUT"
 
       - name: Remove the signing key
         if: always()
@@ -124,17 +132,17 @@ jobs:
         uses: actions/deploy-pages@v4
 
   verify:
-    name: Install from the repository (${{ matrix.image }})
+    name: Install from the repository (${{ matrix.repo.image }})
     needs: [build, deploy]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        image: ['ubuntu:24.04', 'rockylinux:9']
-    container: ${{ matrix.image }}
+        repo: ${{ fromJSON(needs.build.outputs.repos) }}
+    container: ${{ matrix.repo.image }}
     env:
       SITE: ${{ needs.deploy.outputs.url }}
-      VERSION: ${{ needs.build.outputs.version }}
+      VERSION: ${{ matrix.repo.version }}
     steps:
       - name: Add the repository and install
         run: |
@@ -147,7 +155,8 @@ jobs:
               apt-get update -qq && apt-get install -y -qq curl ca-certificates > /dev/null &&
               install -d -m 0755 /etc/apt/keyrings &&
               curl -fsSL "$SITE/aurora-ltfs.gpg" -o /etc/apt/keyrings/aurora-ltfs.gpg &&
-              curl -fsSL "$SITE/aurora-ltfs.sources" -o /etc/apt/sources.list.d/aurora-ltfs.sources &&
+              curl -fsSL "$SITE/aurora-ltfs.$(. /etc/os-release && echo "$VERSION_CODENAME").sources" \
+                  -o /etc/apt/sources.list.d/aurora-ltfs.sources &&
               apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y altfs &&
               dpkg-query -W -f '${Version}\n' altfs | grep -qx "$VERSION" && break
             else
@@ -166,3 +175,4 @@ jobs:
           altfsck --help > /dev/null
           altfsindextool --help > /dev/null
           mkdir -p /tmp/tape && mkaltfs -e file -d /tmp/tape -s SMOKE0 -f -q
+          altfsck -e file /tmp/tape

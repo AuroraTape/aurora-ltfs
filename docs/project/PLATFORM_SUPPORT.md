@@ -32,7 +32,8 @@ hardware by the maintainers, see [Supported tape drives](../user/DRIVES.md).
 ## Tier 1 selection policy
 
 - One maintained LTS or stable release per major Linux family (Debian-based
-  and RHEL-based). These are the releases the packages are built on.
+  and RHEL-based). Packages are built on these releases and on their
+  successors in Tier 2 (currently Ubuntu 26.04 and Rocky Linux 10).
 - The move to a newer release is decided once per development cycle, not on a
   fixed clock. Criteria: GitHub-hosted runners for the new release, the build
   and test toolchain (FUSE, ICU, libxml2, pytest) confirmed on it, and the new
