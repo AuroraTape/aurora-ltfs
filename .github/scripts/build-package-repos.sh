@@ -7,9 +7,9 @@
 #   <assets dir>       the packages attached to the final GitHub Releases, all in one
 #                      directory. A release carries one bundle per distribution,
 #                      aurora-ltfs-<version>-<dist>-<arch>.tar.gz with <dist> one of
-#                      ubuntu24.04, ubuntu26.04, el9, el10 (#348). The releases up to
-#                      1.5.0 carry loose files instead: *.deb for Ubuntu 24.04,
-#                      *.el9.*.rpm for Rocky Linux 9
+#                      ubuntu24.04, ubuntu26.04, el9, el10 (#348). The 1.0.x releases
+#                      and the releases up to 1.5.0 carry loose files instead:
+#                      *.deb for Ubuntu 24.04, *.el9.*.rpm for Rocky Linux 9
 #   <site dir>         created; becomes the root of the Pages site
 #   <base url>         where the site is served, e.g. https://auroratape.github.io/aurora-ltfs
 #   <key fingerprint>  the primary key; its signing subkey, in the gpg keyring, signs
@@ -39,7 +39,7 @@ VERSIONS=${5:-}
 APT_DISTS=(ubuntu24.04:noble ubuntu26.04:resolute)
 RPM_TARGETS=(el9 el10)
 RPM_ARCH=x86_64
-# What the loose files of the releases up to 1.5.0 were built on
+# What the loose files of the 1.0.x releases and the releases up to 1.5.0 are built on
 LOOSE_APT_SUITE=noble
 LOOSE_RPM_TARGET=el9
 

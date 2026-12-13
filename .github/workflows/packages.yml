@@ -51,8 +51,8 @@ jobs:
               --limit 1000 --json tagName --jq '.[].tagName' > tags
           while read -r tag; do
             echo "== $tag"
-            # One bundle per distribution (#348); the releases up to 1.5.0 carry
-            # the loose .deb and .rpm files instead
+            # One bundle per distribution (#348); the 1.0.x releases and the
+            # releases up to 1.5.0 carry the loose .deb and .rpm files instead
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir assets \
                 --pattern '*.deb' --pattern '*.rpm' \
                 --pattern 'aurora-ltfs-*-amd64.tar.gz' --pattern 'aurora-ltfs-*-x86_64.tar.gz'

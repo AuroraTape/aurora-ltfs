@@ -191,8 +191,9 @@ Pages site of this repository:
 
 `packages.yml` builds them from scratch on every run from the assets of all
 final Releases (`.github/scripts/build-package-repos.sh`): the bundles, one
-per distribution, and for the releases up to 1.5.0 the loose `.deb` and
-`.rpm` files, which were built on Ubuntu 24.04 and Rocky Linux 9. The
+per distribution, and for the 1.0.x releases and the releases up to 1.5.0
+the loose `.deb` and `.rpm` files, which are built on Ubuntu 24.04 and Rocky
+Linux 9. The
 repositories serve exactly the packages attached to the Releases. A suite or
 target appears with the first release that carries packages for it. Pre-releases are never published there,
 and every final 1.x release stays. `release.yml` starts the workflow on
@@ -266,8 +267,8 @@ for the highest final release:
 
 - The source is the `make dist` tarball the el9 rpm is built from, which
   `release.yml` attaches to the release as `aurora-ltfs-X.Y.Z.tar.gz` (for
-  the releases up to 1.5.0 that lack it, `homebrew.yml` takes it out of the
-  src.rpm and attaches it). It is never replaced once attached.
+  the 1.0.x releases and the releases up to 1.5.0, which lack it,
+  `homebrew.yml` takes it out of the src.rpm and attaches it). It is never replaced once attached.
 - A bottle for Apple silicon is built on `macos-15` (`arm64_sequoia`, used
   on later macOS too) and attached to the same release. It is not
   relocatable (the binaries carry the path of `altfs.conf`): it is poured in

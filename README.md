@@ -78,7 +78,7 @@ Aurora LTFS reads volumes of any format version from 1.0 to 2.x. A volume it for
 
 # Installing packages
 
-Packages of the final releases are served from apt and dnf repositories on GitHub Pages, built for Ubuntu 24.04 and 26.04 and for Rocky Linux 9 and 10, and from a Homebrew tap for macOS. The packages for Ubuntu 26.04 and Rocky Linux 10 start with the releases after 1.5.0 and 1.0.2. The repository metadata is signed with the project key, fingerprint `0CDE88E44068BEE3E9E42A66077C8C2ED60935A6`. Release candidates are not published there, only as assets of their [GitHub Release](https://github.com/AuroraTape/aurora-ltfs/releases), which also carries the packages of every release: one `aurora-ltfs-<version>-<distribution>-<arch>.tar.gz` per distribution (loose files up to 1.5.0). To build from source instead, see [docs/developer/BUILDING.md](docs/developer/BUILDING.md).
+Packages of the final releases are served from apt and dnf repositories on GitHub Pages, built for Ubuntu 24.04 and 26.04 and for Rocky Linux 9 and 10, and from a Homebrew tap for macOS. The packages for Ubuntu 26.04 and Rocky Linux 10 start with the release after 1.5.0; the 1.0.x releases are built for Ubuntu 24.04 and Rocky Linux 9 only. The repository metadata is signed with the project key, fingerprint `0CDE88E44068BEE3E9E42A66077C8C2ED60935A6`. Release candidates are not published there, only as assets of their [GitHub Release](https://github.com/AuroraTape/aurora-ltfs/releases), which also carries the packages of every release: one `aurora-ltfs-<version>-<distribution>-<arch>.tar.gz` per distribution (loose files up to 1.5.0). To build from source instead, see [docs/developer/BUILDING.md](docs/developer/BUILDING.md).
 
 ## Ubuntu 24.04 and 26.04
 

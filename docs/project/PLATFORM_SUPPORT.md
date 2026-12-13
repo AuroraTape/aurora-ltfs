@@ -33,7 +33,8 @@ hardware by the maintainers, see [Supported tape drives](../user/DRIVES.md).
 
 - One maintained LTS or stable release per major Linux family (Debian-based
   and RHEL-based). Packages are built on these releases and on their
-  successors in Tier 2 (currently Ubuntu 26.04 and Rocky Linux 10).
+  successors in Tier 2 (currently Ubuntu 26.04 and Rocky Linux 10). The
+  1.0.x releases are built on Ubuntu 24.04 and Rocky Linux 9 only.
 - The move to a newer release is decided once per development cycle, not on a
   fixed clock. Criteria: GitHub-hosted runners for the new release, the build
   and test toolchain (FUSE, ICU, libxml2, pytest) confirmed on it, and the new
