@@ -352,6 +352,13 @@ static int _xml_parser_init(xmlTextReaderPtr reader, const char *top_name, int *
 
 	/* reject this XML file if it isn't UTF-8 */
 	encoding = (const char *)xmlTextReaderConstEncoding(reader);
+#ifdef XML_NULL_ENCODING_AS_UTF8
+	/* libxml2 2.12.5 does not report the declared encoding before the end of the
+	 * document (#351). Built with --enable-xml-null-encoding-as-utf8, an encoding
+	 * that is not reported is taken as UTF-8, the one the LTFS format requires. */
+	if (! encoding)
+		encoding = "UTF-8";
+#endif
 	if (! encoding || strcmp(encoding, "UTF-8")) {
 		ltfsmsg(ALX0025E, encoding);
 		return -LTFS_XML_WRONG_ENCODING;
