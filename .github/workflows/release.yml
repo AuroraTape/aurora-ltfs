@@ -8,7 +8,7 @@ on:
 permissions:
   contents: write
 
-# Containers (ubuntu:24.04, rockylinux:9) don't have bash as /bin/sh, so
+# Containers (ubuntu, rockylinux) don't have bash as /bin/sh, so
 # GitHub Actions falls back to sh for `run:` steps. Force bash for
 # parameter-expansion features like ${GITHUB_SHA:0:7}.
 defaults:
@@ -49,10 +49,24 @@ jobs:
           printf 'major=%s\nminor=%s\nlatest=%s\n' \
               "$(highest "v$x.")" "$(highest "v$x.$y.")" "$(highest v)" | tee -a "$GITHUB_OUTPUT"
 
+  # The packages are built once per distribution release (#348). The package
+  # files have the same names on every release of a distribution, so each
+  # build is attached to the Release as one bundle,
+  # aurora-ltfs-<version>-<distribution>-<arch>.tar.gz.
   deb:
-    name: Build .deb (Ubuntu 24.04)
+    name: Build .deb (${{ matrix.name }})
     runs-on: ubuntu-latest
-    container: ubuntu:24.04
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04
+            container: ubuntu:24.04
+            dist: ubuntu24.04
+          - name: Ubuntu 26.04
+            container: ubuntu:26.04
+            dist: ubuntu26.04
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
@@ -111,15 +125,53 @@ jobs:
           mv ../*.ddeb out/ 2>/dev/null || true
           ls -la out/
 
+      # What is attached to the Release has been installed and has read back a
+      # volume it formatted, on this distribution (#348, #351)
+      - name: Install and smoke test
+        run: |
+          apt-get install -y --no-install-recommends out/libaltfs0_*.deb out/altfs_*.deb
+          altfs -V
+          mkdir -p /tmp/tape
+          mkaltfs -e file -d /tmp/tape -s SMOKE0 -f -q
+          altfsck -e file /tmp/tape
+
+      # The loose files, for the container image
       - uses: actions/upload-artifact@v4
         with:
-          name: deb-packages
+          name: deb-packages-${{ matrix.dist }}
           path: out/
 
+      - name: Bundle
+        run: |
+          bundle="aurora-ltfs-${VERSION}-${{ matrix.dist }}-amd64"
+          mkdir bundle
+          mv out "$bundle"
+          tar -czf "bundle/$bundle.tar.gz" "$bundle"
+          tar -tzf "bundle/$bundle.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.dist }}
+          path: bundle/
+
   rpm:
-    name: Build .rpm (Rocky Linux 9)
+    name: Build .rpm (${{ matrix.name }})
     runs-on: ubuntu-latest
-    container: rockylinux:9
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Rocky Linux 9
+            container: rockylinux:9
+            dist: el9
+            # the annobin package exists on 9 only; 10 has the gcc plugin alone
+            extra_deps: annobin
+          - name: Rocky Linux 10
+            # the official-image repository stops at 9; 10 is published under the org
+            container: rockylinux/rockylinux:10
+            dist: el10
+            extra_deps: ""
     steps:
       - name: Install build deps
         run: |
@@ -129,7 +181,7 @@ jobs:
             rpm-build rpmdevtools \
             autoconf automake libtool make gcc pkg-config \
             fuse-devel libxml2-devel libicu-devel icu libuuid-devel \
-            diffutils redhat-rpm-config annobin gcc-plugin-annobin \
+            diffutils redhat-rpm-config gcc-plugin-annobin ${{ matrix.extra_deps }} \
             git ca-certificates
 
       - uses: actions/checkout@v4
@@ -177,10 +229,36 @@ jobs:
           find ~/rpmbuild/RPMS ~/rpmbuild/SRPMS -name '*.rpm' -exec cp {} out/ \;
           ls -la out/
 
+      # As in the deb job
+      - name: Install and smoke test
+        run: |
+          dnf install -y out/libaltfs-[0-9]*.x86_64.rpm out/aurora-ltfs-[0-9]*.x86_64.rpm
+          altfs -V
+          mkdir -p /tmp/tape
+          mkaltfs -e file -d /tmp/tape -s SMOKE0 -f -q
+          altfsck -e file /tmp/tape
+
+      - name: Bundle
+        run: |
+          bundle="aurora-ltfs-${VERSION}-${{ matrix.dist }}-x86_64"
+          mkdir bundle
+          mv out "$bundle"
+          tar -czf "bundle/$bundle.tar.gz" "$bundle"
+          tar -tzf "bundle/$bundle.tar.gz"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: rpm-packages
-          path: out/
+          name: bundle-${{ matrix.dist }}
+          path: bundle/
+
+      # The "make dist" tarball is a Release asset of its own: the Homebrew
+      # formula builds from it (homebrew.yml). One copy is enough, and the
+      # el9 one is the tarball the releases have carried so far.
+      - uses: actions/upload-artifact@v4
+        if: matrix.dist == 'el9'
+        with:
+          name: source-tarball
+          path: aurora-ltfs-${{ env.PKG_VERSION }}.tar.gz
 
   docker:
     name: Build & push container image (GHCR, amd64)
@@ -194,7 +272,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: deb-packages
+          name: deb-packages-ubuntu24.04
           path: docker/debs/
 
       - name: Log in to GHCR
@@ -243,7 +321,7 @@ jobs:
           docker run --rm "$IMG" altfs_ordered_copy --help > /dev/null
           # Format a fake tape with the file backend (no device needed)
           docker run --rm "$IMG" bash -c \
-            'mkdir -p /tmp/tape && mkaltfs -e file -d /tmp/tape -s SMOKE0 -f -q'
+            'mkdir -p /tmp/tape && mkaltfs -e file -d /tmp/tape -s SMOKE0 -f -q && altfsck -e file /tmp/tape'
 
       - name: Push image
         run: |
@@ -255,13 +333,19 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
-      # Only the packages: depending on when the container job finishes, the
-      # run may also hold the build record (*.dockerbuild) that
-      # docker/build-push-action uploads, which is not a release asset.
+      # Only the bundles and the source tarball: the run also holds the loose
+      # .deb files for the container job and, depending on when that job
+      # finishes, the build record (*.dockerbuild) that
+      # docker/build-push-action uploads; neither is a release asset.
       - uses: actions/download-artifact@v4
         with:
-          pattern: '*-packages'
+          pattern: 'bundle-*'
           path: artifacts/
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-tarball
+          path: artifacts/source-tarball/
 
       - name: Flatten artifacts
         run: |

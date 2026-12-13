@@ -40,6 +40,10 @@ Which build is tested:
 Checks an installation on a systemd host (Debian / Ubuntu) and, with
 `--device`, runs a sniff test on the drive.
 
+`--deb-dir` takes a directory with the `.deb` files: unpack the bundle of
+the host's Ubuntu release (`aurora-ltfs-<version>-ubuntu<release>-amd64.tar.gz`
+of the GitHub Release) and pass the directory it contains.
+
 ```bash
 # packages of a release candidate, then the drive
 sudo ./host-check.sh --deb-dir ./rc --expect-version '1.0.2~rc.1' \
