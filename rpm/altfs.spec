@@ -61,7 +61,12 @@ libaltfs.
 %build
 # The source tarball is produced by `make dist`, so it already contains a
 # generated configure script. No need to bootstrap again here.
-%configure --disable-static --with-systemdsystemunitdir=%{_unitdir} --with-sysusersdir=%{_sysusersdir}
+# libxml2 2.12.5 of EL10 does not report the encoding of a document at its root
+# element, where the label and index parsers check it (#351)
+%if 0%{?rhel} == 10
+%global xml_encoding_opt --enable-xml-null-encoding-as-utf8
+%endif
+%configure --disable-static --with-systemdsystemunitdir=%{_unitdir} --with-sysusersdir=%{_sysusersdir} %{?xml_encoding_opt}
 %make_build
 
 %install
