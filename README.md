@@ -119,7 +119,9 @@ Apple silicon gets a pre-built bottle (Homebrew in its default prefix, `/opt/hom
 
 ## Container image
 
-Release images are published to GHCR for x86_64. Images are tagged
+Release images are published to GHCR for x86_64. The image is Ubuntu 26.04
+with the `.deb` packages of the release installed; the images of the 1.x
+releases are Ubuntu 24.04. Images are tagged
 `X.Y.Z` / `X.Y` / `X` only — there is deliberately no `latest` tag, so the
 version you run never changes behind your back. Pick one explicitly: `X.Y`
 follows the newest patch release of that line, `X` the newest release of
