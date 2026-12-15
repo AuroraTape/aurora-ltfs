@@ -3,6 +3,8 @@
 # Built from the .deb packages produced by the `deb` job in
 # .github/workflows/release.yml, so the image content is identical to the
 # deb release. The build context must contain the packages under debs/.
+# They must be the packages built on the release of the base image: the
+# packages of another Ubuntu release do not install.
 #
 # The image has no entrypoint on purpose: it is a toolbox. Invoke the
 # command you need explicitly, e.g.:
@@ -13,7 +15,7 @@
 #     ghcr.io/auroratape/aurora-ltfs:<version> \
 #     altfs -o devname=/dev/sg0 /ltfs
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 COPY debs/ /tmp/debs/
 
