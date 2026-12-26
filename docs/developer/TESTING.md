@@ -163,6 +163,13 @@ Rules the existing tests follow:
   megabytes are plenty. `test_large_writes.py` is the exception that needs
   more, and it formats with a small block size instead.
 
+For a failure that has to come from the I/O scheduler itself, set
+`ALTFS_TEST_IOSCHED_TRUNCATE_ERROR` in the environment of `altfs` to a
+negative error code (for example `-5`): `iosched_truncate()` then returns
+that code without calling the scheduler. `tests/fsapi/test_truncate.py` uses
+it to check that `ltfs_fsops_truncate()` reports the scheduler error instead
+of overwriting it with the result of the block-count update (issue #326).
+
 ## The `file` tape backend
 
 `src/tape_drivers/generic/file/` is a tape drive and a cartridge made of a

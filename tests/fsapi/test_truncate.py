@@ -1,6 +1,14 @@
+import errno
 import os
 
 import pytest
+
+from common.altfs import format_tape, mount_tape, umount_tape
+from common.helpers import get_xattr, set_xattr
+
+_BLOCK = 512 * 1024
+_REFERENCED_BLOCKS = "ltfs.vendor.Aurora.referencedBlocks"
+_TRUNCATE_FAULT = "ALTFS_TEST_IOSCHED_TRUNCATE_ERROR"
 
 
 def test_truncate_to_zero(mounted_tape):
@@ -53,3 +61,50 @@ def test_truncate_directory_raises(mounted_tape):
     d.mkdir()
     with pytest.raises(OSError):
         os.truncate(d, 0)
+
+
+def test_truncate_updates_referenced_blocks(mounted_tape):
+    before = int(get_xattr(mounted_tape, _REFERENCED_BLOCKS))
+    p = mounted_tape / "t_blocks.bin"
+    p.write_bytes(b"x" * (2 * _BLOCK + 1))
+    set_xattr(mounted_tape, "ltfs.sync", "truncate block count")
+
+    assert int(get_xattr(mounted_tape, _REFERENCED_BLOCKS)) >= before + 3
+    os.truncate(p, 0)
+    assert int(get_xattr(mounted_tape, _REFERENCED_BLOCKS)) == before
+
+
+def test_truncate_error_is_not_overwritten_by_block_count_update(tmp_path, monkeypatch):
+    """A scheduler truncate error must reach the caller even though the
+    follow-up used-block update would succeed (issue #326)."""
+    tape_dir = tmp_path / "tape"
+    mnt = tmp_path / "mnt"
+    tape_dir.mkdir()
+    mnt.mkdir()
+    format_tape(tape_dir, serial="TRUNC0", label="trunc")
+    payload = b"truncate me" * (16 * 1024)
+
+    mount_tape(tape_dir, mnt)
+    try:
+        (mnt / "f").write_bytes(payload)
+    finally:
+        umount_tape(mnt)
+
+    monkeypatch.setenv(_TRUNCATE_FAULT, str(-errno.EIO))
+    mount_tape(tape_dir, mnt)
+    try:
+        before = int(get_xattr(mnt, _REFERENCED_BLOCKS))
+        with pytest.raises(OSError) as exc:
+            os.truncate(mnt / "f", 0)
+        assert exc.value.errno == errno.EIO
+        assert (mnt / "f").stat().st_size == len(payload)
+        assert int(get_xattr(mnt, _REFERENCED_BLOCKS)) == before
+    finally:
+        umount_tape(mnt)
+
+    monkeypatch.delenv(_TRUNCATE_FAULT)
+    mount_tape(tape_dir, mnt)
+    try:
+        assert (mnt / "f").read_bytes() == payload
+    finally:
+        umount_tape(mnt)

@@ -1891,13 +1891,13 @@ int ltfs_fsops_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
 	}
 
 	ret = iosched_truncate(d, length, vol);
+	if (ret < 0)
+		return ret;
 
-	if (ret == 0 && dcache_initialized(vol))
+	if (dcache_initialized(vol))
 		dcache_flush(d, (FLUSH_EXTENT_LIST | FLUSH_METADATA), vol);
 
-	ret = ltfs_fsops_update_used_blocks(d, vol);
-
-	return ret;
+	return ltfs_fsops_update_used_blocks(d, vol);
 }
 
 int ltfs_fsops_truncate_path(const char *path, off_t length, ltfs_file_id *id, struct ltfs_volume *vol)

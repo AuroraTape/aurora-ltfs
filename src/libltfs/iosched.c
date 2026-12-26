@@ -268,12 +268,25 @@ int iosched_flush(struct dentry *d, bool closeflag, struct ltfs_volume *vol)
 int iosched_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
 {
 	int ret;
+	const char *fault;
 	struct iosched_priv *priv = (struct iosched_priv *) vol ? vol->iosched_handle : NULL;
 
 	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(priv, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(priv->ops, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(priv->ops->truncate, -LTFS_NULL_ARG);
+
+	/*
+	 * Fault injection for the test suite: a negative value makes truncate fail
+	 * with that error before the scheduler is called, without affecting the
+	 * rest of the volume.
+	 */
+	fault = getenv("ALTFS_TEST_IOSCHED_TRUNCATE_ERROR");
+	if (fault) {
+		ret = atoi(fault);
+		if (ret < 0)
+			return ret;
+	}
 
 	ret = priv->ops->truncate(d, length, priv->backend_handle);
 	return ret;
