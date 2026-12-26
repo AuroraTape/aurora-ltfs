@@ -112,7 +112,7 @@ int _mkltfs_validate_options(char *prg_name, struct ltfs_volume *vol,
 	struct other_format_opts *opt);
 
 /* Command line options */
-static const char *short_options = "i:e:d:b:s:n:r:cokwfqhpV";
+static const char *short_options = "i:e:d:b:s:n:r:cokwfqhV";
 static struct option long_options[] = {
 	{"config",          1, 0, 'i'},
 	{"backend",         1, 0, 'e'},
@@ -373,7 +373,7 @@ int main(int argc, char **argv)
 				show_usage(argv[0], opt.config);
 				return 0;
 			case 'V':
-				ltfsresult(AMK0052I, "mkltfs", PACKAGE_VERSION);
+				ltfsresult(AMK0052I, "mkaltfs", PACKAGE_VERSION);
 				ltfsresult(AMK0052I, "LTFS Format Specification", LTFS_INDEX_VERSION_STR);
 				return 0;
 			case '?':
@@ -440,7 +440,7 @@ int main(int argc, char **argv)
 	cmd_args = calloc(1, cmd_args_len + 1);
 	if (!cmd_args) {
 		/* Memory allocation failed */
-		ltfsmsg(ALC0002E, "mkltfs (arguments)");
+		ltfsmsg(ALC0002E, "mkaltfs (arguments)");
 		return MKLTFS_OPERATIONAL_ERROR;
 	}
 	strcat(cmd_args, argv[0]);

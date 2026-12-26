@@ -155,7 +155,7 @@ int _ltfsck_validate_options(struct other_check_opts *opt);
 void print_criteria_info(struct ltfs_volume *vol);
 
 /* Command line options */
-static const char *short_options = "i:e:g:v:rnfzlmjkqhpoV";
+static const char *short_options = "i:e:g:v:rnfzlmjkqhoV";
 static struct option long_options[] = {
 	{"config",               1, 0, 'i'},
 	{"backend",              1, 0, 'e'},
@@ -391,7 +391,7 @@ int main(int argc, char **argv)
 				++num_of_o;
 				break;
 			case 'V':
-				ltfsresult(ACK0085I, "ltfsck", PACKAGE_VERSION);
+				ltfsresult(ACK0085I, "altfsck", PACKAGE_VERSION);
 				ltfsresult(ACK0085I, "LTFS Format Specification", LTFS_INDEX_VERSION_STR);
 				return 0;
 			case '?':
@@ -453,7 +453,7 @@ int main(int argc, char **argv)
 	cmd_args = calloc(1, cmd_args_len + 1);
 	if (!cmd_args) {
 		/* Memory allocation failed */
-		ltfsmsg(ALC0002E, "ltfsck (arguments)");
+		ltfsmsg(ALC0002E, "altfsck (arguments)");
 		return LTFSCK_OPERATIONAL_ERROR;
 	}
 	strcat(cmd_args, argv[0]);

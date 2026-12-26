@@ -33,12 +33,12 @@
 //  AA_Copyright_END
 //
 
-// Messages for ltfsindextool.
+// Messages for altfsindextool.
 root:table {
 	messages:table {
 		prefix:string { "AIX" }
 		end_id: int { 19989 }
-		AIX0001I:string { "Starting ltfsindextool, %s version %s, log level %d" }
+		AIX0001I:string { "Starting altfsindextool, %s version %s, log level %d" }
 		AIX0002E:string { "Cannot allocate LTFS volume structure" }
 		AIX0003I:string { "%s" }
 		AIX0004I:string { "GCC version is %s" }

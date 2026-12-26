@@ -84,7 +84,7 @@ root:table {
 		ALB0044E:string { "Cannot write index: failed to locate append position on partition %c (%d)" }
 		ALB0045E:string { "Cannot write index: failed to determine medium position (%d)" }
 		ALB0046E:string { "Cannot write index: failed to write file mark (%d)" }
-		ALB0047E:string { "Cannot write index: failed to generate and write XML data (%d). The medium might be in an inconsistent state; unmount and run ltfsck" }
+		ALB0047E:string { "Cannot write index: failed to generate and write XML data (%d). The medium might be in an inconsistent state; unmount and run altfsck" }
 		ALB0048E:string { "Cannot read: failed to determine medium position (%d)" }
 		ALB0049E:string { "Cannot read: failed to locate (%d) to partition %c, record %llu" }
 		ALB0050E:string { "Cannot read: expected %u bytes from cache, but received %lu bytes" }
@@ -145,7 +145,7 @@ root:table {
 		ALB0105E:string { "Cannot check medium: failed to write a file mark to the data partition (%d)" }
 		ALB0106E:string { "Cannot check medium: failed to write a file mark to the index partition (%d)" }
 		ALB0107E:string { "Cannot check medium: pointer verification failed (%d)" }
-		ALB0108E:string { "Medium check failed: extra blocks detected. Run ltfsck" }
+		ALB0108E:string { "Medium check failed: extra blocks detected. Run altfsck" }
 		ALB0109E:string { "Medium check failed: detected invalid extents" }
 		ALB0110E:string { "Cannot check medium: failed to save index partition append position (%d)" }
 		ALB0111I:string { "Generating lost and found directory" }
@@ -184,7 +184,7 @@ root:table {
 		ALB0144E:string { "Medium revalidation failed (%d). Unmount the tape before continuing. (%s)" }
 		ALB0145E:string { "Cannot format: failed to get data key (%d)" }
 		ALB0146E:string { "Cannot format: failed to set data key (%d)" }
-		ALB0147E:string { "Symbolic link might be replaced by data file. Use ltfsck for recovery" }
+		ALB0147E:string { "Symbolic link might be replaced by data file. Use altfsck for recovery" }
 		ALB0148E:string { "Cannot write index: failed to flush buffered data (%d)" }
 		ALB0149E:string { "Failed to seek index: seek invalid partition (%c, %c)" }
 		ALB0150E:string { "Failed to recover tape: cannot write the index to an invalid position in the data partition (%lld, %lld, %d)" }
@@ -275,7 +275,7 @@ root:table {
 		ALB0235W:string { "Tape backend does not support missing EOD detection" }
 		ALB0236E:string { "EOD of %s(%d) is missing. A deep recovery operation is required" }
 		ALB0237I:string { "Attempting to mount a cartridge without EOD status check" }
-		ALB0238E:string { "Use ltfsck with the --deep-recovery option" }
+		ALB0238E:string { "Use altfsck with the --deep-recovery option" }
 		ALB0239I:string { "Changing the drive setting %s" }
 		ALB0240I:string { "Maximum device block size is %d" }
 		ALB0241I:string { "EOD information (%s) is corrupted" }
@@ -290,7 +290,7 @@ root:table {
 		ALB0250E:string { "Cannot read LTFS label: max transfer length is shorter than max LTFS label length (%d)" }
 		ALB0251I:string { "Starting a long wipe operation. This can take over 3 hours" }
 		ALB0252E:string { "Failed to wipe the medium (%d)" }
-		ALB0253E:string { "Use the ltfsck command with the --salvage-rollback-points option and select the latest index from the list\n           Then use the ltfs command with the -o rollback-mount-no-eod option by specifying the generation" }
+		ALB0253E:string { "Use the altfsck command with the --salvage-rollback-points option and select the latest index from the list\n           Then use the altfs command with the -o rollback_mount=<gen> and -o force_mount_no_eod options by specifying the generation" }
 		ALB0254I:string { "Encountered the last data on the tape (%d). The last read index generation is %d" }
 		ALB0255E:string { "Failed to initialize file system component (%d)" }
 		ALB0256I:string { "Writing index of %s to %c (Reason: %s, %lld files) %s" }

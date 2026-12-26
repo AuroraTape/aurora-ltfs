@@ -801,7 +801,7 @@ int main(int argc, char **argv)
 	cmd_args = calloc(1, cmd_args_len + 1);
 	if (!cmd_args) {
 		/* Memory allocation failed */
-		ltfsmsg(ALC0002E, "ltfs (arguments)");
+		ltfsmsg(ALC0002E, "altfs (arguments)");
 		return -ENOMEM;
 	}
 	strcat(cmd_args, argv[0]);
