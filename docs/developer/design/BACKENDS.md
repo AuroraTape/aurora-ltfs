@@ -2,7 +2,8 @@
 
 libaltfs talks to everything outside itself through plugins: shared
 libraries loaded at start that each implement one function table. There are
-four tables, declared in `src/libltfs/`:
+five tables, four declared in `src/libltfs/` and the medium changer table in
+`src/libaltfschanger/`:
 
 | Kind | Table | Declared in | Dispatch layer | Implementations |
 |:---|:---|:---|:---|:---|
@@ -10,14 +11,17 @@ four tables, declared in `src/libltfs/`:
 | I/O scheduler | `struct iosched_ops` | `iosched_ops.h` | `iosched.c` | `src/iosched/` (`unified`, `fcfs`) |
 | Dentry cache | `struct dcache_ops` | `dcache_ops.h` | `dcache.c` | none in this tree |
 | Key manager (KMI) | `struct kmi_ops` | `kmi_ops.h` | `kmi.c` | `src/kmi/` (`simple`, `flatfile`) |
+| Medium changer | `struct changer_ops` | `changer_ops.h` | `libaltfschanger/changer.c` | `src/changer_drivers/generic/file/` (`file`) |
 
 The dispatch layer is the only code that holds a pointer to the table. The
 rest of libaltfs calls `tape_*()`, `iosched_*()`, `dcache_*()` and `kmi_*()`
 functions, and that is where the locking, the retries and the state that is
-common to every implementation live. This document describes each table:
-when its operations are called, what they must return and what the dispatch
-layer does around them. How a FUSE request travels through these layers is
-the subject of the components design document (`COMPONENTS.md`).
+common to every implementation live. The medium changer layer wraps its table
+the same way; its operations are described in `COMPONENTS.md`. This document
+describes each libaltfs table: when its operations are called, what they must
+return and what the dispatch layer does around them. How a FUSE request
+travels through these layers is the subject of the components design document
+(`COMPONENTS.md`).
 
 ## Loading a plugin
 
@@ -26,31 +30,101 @@ names the default of each kind with `default TYPE NAME` (the file and its
 local companion are described in the
 [configuration guide](../../user/CONFIGURATION.md)). `plugin_load()` in
 `src/libltfs/plugin.c` looks the path up by type and name, `dlopen()`s it and
-resolves two symbols:
+resolves three symbols:
 
-| Type | Table symbol | Message bundle symbol |
-|:---|:---|:---|
-| `tape` | `tape_dev_get_ops` | `tape_dev_get_message_bundle_name` |
-| `iosched` | `iosched_get_ops` | `iosched_get_message_bundle_name` |
-| `dcache` | `dcache_get_ops` | `dcache_get_message_bundle_name` |
-| `kmi` | `kmi_get_ops` | `kmi_get_message_bundle_name` |
+| Type | ABI descriptor symbol | Table symbol | Message bundle symbol |
+|:---|:---|:---|:---|
+| `tape` | `tape_dev_get_plugin_abi` | `tape_dev_get_ops` | `tape_dev_get_message_bundle_name` |
+| `iosched` | `iosched_get_plugin_abi` | `iosched_get_ops` | `iosched_get_message_bundle_name` |
+| `changer` | `changer_get_plugin_abi` | `changer_get_ops` | `changer_get_message_bundle_name` |
+| `dcache` | `dcache_get_plugin_abi` | `dcache_get_ops` | `dcache_get_message_bundle_name` |
+| `kmi` | `kmi_get_plugin_abi` | `kmi_get_ops` | `kmi_get_message_bundle_name` |
 
-Both symbols are required; a missing one is `-LTFS_PLUGIN_LOAD`. The table
-function returns the address of a statically initialised `struct`. The
-message function returns the name of the plugin's ICU message bundle and a
-pointer to its compiled data (the `AT*`, `AIU*`, `AKS*`, ... messages under
-`messages/`), or `NULL` when the plugin has none; a bundle is registered with
-`ltfsprintf_load_plugin()` so that `ltfsmsg()` resolves the plugin's IDs.
-`plugin.c` also knows the names `changer` and `crepos`; nothing in this tree
-implements them.
+All three are required; a missing one is `-LTFS_PLUGIN_LOAD`. The descriptor
+function returns a pointer to a statically initialised
+`struct ltfs_plugin_abi`; the table function returns the address of a
+statically initialised `struct`; the message function returns the name of the
+plugin's ICU message bundle and a pointer to its compiled data (the `AT*`,
+`AIU*`, `AKS*`, ... messages under `messages/`), or `NULL` when the plugin has
+none. A bundle is registered with `ltfsprintf_load_plugin()` so that
+`ltfsmsg()` resolves the plugin's IDs. The configuration parser also accepts
+the type `crepos`; it has no operation table in this tree and `plugin_load()`
+rejects it as an unsupported plugin type.
 
-Every table is complete or the plugin is rejected: the dispatch layer walks
-the table as an array of pointers and fails with `-LTFS_PLUGIN_INCOMPLETE`
-when one is `NULL` (`tape_device_open()`, `iosched_init()`, `kmi_init()`,
-`dcache_init()`). A backend that does not support an operation implements it
-and returns an error code (`-EDEV_UNSUPPORTED_FUNCTION` for a drive
-operation), or does nothing and returns 0 where the interface says that is
-acceptable.
+Every table is complete or the plugin is rejected: once the table layout has
+been validated, the dispatch layer walks the table as an array of pointers
+and fails with `-LTFS_PLUGIN_INCOMPLETE` when one is `NULL`
+(`tape_device_open()`, `iosched_init()`, `kmi_init()`, `dcache_init()`). A
+backend that does not support an operation implements it and returns an error
+code (`-EDEV_UNSUPPORTED_FUNCTION` for a drive operation), or does nothing
+and returns 0 where the interface says that is acceptable.
+
+### Plugin ABI (version 2)
+
+The operation tables are C structures compiled into the plugin, so a plugin
+built from older headers may have a shorter table, and one built with changed
+members or signatures may have function pointers at the wrong offsets. The
+host must not scan or call the table until it has checked which layout the
+plugin provides. `src/libltfs/plugin_abi.h` defines the descriptor and
+`LTFS_PLUGIN_ABI_VERSION` (currently 2). Every version 2 plugin exports
+`<prefix>_get_plugin_abi()`, which returns a pointer to a static
+`struct ltfs_plugin_abi`:
+
+- `magic` is `LTFS_PLUGIN_ABI_MAGIC`.
+- `abi_version` is the `LTFS_PLUGIN_ABI_VERSION` the plugin was built against.
+- `type` is one of `enum ltfs_plugin_type_id`: `iosched`, `tape`, `changer`,
+  `dcache` or `kmi`, the five plugin types that have an operation table.
+- `table_size` is the `sizeof(struct X_ops)` the plugin was built against.
+- `reserved` must be zero in ABI version 2.
+
+`plugin_load()` resolves and calls the descriptor accessor first and
+validates the descriptor before it resolves or calls `<prefix>_get_ops()` or
+reads any entry of the table. A plugin rejected there is unloaded and the
+load returns `-LTFS_PLUGIN_LOAD` with a diagnostic naming the plugin type and
+name:
+
+| Condition | Message |
+|:---|:---|
+| descriptor symbol missing (a version 1 plugin) | `ALP0132E` |
+| NULL descriptor, bad magic or non-zero `reserved` | `ALP0133E` |
+| descriptor `type` is not the configured plugin type | `ALP0134E` |
+| `abi_version` is not `LTFS_PLUGIN_ABI_VERSION` | `ALP0135E` |
+| `table_size` is not `sizeof(struct X_ops)` | `ALP0136E` |
+| plugin type is unknown or `crepos` | `ALP0137E` |
+
+Only a plugin that passes these checks is asked for its operation table; a
+missing table accessor (`ALP0007E`), a missing message bundle accessor
+(`ALP0009E`) or a `NULL` table (`ALP0008E`) is rejected as well.
+
+ABI version 2 has no nullable optional slots. The table is a dense array of
+function pointers in the order its header declares, and every entry is
+required: the dispatch layers reject `NULL` with `-LTFS_PLUGIN_INCOMPLETE`,
+and the changer layer checks the operations it needs in `_check_ops()`. A
+backend that does not support an operation represents it as a required entry
+that returns the contract's unsupported error (usually
+`-EDEV_UNSUPPORTED_FUNCTION`) or does nothing where the contract allows it.
+Adding, removing, reordering or changing the signature of an operation
+changes the table layout or size and requires a new
+`LTFS_PLUGIN_ABI_VERSION` together with matching changes to the headers,
+descriptors and host check.
+
+**Migration from version 1.** Version 1 plugins export only
+`<prefix>_get_ops()` and `<prefix>_get_message_bundle_name()` and have no
+descriptor; `plugin_load()` cannot verify their table layout and rejects
+them with `ALP0132E`. There is no compatibility mode. Rebuild the plugin
+against the current headers:
+
+- Include the operations header (it includes `plugin_abi.h`) and declare
+  `<prefix>_get_plugin_abi()` next to `<prefix>_get_ops()` in the header.
+- In the plugin source, define it with one line:
+  `LTFS_DEFINE_PLUGIN_ABI(<prefix>_get_plugin_abi, LTFS_PLUGIN_TYPE_<TYPE>, struct X_ops)`.
+  An out-of-tree plugin can instead return its own static
+  `struct ltfs_plugin_abi` filled with the constants above.
+- The table contents and `X_get_ops()` do not change if the plugin already
+  implements every operation.
+- Rebuild and reinstall all plugins together with the commands and
+  `libaltfs` that load them. A mixed installation leaves old plugins that
+  are rejected at startup; version 2 does not accept version 1 tables.
 
 ### Who loads what, and when
 
@@ -353,9 +427,10 @@ so that a key can be looked up again after a drive power-on reset.
 
 ## Adding a backend
 
-1. Implement every function of the table and the two symbols; the `file`
-   backend is the most readable tape example, `fcfs` the scheduler one,
-   `simple` the KMI one.
+1. Implement every function of the table and the three symbols (the ABI
+   descriptor accessor through `LTFS_DEFINE_PLUGIN_ABI()`, the table and the
+   message bundle accessor); the `file` backend is the most readable tape
+   example, `fcfs` the scheduler one, `simple` the KMI one.
 2. Return the codes the dispatch layer understands: `-EDEV_*` from a tape
    backend (add a constant to `ltfs_error.h` and its `AED` message when no
    existing code fits), `-LTFS_*` elsewhere.

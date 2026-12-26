@@ -272,6 +272,8 @@ struct kmi_ops *kmi_get_ops(void)
 	return &flatfile_ops;
 }
 
+LTFS_DEFINE_PLUGIN_ABI(kmi_get_plugin_abi, LTFS_PLUGIN_TYPE_KMI, struct kmi_ops)
+
 #ifndef mingw_PLATFORM
 extern char kmi_flatfile_dat[];
 #endif

@@ -345,10 +345,13 @@ given (`altfs.c`, after `fuse_main()` returns).
 `plugin.c` loads a plugin with `dlopen()` from the path that `altfs.conf`
 gives for its type and name (`config_file.c`; `plugin tape sg <path>`,
 `default tape sg`, and `altfs.conf.local` for site changes) and looks up
-two symbols: `<type>_get_ops()`, which returns the operation table, and
-`<type>_get_message_bundle_name()`, which names the plugin's message
-catalog so that its messages join the program's. The five types and their
-interfaces:
+three symbols: `<prefix>_get_plugin_abi()`, which returns the ABI descriptor
+(plugin type, ABI version and operation table size), `<prefix>_get_ops()`,
+which returns the operation table, and `<prefix>_get_message_bundle_name()`,
+which names the plugin's message catalog so that its messages join the
+program's. `plugin_load()` validates the descriptor before it calls
+`<prefix>_get_ops()` or reads the table; `BACKENDS.md` ("Plugin ABI") lists
+the checks and the migration rules. The five types and their interfaces:
 
 | Type | Interface | Operations | Used by |
 |:--|:--|:--|:--|
@@ -359,7 +362,8 @@ interfaces:
 | `dcache` | `src/libltfs/dcache_ops.h`, `struct dcache_ops` | dormant, see above; becomes the dentry plugin in the target layering | nothing |
 
 `config_file.c` also accepts the type `crepos` in a configuration file;
-nothing in this tree loads it.
+nothing in this tree loads it, and `plugin_load()` rejects it as an
+unsupported plugin type.
 
 Each plugin parses its own `-o` options: libaltfs hands the FUSE option
 list to `tape_parse_opts()` and `kmi_parse_opts()`, which call the

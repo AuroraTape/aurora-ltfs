@@ -169,5 +169,11 @@ root:table {
 		ALP0129I:string { "Current position is (%llu, %llu), Error position is (%llu, %llu)" }
 		ALP0130I:string { "The drive answered %s with an operation in progress: wait for the drive to become ready, then issue the command again" }
 		ALP0131E:string { "The drive did not become ready after %s reported an operation in progress (%d seconds, %d)" }
+		ALP0132E:string { "Cannot load %s plug-in \'%s\': plug-in does not export an ABI descriptor; rebuild it for this version of Aurora LTFS" }
+		ALP0133E:string { "Cannot load %s plug-in \'%s\': invalid plug-in ABI descriptor" }
+		ALP0134E:string { "Cannot load %s plug-in \'%s\': ABI descriptor has plug-in type %u, expected %u" }
+		ALP0135E:string { "Cannot load %s plug-in \'%s\': unsupported plug-in ABI version %u (expected %u)" }
+		ALP0136E:string { "Cannot load %s plug-in \'%s\': operation table size %u does not match the host size %u" }
+		ALP0137E:string { "Cannot load %s plug-in \'%s\': unsupported plug-in type" }
 	}
 }
