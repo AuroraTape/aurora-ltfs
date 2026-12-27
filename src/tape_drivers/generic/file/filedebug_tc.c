@@ -641,7 +641,7 @@ int filedebug_read(void *device, char *buf, size_t count, struct tc_position *po
 	ssize_t bytes_read;
 	int fd;
 
-	ltfsmsg(ATF0006D, (unsigned int)count, state->current_position.partition,
+	ltfsmsg(ATF0006B, (unsigned int)count, state->current_position.partition,
 		(unsigned long long)state->current_position.block,
 		(unsigned long long)state->current_position.filemarks);
 
@@ -756,7 +756,7 @@ int filedebug_read(void *device, char *buf, size_t count, struct tc_position *po
 			++state->current_position.block;
 			pos->block = state->current_position.block;
 
-			ltfsmsg(ATF0015D, bytes_read);
+			ltfsmsg(ATF0015A, bytes_read);
 			return bytes_read;
 		}
 
@@ -776,7 +776,7 @@ int filedebug_write(void *device, const char *buf, size_t count, struct tc_posit
 	int fd;
 	ssize_t written;
 
-	ltfsmsg(ATF0017D, (unsigned int)count, state->current_position.partition,
+	ltfsmsg(ATF0017B, (unsigned int)count, state->current_position.partition,
 		(unsigned long long)state->current_position.block,
 		(unsigned long long)state->current_position.filemarks);
 
@@ -1084,7 +1084,7 @@ int filedebug_locate(void *device, struct tc_position dest, struct tc_position *
 	tape_filemarks_t count_fm = 0;
 	tape_block_t     i;
 
-	ltfsmsg(ATF0100D, "locate", (unsigned long long)dest.partition,
+	ltfsmsg(ATF0100C, "locate", (unsigned long long)dest.partition,
 		(unsigned long long)dest.block);
 
 	if (!state->ready) {
@@ -2062,7 +2062,7 @@ int filedebug_read_attribute(void *device, const tape_partition_t part, const ui
 	int fd;
 	ssize_t bytes_read;
 
-	ltfsmsg(ATF0100D, "readattr", (unsigned long long)part, (unsigned long long)id);
+	ltfsmsg(ATF0100C, "readattr", (unsigned long long)part, (unsigned long long)id);
 
 	/* Open attribute record */
 	fname = _filedebug_make_attrname(state, part, id);
@@ -2106,7 +2106,7 @@ int filedebug_write_attribute(void *device, const tape_partition_t part
 		id = ltfs_betou16(buf + i);
 		attr_size = ltfs_betou16(buf + (i + 3));
 
-		ltfsmsg(ATF0100D, "writeattr", (unsigned long long)part, (unsigned long long)id);
+		ltfsmsg(ATF0100C, "writeattr", (unsigned long long)part, (unsigned long long)id);
 
 		/* Create attribute record */
 		fname = _filedebug_make_attrname(state, part, id);

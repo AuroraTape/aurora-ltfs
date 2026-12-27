@@ -45,7 +45,7 @@ root:table {
 		ATF0003E:string { "Cannot open redirecting file (%s)" }
 		ATF0004I:string { "Opening a directory through generic file driver (%s)" }
 		ATF0005E:string { "Cannot open the device directory (%s)" }
-		ATF0006D:string { "Backend read: %u bytes (from position=(%u, %llu), FMs %llu)" }
+		ATF0006B:string { "Backend read: %u bytes (from position=(%u, %llu), FMs %llu)" }
 		ATF0007E:string { "Cannot read: unit not ready" }
 		ATF0008E:string { "Pseudo-error on %s" }
 		ATF0009E:string { "Cannot read: already at EOD" }
@@ -54,9 +54,9 @@ root:table {
 		ATF0012E:string { "Cannot read: failed to open file (%d)" }
 		ATF0013E:string { "Cannot read: failed to read file (%d)" }
 		ATF0014E:string { "Cannot read: failed to close file (%d)" }
-		ATF0015D:string { "Backend read: returning %zd bytes" }
+		ATF0015A:string { "Backend read: returning %zd bytes" }
 		ATF0016E:string { "Cannot read: no block at current position" }
-		ATF0017D:string { "Backend write: %u bytes (at position=(%u, %llu), FMs %llu)" }
+		ATF0017B:string { "Backend write: %u bytes (at position=(%u, %llu), FMs %llu)" }
 		ATF0018E:string { "Cannot write: unit not ready" }
 		ATF0019E:string { "Cannot write: null input buffer" }
 		ATF0020I:string { "Pseudo-error on write. Good return code, but a record to emulate a write error did not get sent to the drive" }
@@ -142,7 +142,7 @@ root:table {
 
 		ATF0098D:string { "Backend %s" }
 		ATF0099D:string { "Backend %s: %llu" }
-		ATF0100D:string { "Backend %s: (%llu, %llu)" }
+		ATF0100C:string { "Backend %s: (%llu, %llu)" }
 		ATF0101D:string { "Backend %s: (%llu, %llu) FM = %llu" }
 		ATF0102I:string { "FILE backend options:\n    -o devname=<dev>          LTFS emulation directory (default=%s)\n" }
 	}

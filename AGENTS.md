@@ -177,13 +177,13 @@ altfsck -d <device_name>
 
 ### Message Structure
 - Messages defined in `messages/` directory
-- Message ID format: `A` + 2-letter component code + 4-digit number + severity letter (`E`rror, `W`arning, `I`nfo, `D`ebug)
-  - Example: `AFS0001I`, `ALC0002E`, `AED0098E`
+- Message ID format: `A` + 2-letter component code + 4-digit number + severity letter (`E`rror, `W`arning, `I`nfo; debug levels `D`=3, `C`=4, `B`=5, `A`=6)
+  - Example: `AFS0001I`, `ALC0002E`, `AED0098E`, `ATF0100C`
   - The full format description and the component-code table are in `messages/README`
 - Number part of message must be unique within its prefix
   - It means AFS0001W must not be used if AFS0001I is used (AFS0001 and ACK0001 can coexist)
 - Number part of message must not be reused once used
-  - It means AFS0001[EWID] must not be used if AFS0001[EWID] is already commented out
+  - It means AFS0001[EWIDCBA] must not be used if AFS0001[EWIDCBA] is already commented out
 - Message ID must be commented out when it is not required anymore
 - Each component has its own message file
 - Consistency between source and catalogs is checked by `validate_error_messages.py` (repository root)
@@ -192,12 +192,13 @@ altfsck -d <device_name>
 
 **Uniqueness:**
 - Number part of message must be unique across all severities within its prefix
-  - Example: If `AFS0001I` is used, `AFS0001E`, `AFS0001W`, and `AFS0001D` cannot be used
+  - Example: If `AFS0001I` is used, `AFS0001E`, `AFS0001W`, and any debug letter (`AFS0001D`, `AFS0001C`, `AFS0001B`, `AFS0001A`) cannot be used
 
 **Once Released (in any release/tag):**
 - Message IDs must NEVER be reused after a release
 - Message number must NEVER be reused, even with different severity
   - Example: If `AFS0123I` existed in a release, you cannot later add `AFS0123E`
+- Exception: a debug message may move between `D`, `C`, `B` and `A` under the same number (a noisy message demoted to a deeper level). The number stays with the same message; the severity of E, W and I messages never changes, and the debug group as a whole is fixed
 - Obsolete messages must be commented out (not deleted) to reserve the ID
   - When commenting out, add `unused` prefix before the message ID
   - Example: `//unused AFS0123I:string { "Old message" }`
@@ -222,3 +223,4 @@ altfsck -d <device_name>
 - Do not provide any changes which cannot be compiled
 - Do not use duplicated message number under the `messages` directory
 - Do not reuse any message number which is commented out under the `messages` directory
+- Do not change the severity letter of a released E, W or I message; a debug message may only move between `D`, `C`, `B` and `A` under the same number

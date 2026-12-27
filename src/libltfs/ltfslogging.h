@@ -50,10 +50,10 @@ enum ltfs_log_levels {
 	LTFS_ERR    = 0,  /* Fatal error or operation failed unexpectedly */
 	LTFS_WARN   = 1,  /* Unexpected condition, but the program can continue */
 	LTFS_INFO   = 2,  /* Helpful message */
-	LTFS_DEBUG  = 3,  /* Diagnostic messages (Level 0: Base Level) */
-	LTFS_DEBUG1 = 4,  /* Diagnostic messages (Level 1) */
-	LTFS_DEBUG2 = 5,  /* Diagnostic messages (Level 2) */
-	LTFS_DEBUG3 = 6,  /* Diagnostic messages (Level 3), the highest level */
+	LTFS_DEBUG  = 3,  /* Diagnostic messages (Level 0: Base Level, ID letter D) */
+	LTFS_DEBUG1 = 4,  /* Diagnostic messages (Level 1, ID letter C) */
+	LTFS_DEBUG2 = 5,  /* Diagnostic messages (Level 2, ID letter B) */
+	LTFS_DEBUG3 = 6,  /* Diagnostic messages (Level 3, ID letter A), the highest level */
 };
 
 extern int ltfs_log_level;
@@ -62,7 +62,8 @@ extern bool ltfs_print_thread_id;
 
 /**
  * Derive log level from the severity character at position 7 of a message ID string.
- * Message IDs follow the format A[CC][NNNN][S] where S is E/W/I/D.
+ * Message IDs follow the format A[CC][NNNN][S] where S is E/W/I for errors,
+ * warnings and information, and D/C/B/A for debug levels 3/4/5/6.
  */
 static inline int ltfsmsg_level(const char *id)
 {
@@ -72,6 +73,9 @@ static inline int ltfsmsg_level(const char *id)
 		case 'W': return LTFS_WARN;
 		case 'I': return LTFS_INFO;
 		case 'D': return LTFS_DEBUG;
+		case 'C': return LTFS_DEBUG1;
+		case 'B': return LTFS_DEBUG2;
+		case 'A': return LTFS_DEBUG3;
 		default:  return LTFS_ERR;
 	}
 }

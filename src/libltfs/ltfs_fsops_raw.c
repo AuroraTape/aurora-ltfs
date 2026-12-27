@@ -503,7 +503,7 @@ int ltfs_fsraw_write(struct dentry *d, const char *buf, size_t count, off_t offs
 	struct extent_info tmpext;
 	struct tape_offset logical_start = { .partition = partition, .block = 0 };
 
-	ltfsmsg(ALB0122D, d->platform_safe_name, (long long)offset, (unsigned long long)count);
+	ltfsmsg(ALB0122C, d->platform_safe_name, (long long)offset, (unsigned long long)count);
 
 	CHECK_ARG_NULL(d, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(buf, -LTFS_NULL_ARG);
@@ -560,7 +560,7 @@ ssize_t ltfs_fsraw_read(struct dentry *d, char *buf, size_t count, off_t offset,
 	bool is_first_dp_locate = false;
 	struct ltfs_timespec ts_start, ts_end;
 
-	ltfsmsg(ALB0124D, d->platform_safe_name, (long long)offset, (unsigned long long)count);
+	ltfsmsg(ALB0124C, d->platform_safe_name, (long long)offset, (unsigned long long)count);
 
 	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(d, -LTFS_NULL_ARG);

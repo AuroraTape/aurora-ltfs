@@ -148,7 +148,7 @@ def mount_tape(tape_dir, mnt, sync_type="unmount", extra_opts=()):
         raise RuntimeError(f"FUSE mount did not become ready: {mnt}")
 
 
-def mount_tape_foreground(tape_dir, mnt, sync_type="unmount"):
+def mount_tape_foreground(tape_dir, mnt, sync_type="unmount", extra_opts=()):
     """Mount with altfs running in the foreground (-f) as our child.
 
     Unlike the daemonized default, this lets the caller prove — via
@@ -160,7 +160,7 @@ def mount_tape_foreground(tape_dir, mnt, sync_type="unmount"):
     log = open(os.path.join(os.path.dirname(str(mnt)),
                             "altfs-foreground.log"), "ab")
     proc = subprocess.Popen(
-        ["altfs", "-f"] + _mount_args(tape_dir, mnt, sync_type, ()),
+        ["altfs", "-f"] + _mount_args(tape_dir, mnt, sync_type, extra_opts),
         stdout=log,
         stderr=log,
     )

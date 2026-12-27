@@ -26,7 +26,7 @@ def main():
               "src/libltfs/ltfs_error.h, not allocated consecutively.", file=sys.stderr)
         return 1
 
-    id_re = re.compile(rf"\b{prefix}(\d{{4}})[EIWD]\b")
+    id_re = re.compile(rf"\b{prefix}(\d{{4}})[EWIDCBA]\b")
     numbers = set()
     files = []
     for dirpath, _, names in os.walk(MSG_DIR):
@@ -49,7 +49,7 @@ def main():
     print(f"prefix:   {prefix}")
     print(f"bundle:   {', '.join(files)}")
     print(f"max used: {max(numbers):04d}" if numbers else "max used: (none)")
-    print(f"next id:  {prefix}{nxt:04d}<E|W|I|D>")
+    print(f"next id:  {prefix}{nxt:04d}<E|W|I|D|C|B|A>")
     return 0
 
 

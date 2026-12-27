@@ -1,6 +1,6 @@
 ---
 name: add-message
-description: Add a new log/error message (ltfsmsg ID) to an Aurora LTFS message catalog under messages/ and wire it into the source, following the project's message-ID rules. Use when asked to "add a message", "add a new ltfsmsg", "new message ID", "new error message", or when a code change needs a new AXX####[EWID] ID.
+description: Add a new log/error message (ltfsmsg ID) to an Aurora LTFS message catalog under messages/ and wire it into the source, following the project's message-ID rules. Use when asked to "add a message", "add a new ltfsmsg", "new message ID", "new error message", or when a code change needs a new AXX####[EWIDCBA] ID.
 ---
 
 # add-message
@@ -16,7 +16,7 @@ regenerates the bundle objects and validates.
   - `src/kmi/flatfile.c` → AKF, `src/kmi/simple.c` → AKS
   - `src/tape_drivers/`: common → ATM, freebsd/cam → ATC, generic/file → ATF, generic/itdtimg → ATI, osx/iokit → ATK, linux/sg → ATG, netbsd/scsipi-ibmtape → ATG
   - `src/libltfs/` is split into eight bundles (`messages/libaltfs/l?_root.txt`, prefixes ALB ALC ALF ALG ALI ALJ ALP ALX). Look at the header comment of each `l?_root.txt` and at the prefix already used by neighbouring `ltfsmsg()` calls in the same file, and follow that.
-- **Severity**: E (error), W (warning), I (info), D (debug). The severity letter is part of the ID and cannot be changed later (see rules).
+- **Severity**: E (error), W (warning), I (info), or one of the debug letters D (level 3, base), C (level 4), B (level 5), A (level 6, chattiest). The severity letter is part of the ID and cannot be changed later, except that a debug message may move between D, C, B and A under the same number (see rules).
 - **Text** with printf-style placeholders. The message-checker CI build type-checks the arguments against the catalog text, so `%s`/`%d`/`%lu`/`%llu` must match the C argument types exactly.
 
 ## Steps
@@ -51,8 +51,8 @@ regenerates the bundle objects and validates.
 
 ## Rules baked in (from AGENTS.md / messages/README)
 
-- Number is unique within a prefix across all severities: once `AFS0001I` exists, `AFS0001E/W/D` are forbidden forever.
-- **Never change a message's severity letter.** If severity must change, retire the old ID and allocate a new number.
+- Number is unique within a prefix across all severities: once `AFS0001I` exists, `AFS0001E/W/D/C/B/A` are forbidden forever.
+- **Never change an E, W or I message's severity letter.** If severity must change, retire the old ID and allocate a new number. A debug message may move between `D`, `C`, `B` and `A` under the same number (demote a noisy message to a deeper level).
 - Never reuse a number, including commented-out ones. Retire an ID by commenting it out with an `unused` prefix, do not delete it:
   ```
   		//unused AFS0024W:string { "..." }

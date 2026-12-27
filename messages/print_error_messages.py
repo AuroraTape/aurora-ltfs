@@ -3,7 +3,7 @@
 import os
 import re
 
-re_msgid_bundle = r'(?P<id>[A-Z][A-Z0-9]{6}[EIWD]):string\s*\{\s*(?P<msg>".*")'
+re_msgid_bundle = r'(?P<id>[A-Z][A-Z0-9]{6}[EWIDCBA]):string\s*\{\s*(?P<msg>".*")'
 
 msg_ids = dict()
 

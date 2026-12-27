@@ -11,11 +11,14 @@ in [altfs(8)](reference/altfs.md), [altfsck(8)](reference/altfsck.md) and
 
 Every message has an ID such as `ALB0108E`: three letters for the component,
 four digits, and a severity letter (`E` error, `W` warning, `I`
-informational, `D` debug). The messages go to standard error and to syslog;
-with the deb and rpm packages and rsyslog they are in `/var/log/altfs.log`,
-otherwise in the journal or the system log. `-o verbose=3` makes `altfs`
-log its debug messages as well; `altfsck` and `mkaltfs` take `--verbose=3`
-for the same. See [Configuration](CONFIGURATION.md#logging).
+informational; `D`, `C`, `B`, `A` are debug levels 3 to 6, with `D` the base
+level and `A` the chattiest). The messages go to standard error and to
+syslog; with the deb and rpm packages and rsyslog they are in
+`/var/log/altfs.log`, otherwise in the journal or the system log.
+`-o verbose=3` makes `altfs` log its `D` debug messages as well (higher
+levels, `-o verbose=4` to `6`, add the `C`, `B` and `A` messages); `altfsck`
+and `mkaltfs` take the same levels as `--verbose=3` to `--verbose=6`. See
+[Configuration](CONFIGURATION.md#logging).
 
 The first error in the log is the one that matters: what follows is usually
 the consequence. Two lines to have at hand for every problem:

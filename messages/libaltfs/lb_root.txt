@@ -159,9 +159,9 @@ root:table {
 		ALB0119E:string { "A simple fix is possible to restore the consistency of the tape" }
 		ALB0120E:string { "Rerun the consistency check with simple fixes enabled" }
 		ALB0121I:string { "Updating MAM coherency data" }
-		ALB0122D:string { "libltfs write to \'%s\': offset = %lld, count = %llu" }
+		ALB0122C:string { "libltfs write to \'%s\': offset = %lld, count = %llu" }
 		ALB0123E:string { "No index found in the medium" }
-		ALB0124D:string { "libltfs read from \'%s\': offset = %lld, count = %llu" }
+		ALB0124C:string { "libltfs read from \'%s\': offset = %lld, count = %llu" }
 		ALB0125I:string { "Appending a file mark to the data partition" }
 		ALB0126I:string { "Appending a file mark to the index partition" }
 		ALB0127I:string { "No index found in the index partition" }

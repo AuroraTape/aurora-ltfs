@@ -211,7 +211,7 @@ if systemctl is-active -q rsyslog.service && [ -f /etc/rsyslog.d/30-altfs.conf ]
 		&& pass "messages of this mount are in $ALTFS_LOG" || fail "messages of this mount are NOT in $ALTFS_LOG"
 	grep "$FTAPE" "$ALTFS_LOG" 2>/dev/null | tail -1 | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+[+-][0-9]{2}:[0-9]{2} ' \
 		&& pass "RFC 3339 timestamps in $ALTFS_LOG" || fail "timestamp format in $ALTFS_LOG"
-	grep "$FTAPE" "$ALTFS_LOG" 2>/dev/null | tail -1 | grep -Eq ' altfs(\[[0-9]+\])?: [0-9a-f]+ A[A-Z]{2}[0-9A-Z]{4}[EWID] ' \
+	grep "$FTAPE" "$ALTFS_LOG" 2>/dev/null | tail -1 | grep -Eq ' altfs(\[[0-9]+\])?: [0-9a-f]+ A[A-Z]{2}[0-9A-Z]{4}[EWIDCBA] ' \
 		&& pass "log line format: '<tid> <ID> text', no LTFS prefix" || fail "log line format in $ALTFS_LOG"
 	grep -q "$FTAPE" "$SYSLOG" 2>/dev/null \
 		&& fail "messages of this mount ALSO appear in $SYSLOG (stop rule not effective)" \

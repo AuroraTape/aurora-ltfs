@@ -24,9 +24,10 @@ import subprocess
 import sys
 
 # Message ID: e.g. ALC0002E, ALG0001W (HEAD), AFSA001E, AFSAA01E (release
-# branches). The \b anchors keep the letter-bearing shapes from matching
-# inside longer identifiers.
-MSGID = r'A[A-Z]{2}(?:\d{4}|[A-Z]\d{3}|[A-Z]{2}\d{2})[EIWD]'
+# branches). The last letter is the severity/log level: E, W, I, or one of
+# the debug letters D/C/B/A (levels 3/4/5/6). The \b anchors keep the
+# letter-bearing shapes from matching inside longer identifiers.
+MSGID = r'A[A-Z]{2}(?:\d{4}|[A-Z]\d{3}|[A-Z]{2}\d{2})[EWIDCBA]'
 re_msgid_source = re.compile(r'\b(' + MSGID + r')\b')
 re_msgid_bundle = re.compile(r'\b(' + MSGID + r'):string')
 re_release_branch = re.compile(r'^release/(\d+)\.(\d+)$')
