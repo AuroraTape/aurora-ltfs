@@ -7,6 +7,7 @@ walking the dentry list) the stream is read via `ls -a` instead.
 
 import os
 import subprocess
+import threading
 
 
 def _raw_entries(path):
@@ -94,3 +95,59 @@ def test_readdir_stable_across_repeated_reads(mounted_tape):
     first = sorted(os.listdir(d))
     second = sorted(os.listdir(d))
     assert first == second == sorted(expected)
+
+
+def test_readdir_concurrent_same_directory(mounted_tape):
+    """Concurrent readdir() calls through separate handles on the same
+    directory each return every entry exactly once (issue #325).
+
+    The in-memory readdir path sorts the directory's shared child list
+    before walking it, so overlapping enumerations used to race on the
+    list links. dcache is never initialised in this tree, so every
+    listing here takes that path.
+    """
+    d = mounted_tape / "rd_concurrent"
+    d.mkdir()
+    expected = {f"c{i:04d}" for i in range(200)}
+    for name in expected:
+        (d / name).touch()
+
+    nthreads = 8
+    rounds = 20
+    barrier = threading.Barrier(nthreads)
+    errors = []
+
+    def worker():
+        try:
+            barrier.wait(timeout=10)
+        except threading.BrokenBarrierError as exc:
+            errors.append(f"start barrier failed: {exc!r}")
+            return
+        try:
+            for _ in range(rounds):
+                # Every scandir() call opens its own directory handle.
+                with os.scandir(d) as it:
+                    entries = [entry.name for entry in it]
+                if len(entries) != len(expected):
+                    errors.append(
+                        f"got {len(entries)} entries, expected "
+                        f"{len(expected)}")
+                    return
+                if len(entries) != len(set(entries)):
+                    errors.append("duplicate entries in readdir result")
+                    return
+                if set(entries) != expected:
+                    errors.append("readdir entries differ from expected set")
+                    return
+        except Exception as exc:
+            errors.append(f"readdir failed: {exc!r}")
+
+    threads = [threading.Thread(target=worker, daemon=True)
+               for _ in range(nthreads)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    alive = [t for t in threads if t.is_alive()]
+    assert not alive, "concurrent readdir timed out"
+    assert errors == []
