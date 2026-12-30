@@ -284,5 +284,7 @@ root:table {
 		AFS0185W:string { "Cannot unmount the volume of the cartridge %s in the drive %s (%d)" }
 		AFS0186W:string { "The process %d that served the volume of the cartridge %s in the drive %s ended on its own (wait status 0x%x)" }
 		AFS0187E:string { "-o drives names the drives of a tape library, and \'%s\' is not a medium changer" }
+		AFS0188I:string { "A read of the cartridge %s failed before (%u times): its volume is mounted read-only" }
+		AFS0189W:string { "No drive that this mount uses can handle the cartridge %s, by what its %s says: it is excluded" }
 	}
 }

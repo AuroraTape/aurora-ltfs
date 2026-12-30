@@ -113,7 +113,9 @@ class Mount:
 def library(tmp_path):
     mounts = []
 
-    def make(drives="DRV001", opts=(), **kwargs):
+    def make(drives="DRV001", opts=(), library_drives=None, **kwargs):
+        if library_drives:
+            kwargs["drives"] = library_drives
         m = Mount(tmp_path, **kwargs)
         mounts.append(m)
         r = m.mount(*([f"drives={drives}"] if drives else []), *opts)
@@ -171,8 +173,8 @@ def test_text_is_one_json_object_on_a_line_with_its_layers(library):
                                           "raw_volume_tag", "first_seen", "last_seen"}
     assert tape == {"schema": 1, "status": "NOT_MOUNTED_YET", "severity": "OK", "name": "AAA002L5",
                     "name_is_stable": True, "barcode": "AAA002L5",
-                    "altfs": {"volume": None, "mountpoint": None, "job": None, "job_drive": None,
-                              "last_job": None, "last_drive": None, "last_result": None,
+                    "altfs": {"volume": None, "mountpoint": None, "mount_mode": None, "job": None,
+                              "job_drive": None, "last_job": None, "last_drive": None, "last_result": None,
                               "last_finished": None, "format_id": "L5", "format_id_source": "barcode",
                               "label_mismatch": None, "excluded_reasons": [],
                               "actions": ["mount", "return"]}}
@@ -911,8 +913,13 @@ def test_overall_status_of_a_cartridge_follows_what_the_layers_say(library, tmp_
     (tape,) = read(m.mnt / "excluded" / "tapes" / "unlabeled0")
     assert (tape["status"], tape["severity"], tape["excluded_reasons"]) == ("EXCLUDED", "INFO", ["unlabeled"])
     assert tape["actions"] == [] and tape["format_id"] is None
-    (tape,) = read(tapes / "CLN001L1")
+    assert not (tapes / "CLN001L1").exists()
+    (tape,) = read(m.mnt / "excluded" / "tapes" / "CLN001L1")
     assert (tape["status"], tape["excluded_reasons"], tape["actions"]) == ("EXCLUDED", ["cleaning"], [])
+    assert sorted(os.listdir(m.mnt / "excluded" / "tapes")) == ["CLN001L1", "list", "unlabeled0"]
+    with pytest.raises(OSError) as e:
+        os.rename(m.mnt / "excluded" / "tapes" / "CLN001L1", tapes / "CLN001L1")
+    assert e.value.errno == errno.EPERM
 
     os.rename(tapes / "AAA001L5", drive / "mount")
     tape = _mounted(m, "AAA001L5")
@@ -1073,3 +1080,135 @@ def test_no_cartridge_is_moved_while_the_changer_is_not_ready(library):
     _mounted(m, "AAA002L5")
     os.rename(drive / "AAA002L5", drive / "unmount")
     _done(tapes / "AAA002L5", "unmount")
+
+
+LTFS_UNSUPPORTED_MEDIUM = 1016
+
+
+def test_cartridge_with_a_read_error_on_record_is_mounted_read_only(library, tmp_path):
+    cache = tmp_path / "cache"
+    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    _formatted(m, "AAA001L5", "AAA002L5")
+    tapes, drive, vol = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "AAA001L5"
+
+    def cycle(barcode, inside):
+        os.rename(tapes / barcode, drive / "mount")
+        tape = _mounted(m, barcode)
+        inside(tape)
+        os.rename(drive / barcode, tapes / barcode)
+        return _done(tapes / barcode, "return")
+
+    def first(tape):
+        assert tape["mount_mode"] == "rw"
+        (vol / "file").write_text("kept")
+    assert cycle("AAA001L5", first)["mount_mode"] is None
+
+    # A read ended with a medium error while the volume was served
+    record = json.loads((cache / "AAA001L5.cond").read_text())
+    record["media"]["read_errors"] = 2
+    (cache / "AAA001L5.cond").write_text(json.dumps(record, separators=(",", ":")) + "\n")
+    assert _status(tapes / "AAA001L5") == ("READ_ERROR", "DEGRADED")
+
+    def second(tape):
+        assert (tape["mount_mode"], tape["status"]) == ("ro", "READ_ERROR")
+        # What is there is read; nothing is added
+        assert (vol / "file").read_text() == "kept"
+        with pytest.raises(OSError) as e:
+            (vol / "more").write_text("x")
+        assert e.value.errno == errno.EROFS
+    tape = cycle("AAA001L5", second)
+    # The mount does not forget the error, and the unmount of a read-only volume ends well
+    assert tape["media"]["read_errors"] == 2 and tape["ltfsformat"]["unmount_result"] == 0
+    assert tape["last_result"] == 0 and tape["status"] == "READ_ERROR"
+
+    # The drive mounts the next cartridge as usual
+    def other(tape):
+        assert tape["mount_mode"] == "rw"
+        (m.mnt / "AAA002L5" / "file").write_text("x")
+    cycle("AAA002L5", other)
+
+
+def test_cartridge_no_drive_can_handle_is_excluded(library, tmp_path):
+    m = library(opts=VOLUMES + (f"index_cache_dir={tmp_path / 'cache'}",),
+                cartridges={S0: "AAA001L5", S1: "AAA008L8", S2: "AAA003"})
+    _formatted(m, "AAA008L8")
+    tapes, excluded, drive = m.mnt / "tapes", m.mnt / "excluded" / "tapes", m.mnt / "drives" / "DRV001"
+
+    # The drives are of generation 5: by its barcode, AAA008L8 is not for them. A barcode
+    # that does not tell the kind leaves nothing out.
+    assert sorted(os.listdir(tapes)) == ["AAA001L5", "AAA003", "list"]
+    assert sorted(os.listdir(excluded)) == ["AAA008L8", "list"]
+    assert [name for name, _ in read_list(tapes / "list")] == ["AAA001L5", "AAA003"]
+    ((name, tape),) = read_list(excluded / "list")
+    assert name == "AAA008L8" and [tape] == read(excluded / "AAA008L8")
+    assert (tape["status"], tape["severity"], tape["excluded_reasons"]) == ("EXCLUDED", "INFO", ["unsupported"])
+    assert (tape["format_id"], tape["format_id_source"], tape["actions"]) == ("L8", "barcode", ["use"])
+    assert read(tapes / "AAA003")[0]["format_id"] is None
+    # It is in no operation
+    for target in (drive / "AAA008L8", drive / "mount"):
+        with pytest.raises(OSError) as e:
+            os.rename(tapes / "AAA008L8", target)
+        assert e.value.errno == errno.ENOENT
+
+    # The user says the barcode is wrong, and here it is: the cartridge is an L5 inside
+    os.rename(excluded / "AAA008L8", tapes / "AAA008L8")
+    assert sorted(os.listdir(excluded)) == ["list"]
+    (tape,) = read(tapes / "AAA008L8")
+    assert (tape["status"], tape["excluded_reasons"], tape["actions"]) == ("NOT_MOUNTED_YET", [], ["move", "mount"])
+    os.rename(tapes / "AAA008L8", drive / "mount")
+    tape = _mounted(m, "AAA008L8")
+    assert (tape["status"], tape["format_id"], tape["format_id_source"]) == ("WRITABLE", "L5", "drive")
+    os.rename(drive / "AAA008L8", tapes / "AAA008L8")
+    _done(tapes / "AAA008L8", "return")
+    assert (tapes / "AAA008L8").exists()
+
+
+def test_cartridge_the_drive_says_it_cannot_handle_goes_back_and_stays_excluded(library, tmp_path):
+    cache = tmp_path / "cache"
+    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5"})
+    _formatted(m, "AAA001L5")
+    tapes, excluded, drive = m.mnt / "tapes", m.mnt / "excluded" / "tapes", m.mnt / "drives" / "DRV001"
+    # The barcode says L5, and the cartridge is an L8
+    conf = m.lib.cartridge_dir("AAA001L5") / "filedebug_tc_conf.xml"
+    conf.write_text(conf.read_text().replace("<cart_type>L5</cart_type>", "<cart_type>L8</cart_type>")
+                    .replace("<density_code>58</density_code>", "<density_code>5e</density_code>"))
+    assert read(tapes / "AAA001L5")[0]["format_id_source"] == "barcode"
+
+    os.rename(tapes / "AAA001L5", drive / "mount")
+    assert _wait(lambda: (excluded / "AAA001L5").exists())
+    (tape,) = read(excluded / "AAA001L5")
+    assert _wait(lambda: read(excluded / "AAA001L5")[0]["job"] is None)
+    (tape,) = read(excluded / "AAA001L5")
+    assert (tape["last_job"], tape["last_result"]) == ("mount", LTFS_UNSUPPORTED_MEDIUM)
+    # No drive of this mount can handle it: it is not left in one
+    assert tape["where"] == "storage" and os.listdir(drive) == ["status"]
+    assert (tape["status"], tape["excluded_reasons"]) == ("EXCLUDED", ["unsupported"])
+    assert (tape["format_id"], tape["format_id_source"], tape["actions"]) == ("L8", "drive", [])
+    assert not (tapes / "AAA001L5").exists()
+    # What a drive said stands
+    with pytest.raises(OSError) as e:
+        os.rename(excluded / "AAA001L5", tapes / "AAA001L5")
+    assert e.value.errno == errno.EPERM
+
+
+def test_cartridges_are_judged_again_when_the_drives_change(library):
+    m = library(drives="DRV001", library_drives=("DRV001.ULTRIUM-TD5", "DRV002.ULTRIUM-HH8"),
+                cartridges={S0: "AAA001L5", S1: "AAA008L8"})
+    tapes, excluded = m.mnt / "tapes", m.mnt / "excluded" / "tapes"
+    used, unused = m.mnt / "drives", m.mnt / "excluded" / "drives"
+    assert sorted(os.listdir(excluded)) == ["AAA008L8", "list"]
+
+    # A drive of generation 8 comes into use
+    os.rename(unused / "DRV002", used / "DRV002")
+    assert _wait(lambda: (tapes / "AAA008L8").exists())
+    assert sorted(os.listdir(excluded)) == ["list"]
+    assert read(tapes / "AAA008L8")[0]["status"] == "NOT_MOUNTED_YET"
+    # ... and the cartridge of generation 5 is still one that a drive handles
+    assert (tapes / "AAA001L5").exists()
+
+    os.rename(used / "DRV002", unused / "DRV002")
+    assert _wait(lambda: (excluded / "AAA008L8").exists())
+    # The only drive goes: with none, there is nothing to judge by
+    os.rename(used / "DRV001", unused / "DRV001")
+    assert _wait(lambda: (tapes / "AAA008L8").exists())
+    assert sorted(os.listdir(excluded)) == ["list"]
