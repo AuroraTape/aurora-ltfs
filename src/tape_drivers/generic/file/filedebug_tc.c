@@ -1488,6 +1488,30 @@ int filedebug_load(void *device, struct tc_position *pos)
 		state->force_readperm             = DEFAULT_READPERM;
 		state->write_counter              = 0;
 		state->read_counter               = 0;
+		/*
+		 * Another process may have written the medium since: the volume of a library
+		 * mount is served by a child, and the drive comes back to the parent with what
+		 * it knew before. A real drive knows its medium; this one reads it again.
+		 */
+		for (i=0; i<MAX_PARTITIONS; ++i) {
+			ret = filedebug_search_eod(state, i);
+			if (ret < 0) {
+				ltfsmsg(ATF0053E, i, ret);
+				return -EDEV_INTERNAL_ERROR;
+			}
+		}
+		state->partitions = (state->eod[1] == 0) ? 1 : MAX_PARTITIONS;
+		wp = 0;
+		if (_get_wp(device, &wp) != 0) {
+			ltfsmsg(ATF0054E);
+			return -EDEV_INTERNAL_ERROR;
+		}
+		state->write_pass_prev = wp;
+		state->write_pass = wp;
+		/* The search for the end of data moved the position */
+		state->current_position.partition = 0;
+		state->current_position.block     = 0;
+		state->current_position.filemarks = 0;
 		return DEVICE_GOOD; /* already loaded the tape */
 	}
 

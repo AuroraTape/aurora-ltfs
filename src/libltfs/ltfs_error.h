@@ -339,6 +339,8 @@
 #define LTFS_IE_NOT_ACCESSIBLE    6013  /* The import/export station cannot be used */
 #define LTFS_CHANGER_NOT_READY    6014  /* The medium changer is not ready (door or magazine open) */
 #define LTFS_TAPE_IN_DRIVE        6015  /* The cartridge is in another drive */
+#define LTFS_VOLUME_BUSY          6016  /* The volume is in use: a file is open or a process is inside */
+#define LTFS_VOLUME_SERVER_ENDED  6017  /* The process that served the volume ended on its own */
 
 #define LTFS_ERR_MAX              19999
 

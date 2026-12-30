@@ -66,9 +66,18 @@
 **                    mv excluded/drives/<serial> drives/     use the drive: open and reserve it
 **                    mv drives/<serial> excluded/drives/     stop using it: release and close it
 **                    mv tapes/<BARCODE> drives/<serial>/     move the cartridge into the drive
-**                    mv drives/<serial>/<BARCODE> tapes/     move it back to storage
+**                    mv drives/<serial>/<BARCODE> tapes/     move it back to storage (after
+**                                                            the unmount, if it is mounted)
+**                    mv tapes/<BARCODE> drives/<serial>/mount            mount the volume
+**                    mv drives/<serial>/<BARCODE> drives/<serial>/mount  (moving it first, if
+**                                                                        it is in storage)
+**                    mv drives/<serial>/<BARCODE> drives/<serial>/unmount
 **
-**                  The volumes of the mounted tapes come on top.
+**                  A mounted volume is the directory <BARCODE> in the root. This process
+**                  mounts the volume in memory (ltfs_mount()) and forks; the child serves it
+**                  as a file system of its own on top of that directory, the way altfs
+**                  serves a single drive. What fails at the mount fails here, with its error
+**                  code; the child is only told to stop (by the unmount of its file system).
 **
 *************************************************************************************
 */
@@ -81,13 +90,20 @@
 #include <time.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
+#include <dirent.h>
+#include <malloc.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <sys/statvfs.h>
 #include <limits.h>
 
 #include "ltfs_fuse.h"
 #include "libltfs/ltfs.h"
+#include "libltfs/ltfs_internal.h"
 #include "libltfs/tape.h"
+#include "libltfs/kmi.h"
 #include "libltfs/plugin.h"
 #include "libltfs/config_file.h"
 #include "libaltfschanger/changer.h"
@@ -98,6 +114,13 @@
 #define UNLABELED "unlabeled"
 #define LIST      "list"
 #define STATUS    "status"
+#define MOUNT     "mount"       /* drives/<serial>/mount: the target of the rename that mounts */
+#define UNMOUNT   "unmount"
+
+/* Seconds the file system of a volume is waited for after the fork */
+#define MOUNT_WAIT 60
+
+extern char **environ;
 
 enum node {
 	NODE_NONE,
@@ -110,6 +133,7 @@ enum node {
 	NODE_EXCLUDED,          /* excluded */
 	NODE_EXCLUDED_TAPES,    /* excluded/tapes */
 	NODE_EXCLUDED_DRIVES,   /* excluded/drives */
+	NODE_VOLUME,            /* <BARCODE>: where the volume of a mounted cartridge goes */
 	/* files */
 	NODE_TAPES_LIST,        /* tapes/list */
 	NODE_TAPE,              /* tapes/<BARCODE> */
@@ -121,9 +145,11 @@ enum node {
 	NODE_EXCLUDED_TAPE,         /* excluded/tapes/unlabeled<n> */
 	NODE_EXCLUDED_DRIVES_LIST,  /* excluded/drives/list */
 	NODE_EXCLUDED_DRIVE,        /* excluded/drives/<serial> */
+	/* neither */
+	NODE_VOLUME_INSIDE,         /* <BARCODE>/...: seen only while no volume is mounted on top */
 };
 
-#define IS_DIR(node) ((node) >= NODE_ROOT && (node) <= NODE_EXCLUDED_DRIVES)
+#define IS_DIR(node) ((node) >= NODE_ROOT && (node) <= NODE_VOLUME)
 
 /* A path taken apart: up to three components */
 struct where {
@@ -139,7 +165,28 @@ enum job {
 	JOB_EXCLUDE,    /* release and close it */
 	JOB_MOVE,       /* move a cartridge into the drive and load it */
 	JOB_RETURN,     /* unload the cartridge and move it back to storage */
+	JOB_MOUNT,      /* mount the volume of the cartridge, after moving it into the drive */
+	JOB_UNMOUNT,    /* unmount the volume; the cartridge stays in the drive */
+	JOB_SERVE,      /* not started by a request: the child that served a volume ended on its own */
 };
+
+/* The volume of the cartridge in a drive */
+enum volume {
+	VOL_NONE,
+	VOL_MOUNTING,   /* <BARCODE> is in the root, and ENXIO is all there is inside */
+	VOL_MOUNTED,    /* the child serves it */
+	VOL_UNMOUNTING,
+};
+
+static const char *volume_name(enum volume volume)
+{
+	switch (volume) {
+		case VOL_MOUNTING:   return "mounting";
+		case VOL_MOUNTED:    return "mounted";
+		case VOL_UNMOUNTING: return "unmounting";
+		default:             return "";
+	}
+}
 
 static const char *job_name(enum job job)
 {
@@ -148,6 +195,9 @@ static const char *job_name(enum job job)
 		case JOB_EXCLUDE: return "exclude";
 		case JOB_MOVE:    return "move";
 		case JOB_RETURN:  return "return";
+		case JOB_MOUNT:   return "mount";
+		case JOB_UNMOUNT: return "unmount";
+		case JOB_SERVE:   return "serve";
 		default:          return "";
 	}
 }
@@ -165,6 +215,13 @@ struct drive {
 	struct ltfs_timespec last_finished;
 	char *devname;            /* what the tape backend opened */
 	struct ltfs_volume *vol;  /* holds the open device */
+
+	enum volume volume;       /* the volume of the cartridge in the drive */
+	char vol_tape[CHANGER_VOLTAG_MAX + 1];  /* its barcode, "" without a volume */
+	pid_t child;              /* the process that serves the volume, 0 when there is none */
+	int child_status;         /* wait status of the last child */
+	struct ltfs_fuse_data vpriv;  /* the options of the mount, for the volumes of this drive */
+	bool vpriv_ready;
 };
 
 
@@ -174,9 +231,14 @@ static struct {
 	gid_t group;
 	struct tape_ops *tape_ops;
 	struct fuse_args tape_args;   /* the options as given, for the tape backend of each drive */
+	struct ltfs_fuse_data *priv;  /* the options of the command */
+	struct fuse_args vol_args;    /* the options as given, without the mount point: for the volumes */
+	char *mountpoint;
 	struct drive *drives;         /* under lock */
 	unsigned jobs;                /* operations that run now, under lock */
 	pthread_cond_t job_cond;      /* an operation ended */
+	unsigned children;            /* processes that serve a volume, under lock */
+	pthread_cond_t child_cond;    /* one of them ended */
 
 	pthread_t attention_thread;
 	bool attention_running;
@@ -187,6 +249,7 @@ static struct {
 	.lock = PTHREAD_MUTEX_INITIALIZER,
 	.cond = PTHREAD_COND_INITIALIZER,
 	.job_cond = PTHREAD_COND_INITIALIZER,
+	.child_cond = PTHREAD_COND_INITIALIZER,
 };
 
 /* The text of one read, made when the file is opened */
@@ -402,10 +465,23 @@ static int tape_move(struct drive *d)
 	return ret;
 }
 
-/* Unload the cartridge and move it to where it came from, or to a free slot */
+static int tape_unmount(struct drive *d);
+
+/* Unmount the volume if there is one, unload the cartridge and move it to where it came
+ * from, or to a free slot */
 static int tape_return(struct drive *d)
 {
+	bool mounted;
 	int ret;
+
+	pthread_mutex_lock(&lib.lock);
+	mounted = d->volume != VOL_NONE;
+	pthread_mutex_unlock(&lib.lock);
+	if (mounted) {
+		ret = tape_unmount(d);
+		if (ret < 0)
+			return ret;
+	}
 
 	ret = ltfs_release_medium(d->vol);
 	if (ret == 0)
@@ -414,6 +490,343 @@ static int tape_return(struct drive *d)
 		ltfsmsg(AFS0181W, d->job_tape, d->serial, ret);
 	else
 		ltfsmsg(AFS0180I, d->job_tape, d->serial);
+	return ret;
+}
+
+/* Is a file system mounted on the path? From the table of the kernel: a stat() of the
+ * directory would come back to this process as a request. */
+static bool is_mounted(const char *path)
+{
+	FILE *f = fopen("/proc/self/mountinfo", "r");
+	char line[PATH_MAX + 256], mnt[PATH_MAX];
+	bool found = false;
+
+	if (! f)
+		return false;
+	while (! found && fgets(line, sizeof(line), f))
+		found = sscanf(line, "%*d %*d %*s %*s %4095s", mnt) == 1 && ! strcmp(mnt, path);
+	fclose(f);
+	return found;
+}
+
+/* fusermount -u [-z] <path>. @return true when it ended with 0 */
+static bool run_fusermount(const char *path, bool lazy)
+{
+	char *argv[] = { "fusermount", "-u", lazy ? "-z" : (char *) path, lazy ? (char *) path : NULL, NULL };
+	int status = 0;
+	pid_t pid;
+
+	if (posix_spawnp(&pid, "fusermount", NULL, NULL, argv, environ) != 0)
+		return false;
+	while (waitpid(pid, &status, 0) < 0)
+		if (errno != EINTR)
+			return false;
+	return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* The child must not hold the FUSE connection of the parent: the file system of the
+ * library would stay connected after the parent is gone. */
+static void child_close_fuse(void)
+{
+	DIR *dir = opendir("/proc/self/fd");
+	char link[64], target[64];
+	struct dirent *e;
+	ssize_t len;
+	int fd;
+
+	if (! dir)
+		return;
+	while ((e = readdir(dir))) {
+		fd = atoi(e->d_name);
+		if (fd <= 2 || fd == dirfd(dir))
+			continue;
+		snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+		len = readlink(link, target, sizeof(target) - 1);
+		if (len <= 0)
+			continue;
+		target[len] = '\0';
+		if (! strcmp(target, "/dev/fuse"))
+			close(fd);
+	}
+	closedir(dir);
+}
+
+/*
+ * In the child: the volume it serves. A signal that ends the child only ends the loop of
+ * FUSE, and the index is written on the way out. libfuse would do the same with its own
+ * handlers, but it takes them away before the unmount writes the index, and a signal
+ * that arrives then (the parent sends one when it stops) kills the process half way. It
+ * leaves handlers alone that are not its own.
+ */
+static struct ltfs_fuse_data *serving;
+
+static void child_stop(int sig)
+{
+	struct fuse *fuse = serving->fuse;
+	(void) sig;
+
+	serving->stop_asked = 1;
+	if (fuse)
+		fuse_exit(fuse);
+}
+
+/* The child: this thread alone, the mounted volume and the open drive */
+static void child_serve(struct fuse_args *vargs, struct ltfs_fuse_data *vpriv)
+{
+	struct sigaction sa;
+	sigset_t none;
+	int ret;
+
+	serving = vpriv;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = child_stop;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGHUP, &sa, NULL);
+	/* This thread comes from a worker of FUSE, which blocks these signals: libfuse
+	 * wants them in the thread that runs its loop */
+	sigemptyset(&none);
+	pthread_sigmask(SIG_SETMASK, &none, NULL);
+
+	child_close_fuse();
+	/* The drive is open in this process too: the mount has nothing to open again */
+	vpriv->pid_orig = getpid();
+	ret = single_drive_serve(vargs, vpriv);
+	fflush(NULL);
+	_exit(ret ? 1 : 0);
+}
+
+static void job_done(struct drive *d, int ret);
+
+/*
+ * One thread per child, until the child ends. A child that ends while no operation is
+ * waiting for it (it crashed, or somebody unmounted its file system) is cleaned up after
+ * here: the cartridge stays in the drive, and nothing is mounted again on its own.
+ */
+static void *child_main(void *arg)
+{
+	struct drive *d = arg;
+	char *path = NULL;
+	int status = 0, ret;
+	bool cleanup;
+	pid_t pid;
+
+	pthread_mutex_lock(&lib.lock);
+	pid = d->child;
+	pthread_mutex_unlock(&lib.lock);
+
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+		;
+
+	pthread_mutex_lock(&lib.lock);
+	d->child = 0;
+	d->child_status = status;
+	lib.children--;
+	cleanup = d->volume == VOL_MOUNTED && ! d->job && ! lib.stop;
+	if (cleanup) {
+		d->job = JOB_SERVE;
+		strcpy(d->job_tape, d->vol_tape);
+		lib.jobs++;
+		if (asprintf(&path, "%s/%s", lib.mountpoint, d->vol_tape) < 0)
+			path = NULL;
+	}
+	pthread_cond_broadcast(&lib.child_cond);
+	pthread_mutex_unlock(&lib.lock);
+
+	if (cleanup) {
+		/* An unmount from outside ends the child with 0, after it wrote the index */
+		ret = (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -LTFS_VOLUME_SERVER_ENDED;
+		ltfsmsg(AFS0186W, (int) pid, d->job_tape, d->serial, (unsigned) status);
+		/* A child that died leaves its mount behind, with no one to answer */
+		if (path && is_mounted(path))
+			run_fusermount(path, true);
+		free(path);
+		pthread_mutex_lock(&lib.lock);
+		d->volume = VOL_NONE;
+		d->vol_tape[0] = '\0';
+		pthread_mutex_unlock(&lib.lock);
+		job_done(d, ret);
+	}
+	return NULL;
+}
+
+/* What this process knows of the volume is stale once a child serves it */
+static void parent_forget_volume(struct ltfs_volume *vol)
+{
+	if (kmi_initialized(vol))
+		kmi_destroy(vol);
+	if (vol->index)
+		ltfs_index_free(&vol->index);
+	ltfs_index_alloc(&vol->index, vol);
+	/* The index was read by a thread that is about to end: without this its memory
+	 * stays with that thread */
+	malloc_trim(0);
+}
+
+static void volume_set(struct drive *d, enum volume volume)
+{
+	pthread_mutex_lock(&lib.lock);
+	d->volume = volume;
+	if (volume == VOL_NONE)
+		d->vol_tape[0] = '\0';
+	pthread_mutex_unlock(&lib.lock);
+}
+
+/*
+ * Mount the volume: move the cartridge into the drive if it is not there, mount in this
+ * process, then fork the process that serves the file system on <mountpoint>/<BARCODE>.
+ */
+static int tape_mount(struct drive *d)
+{
+	struct fuse_args vargs = FUSE_ARGS_INIT(0, NULL);
+	struct changer_drive drive;
+	pthread_attr_t attr;
+	pthread_t thread;
+	char *path = NULL;
+	bool mounted = false, gone = false;
+	int ret, i;
+	pid_t pid;
+
+	ret = changer_find_drive(lib.ch, d->serial, &drive);
+	if (ret == 0 && ! drive.full)
+		ret = changer_load(lib.ch, d->job_tape, d->serial);
+	if (ret < 0)
+		goto out;
+
+	if (asprintf(&path, "%s/%s", lib.mountpoint, d->job_tape) < 0) {
+		path = NULL;
+		ret = -LTFS_NO_MEMORY;
+		goto out;
+	}
+	/* libfuse opens the mount point to see that it is empty, and ENXIO is the answer to
+	 * everything inside <BARCODE> here: nonempty skips that look */
+	ret = copy_args(&lib.vol_args, &vargs);
+	if (ret == 0 && (fuse_opt_add_arg(&vargs, path) < 0 || fuse_opt_add_arg(&vargs, "-f") < 0 ||
+					 fuse_opt_add_arg(&vargs, "-ononempty") < 0))
+		ret = -LTFS_NO_MEMORY;
+	if (ret < 0)
+		goto out;
+
+	/* The volume gets the options of the command, and the drive that is open already */
+	if (! d->vpriv_ready) {
+		d->vpriv = *lib.priv;
+		d->vpriv.in_library = true;
+		d->vpriv.file_table = NULL;
+		if (ltfs_mutex_init(&d->vpriv.file_table_lock)) {
+			ret = -LTFS_MUTEX_INIT;
+			goto out;
+		}
+		d->vpriv_ready = true;
+	}
+	d->vpriv.devname = d->serial;
+	d->vpriv.data = d->vol;
+	d->vpriv.device_opened = true;
+	/* A mount that failed leaves the volume without an index structure */
+	if (! d->vol->index)
+		ltfs_index_alloc(&d->vol->index, d->vol);
+
+	/* Load, wait until the drive is ready, mount: all that can fail on the tape fails here */
+	if (single_drive_setup(&vargs, &d->vpriv) != 0) {
+		ret = d->vpriv.setup_error ? d->vpriv.setup_error : -LTFS_MOUNT_ERR;
+		parent_forget_volume(d->vol);
+		goto out;
+	}
+
+	pid = fork();
+	if (pid < 0) {
+		ret = -LTFS_FORK_ERROR;
+		parent_forget_volume(d->vol);
+		goto out;
+	}
+	if (pid == 0)
+		child_serve(&vargs, &d->vpriv);
+
+	pthread_mutex_lock(&lib.lock);
+	d->child = pid;
+	lib.children++;
+	pthread_attr_init(&attr);
+	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	ret = pthread_create(&thread, &attr, child_main, d);
+	pthread_attr_destroy(&attr);
+	if (ret) {
+		/* No one would see the child end: stop it now */
+		d->child = 0;
+		lib.children--;
+	}
+	pthread_mutex_unlock(&lib.lock);
+	parent_forget_volume(d->vol);
+	if (ret) {
+		kill(pid, SIGKILL);
+		waitpid(pid, NULL, 0);
+		ret = -LTFS_FORK_ERROR;
+		goto out;
+	}
+
+	/* The mount, or the end of the child, whichever comes first */
+	for (i = 0; i < MOUNT_WAIT * 50 && ! mounted && ! gone; i++) {
+		pthread_mutex_lock(&lib.lock);
+		gone = d->child == 0;
+		pthread_mutex_unlock(&lib.lock);
+		mounted = ! gone && is_mounted(path);
+		if (! mounted && ! gone)
+			usleep(20 * 1000);
+	}
+	if (! mounted) {
+		pthread_mutex_lock(&lib.lock);
+		if (d->child)
+			kill(d->child, SIGKILL);
+		while (d->child)
+			pthread_cond_wait(&lib.child_cond, &lib.lock);
+		pthread_mutex_unlock(&lib.lock);
+		if (is_mounted(path))
+			run_fusermount(path, true);
+		ret = -LTFS_MOUNT_ERR;
+	}
+
+out:
+	if (ret < 0) {
+		volume_set(d, VOL_NONE);
+		ltfsmsg(AFS0183W, d->job_tape, d->serial, ret);
+	} else {
+		volume_set(d, VOL_MOUNTED);
+		ltfsmsg(AFS0182I, d->job_tape, path, d->serial);
+	}
+	fuse_opt_free_args(&vargs);
+	free(path);
+	return ret;
+}
+
+/*
+ * Unmount the volume. A plain unmount, which the kernel refuses while a file is open or a
+ * process is inside; when it goes through, the child writes the index and ends. The
+ * cartridge stays in the drive.
+ */
+static int tape_unmount(struct drive *d)
+{
+	char *path = NULL;
+	int ret = 0;
+
+	if (asprintf(&path, "%s/%s", lib.mountpoint, d->job_tape) < 0) {
+		path = NULL;
+		ret = -LTFS_NO_MEMORY;
+	} else if (is_mounted(path) && ! run_fusermount(path, false) && is_mounted(path)) {
+		ret = -LTFS_VOLUME_BUSY;
+	} else {
+		pthread_mutex_lock(&lib.lock);
+		while (d->child)
+			pthread_cond_wait(&lib.child_cond, &lib.lock);
+		pthread_mutex_unlock(&lib.lock);
+	}
+
+	if (ret < 0) {
+		volume_set(d, VOL_MOUNTED);
+		ltfsmsg(AFS0185W, d->job_tape, d->serial, ret);
+	} else {
+		volume_set(d, VOL_NONE);
+		ltfsmsg(AFS0184I, d->job_tape, d->serial);
+	}
+	free(path);
 	return ret;
 }
 
@@ -444,6 +857,8 @@ static void *job_main(void *arg)
 		case JOB_EXCLUDE: ret = drive_close(d); break;
 		case JOB_MOVE:    ret = tape_move(d); break;
 		case JOB_RETURN:  ret = tape_return(d); break;
+		case JOB_MOUNT:   ret = tape_mount(d); break;
+		case JOB_UNMOUNT: ret = tape_unmount(d); break;
 		default:          ret = -LTFS_UNSUPPORTED; break;
 	}
 	job_done(d, ret);
@@ -472,6 +887,15 @@ static int job_start(const char *serial, enum job job, const char *tape)
 		ret = -EBUSY;
 	else if (d->used == (job == JOB_USE))
 		ret = -ENOENT;
+	/* A drive with a volume is not given up, and a volume is mounted once */
+	else if (job == JOB_EXCLUDE && d->volume != VOL_NONE)
+		ret = -EBUSY;
+	else if (job == JOB_MOUNT && d->volume != VOL_NONE)
+		ret = -EEXIST;
+	else if (job == JOB_UNMOUNT && (d->volume != VOL_MOUNTED || strcmp(d->vol_tape, tape)))
+		ret = -EINVAL;
+	else if (job == JOB_MOVE && d->volume != VOL_NONE)
+		ret = -EBUSY;
 	/* One operation at a time on a cartridge, too */
 	for (other = lib.drives; tape && other && ret == 0; other = other->next)
 		if (other->job && ! strcmp(other->job_tape, tape))
@@ -482,10 +906,23 @@ static int job_start(const char *serial, enum job job, const char *tape)
 		pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 		d->job = job;
 		lib.jobs++;
+		/* <BARCODE> is in the root from now on: the mount needs the directory */
+		if (job == JOB_MOUNT) {
+			d->volume = VOL_MOUNTING;
+			strcpy(d->vol_tape, d->job_tape);
+		} else if (d->volume == VOL_MOUNTED && (job == JOB_UNMOUNT || job == JOB_RETURN)) {
+			d->volume = VOL_UNMOUNTING;
+		}
 		ret = pthread_create(&thread, &attr, job_main, d);
 		pthread_attr_destroy(&attr);
 		if (ret) {
 			ltfsmsg(AFS0177E, job_name(job), serial, ret);
+			if (job == JOB_MOUNT) {
+				d->volume = VOL_NONE;
+				d->vol_tape[0] = '\0';
+			} else if (d->volume == VOL_UNMOUNTING) {
+				d->volume = VOL_MOUNTED;
+			}
 			d->job = JOB_NONE;
 			d->job_tape[0] = '\0';
 			lib.jobs--;
@@ -515,21 +952,32 @@ static long unlabeled_number(const char *name)
 static void resolve(const char *path, struct where *w)
 {
 	char buf[256], *c[4] = { NULL, NULL, NULL, NULL }, *save = NULL, *tok;
+	bool deep = false;
 	int n = 0;
 
 	memset(w, 0, sizeof(*w));
 	w->node = NODE_NONE;
-	if (strlen(path) >= sizeof(buf))
-		return;
-	strcpy(buf, path);
+	/* Only a path inside a volume can be longer, and its first name is all that counts */
+	snprintf(buf, sizeof(buf), "%s", path);
 	for (tok = strtok_r(buf, "/", &save); tok; tok = strtok_r(NULL, "/", &save)) {
-		if (n == 4)
-			return;
+		if (n == 4) {
+			deep = true;
+			break;
+		}
 		c[n++] = tok;
 	}
 
 	if (n == 0) {
 		w->node = NODE_ROOT;
+	} else if (strcmp(c[0], "tapes") && strcmp(c[0], "drives") && strcmp(c[0], "ie-slot") &&
+			   strcmp(c[0], "excluded")) {
+		/* Any other name in the root can only be a volume */
+		if (strlen(c[0]) <= CHANGER_VOLTAG_MAX) {
+			w->node = n == 1 ? NODE_VOLUME : NODE_VOLUME_INSIDE;
+			strcpy(w->tape, c[0]);
+		}
+	} else if (deep) {
+		return;
 	} else if (! strcmp(c[0], "tapes")) {
 		if (n == 1)
 			w->node = NODE_TAPES;
@@ -609,6 +1057,27 @@ static bool tape_is_at(const char *barcode, enum changer_element_type type, uint
 	return found;
 }
 
+/* The volume of a cartridge, VOL_NONE when it has none. serial may be NULL. */
+static enum volume volume_of(const char *barcode, char *serial, size_t size)
+{
+	enum volume volume = VOL_NONE;
+	struct drive *d;
+
+	if (serial)
+		serial[0] = '\0';
+	pthread_mutex_lock(&lib.lock);
+	for (d = lib.drives; d && barcode[0]; d = d->next) {
+		if (d->volume != VOL_NONE && ! strcmp(d->vol_tape, barcode)) {
+			volume = d->volume;
+			if (serial)
+				snprintf(serial, size, "%s", d->serial);
+			break;
+		}
+	}
+	pthread_mutex_unlock(&lib.lock);
+	return volume;
+}
+
 /* Is there such an object now? */
 static bool node_exists(const struct where *w)
 {
@@ -622,6 +1091,9 @@ static bool node_exists(const struct where *w)
 	switch (w->node) {
 		case NODE_NONE:
 			return false;
+		case NODE_VOLUME:
+		case NODE_VOLUME_INSIDE:
+			return volume_of(w->tape, NULL, 0) != VOL_NONE;
 		case NODE_TAPE:
 			if (unlabeled_number(w->tape) >= 0)
 				return false;
@@ -682,6 +1154,12 @@ static void text_drive(struct text *t, const struct changer_drive *d)
 		text_add(t, "last_result=\n");
 	text_add_time(t, "last_finished", &rec.last_finished);
 	text_add(t, "tape=%s\n", ! d->full ? "" : d->barcode[0] ? d->barcode : UNLABELED);
+	/* The volume of that cartridge, and the process that serves it */
+	text_add(t, "volume=%s\n", volume_name(rec.volume));
+	if (rec.child)
+		text_add(t, "volume_pid=%d\n", (int) rec.child);
+	else
+		text_add(t, "volume_pid=\n");
 	text_add(t, "accessible=%s\n", d->accessible ? "yes" : "no");
 	if (d->exception)
 		text_add(t, "exception=%02X/%02X\n", d->asc, d->ascq);
@@ -720,6 +1198,8 @@ static void text_tape_job(struct text *t, const char *barcode)
 
 static void text_tape(struct text *t, const struct changer_tape *tape, const struct changer_inventory *inv)
 {
+	enum volume volume;
+
 	text_add(t, "barcode=%s\n", tape->barcode);
 	if (! tape->barcode[0])
 		text_add(t, "raw_volume_tag=%s\n", tape->raw_voltag);
@@ -727,6 +1207,13 @@ static void text_tape(struct text *t, const struct changer_tape *tape, const str
 	text_add(t, "address=%u\n", tape->address);
 	text_add(t, "drive=%s\n", drive_of(tape, inv));
 	text_add(t, "state=%s\n", changer_tape_state_name(tape->state));
+	/* Where the files are, while the volume is mounted */
+	volume = tape->where == CHANGER_ELEMENT_DATA_TRANSFER ? volume_of(tape->barcode, NULL, 0) : VOL_NONE;
+	text_add(t, "volume=%s\n", volume_name(volume));
+	if (volume == VOL_MOUNTED)
+		text_add(t, "mountpoint=%s/%s\n", lib.mountpoint, tape->barcode);
+	else
+		text_add(t, "mountpoint=\n");
 	text_tape_job(t, tape->barcode);
 	if (tape->home)
 		text_add(t, "home=%u\n", tape->home);
@@ -853,6 +1340,9 @@ static int library_getattr(const char *path, struct stat *st)
 	resolve(path, &w);
 	if (! node_exists(&w))
 		return -ENOENT;
+	/* The directory of a volume that no file system is mounted on yet, or any more */
+	if (w.node == NODE_VOLUME_INSIDE)
+		return -ENXIO;
 
 	memset(st, 0, sizeof(*st));
 	st->st_uid = lib.owner;
@@ -880,12 +1370,15 @@ static int library_readdir(const char *path, void *buf, fuse_fill_dir_t filler, 
 	const char *last = "";
 	char unlabeled[32];
 	size_t i, first_unlabeled;
+	struct drive *d;
 	(void) offset;
 	(void) fi;
 
 	resolve(path, &w);
 	if (! node_exists(&w))
 		return -ENOENT;
+	if (w.node == NODE_VOLUME || w.node == NODE_VOLUME_INSIDE)
+		return -ENXIO;
 	if (! IS_DIR(w.node))
 		return -ENOTDIR;
 
@@ -897,6 +1390,11 @@ static int library_readdir(const char *path, void *buf, fuse_fill_dir_t filler, 
 		filler(buf, "drives", NULL, 0);
 		filler(buf, "ie-slot", NULL, 0);
 		filler(buf, "excluded", NULL, 0);
+		pthread_mutex_lock(&lib.lock);
+		for (d = lib.drives; d; d = d->next)
+			if (d->volume != VOL_NONE)
+				filler(buf, d->vol_tape, NULL, 0);
+		pthread_mutex_unlock(&lib.lock);
 		return 0;
 	}
 	if (w.node == NODE_EXCLUDED) {
@@ -961,6 +1459,8 @@ static int library_open(const char *path, struct fuse_file_info *fi)
 	resolve(path, &w);
 	if (w.node == NODE_NONE)
 		return -ENOENT;
+	if (w.node == NODE_VOLUME_INSIDE)
+		return node_exists(&w) ? -ENXIO : -ENOENT;
 	if (IS_DIR(w.node))
 		return -EISDIR;
 	if (! caller_is_admin())
@@ -1009,6 +1509,33 @@ static int rename_move(const char *barcode, const char *serial)
 	return job_start(serial, JOB_MOVE, barcode);
 }
 
+/* The checks of a mount, on the tables as they are now. The cartridge is in the drive, or
+ * in storage and the drive is empty. */
+static int rename_mount(const char *barcode, const char *serial)
+{
+	struct changer_drive drive;
+	struct changer_tape tape;
+	int ret;
+
+	if (! drive_is_used(serial) || changer_find_drive(lib.ch, serial, &drive) < 0)
+		return -ENOENT;
+	ret = changer_find_tape(lib.ch, barcode, &tape);
+	if (ret == -LTFS_BARCODE_AMBIGUOUS)
+		return -ENOTUNIQ;
+	if (ret < 0)
+		return -ENOENT;
+	if (tape.where == CHANGER_ELEMENT_DATA_TRANSFER) {
+		if (tape.address != drive.address)
+			return -EBUSY;
+	} else {
+		if (tape.state == CHANGER_TAPE_MOVING || drive.full)
+			return -EBUSY;
+		if (tape.where != CHANGER_ELEMENT_STORAGE || tape.state != CHANGER_TAPE_AVAILABLE)
+			return -EPERM;
+	}
+	return job_start(serial, JOB_MOUNT, barcode);
+}
+
 /*
  * An operation. The names say what is asked for; nothing is renamed. The call returns
  * when the request is accepted, and the object moves when the operation has ended well.
@@ -1028,12 +1555,44 @@ static int library_rename(const char *from, const char *to)
 		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_USE, NULL);
 	if (f.node == NODE_DRIVE_DIR && t.node == NODE_EXCLUDED_DRIVE)
 		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_EXCLUDE, NULL);
-	if (f.node == NODE_TAPE && t.node == NODE_DRIVE_TAPE)
+	if (f.node == NODE_TAPE && t.node == NODE_DRIVE_TAPE) {
+		if (! strcmp(t.tape, MOUNT))
+			return rename_mount(f.tape, t.drive);
 		return strcmp(f.tape, t.tape) ? -EPERM : rename_move(f.tape, t.drive);
+	}
+	/* The source exists from here: the drive is used and holds this cartridge */
 	if (f.node == NODE_DRIVE_TAPE && t.node == NODE_TAPE)
-		/* The source exists: the drive is used and holds this cartridge */
 		return strcmp(f.tape, t.tape) ? -EINVAL : job_start(f.drive, JOB_RETURN, f.tape);
+	if (f.node == NODE_DRIVE_TAPE && t.node == NODE_DRIVE_TAPE && ! strcmp(f.drive, t.drive)) {
+		if (! strcmp(t.tape, MOUNT))
+			return rename_mount(f.tape, f.drive);
+		if (! strcmp(t.tape, UNMOUNT))
+			return job_start(f.drive, JOB_UNMOUNT, f.tape);
+	}
 	return -EPERM;
+}
+
+/* Nothing is made here. Inside the directory of a volume the answer is the one every
+ * access gets while no file system is mounted on it. */
+static int refuse(const char *path)
+{
+	struct where w;
+
+	resolve(path, &w);
+	return (w.node == NODE_VOLUME || w.node == NODE_VOLUME_INSIDE) && node_exists(&w) ? -ENXIO : -EPERM;
+}
+
+static int library_mknod(const char *path, mode_t mode, dev_t dev)
+{
+	(void) mode;
+	(void) dev;
+	return refuse(path);
+}
+
+static int library_mkdir(const char *path, mode_t mode)
+{
+	(void) mode;
+	return refuse(path);
 }
 
 static int library_read(const char *path, char *buf, size_t size, off_t offset, struct fuse_file_info *fi)
@@ -1114,6 +1673,7 @@ static void *library_init(struct fuse_conn_info *conn)
 
 static void library_destroy(void *data)
 {
+	struct drive *d;
 	(void) data;
 
 	/* No new operation from here, and those that run are waited for */
@@ -1122,11 +1682,47 @@ static void library_destroy(void *data)
 	pthread_cond_signal(&lib.cond);
 	while (lib.jobs)
 		pthread_cond_wait(&lib.job_cond, &lib.lock);
+	/*
+	 * The file system of the library is gone from the tree by now, and those of the
+	 * volumes went with it. Each child writes its index and ends; the signal is for one
+	 * that is kept by an open file.
+	 */
+	for (d = lib.drives; d; d = d->next)
+		if (d->child)
+			kill(d->child, SIGTERM);
+	while (lib.children)
+		pthread_cond_wait(&lib.child_cond, &lib.lock);
+	for (d = lib.drives; d; d = d->next) {
+		d->volume = VOL_NONE;
+		d->vol_tape[0] = '\0';
+	}
 	pthread_mutex_unlock(&lib.lock);
 
 	if (lib.attention_running) {
 		pthread_join(lib.attention_thread, NULL);
 		lib.attention_running = false;
+	}
+
+	/*
+	 * The cartridges go back to storage: a drive that keeps one is not cleaned by the
+	 * library, and nobody is here to return it later. No operation runs any more, so the
+	 * list is read without the lock. A cartridge without a barcode is left alone, and a
+	 * return that fails leaves the cartridge in its drive.
+	 */
+	for (d = lib.drives; d; d = d->next) {
+		struct changer_drive drive;
+		int ret;
+
+		if (! d->used || ! d->vol || changer_find_drive(lib.ch, d->serial, &drive) < 0 ||
+			! drive.full || ! drive.barcode[0])
+			continue;
+		ret = ltfs_release_medium(d->vol);
+		if (ret == 0)
+			ret = changer_return(lib.ch, d->serial);
+		if (ret < 0)
+			ltfsmsg(AFS0181W, drive.barcode, d->serial, ret);
+		else
+			ltfsmsg(AFS0180I, drive.barcode, d->serial);
 	}
 }
 
@@ -1136,6 +1732,8 @@ static struct fuse_operations library_ops = {
 	.getattr = library_getattr,
 	.readdir = library_readdir,
 	.open    = library_open,
+	.mknod   = library_mknod,
+	.mkdir   = library_mkdir,
 	.rename  = library_rename,
 	.read    = library_read,
 	.release = library_release,
@@ -1276,8 +1874,15 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	lib.owner = getuid();
 	lib.group = getgid();
 	lib.tape_ops = priv->tape_plugin.ops;
-	if (copy_args(args, &lib.tape_args) < 0) {
+	lib.priv = priv;
+	if (copy_args(args, &lib.tape_args) < 0 || copy_args(args, &lib.vol_args) < 0) {
 		ltfsmsg(ALC0002E, "arguments");
+		goto out_close;
+	}
+	/* A volume is mounted with the options of this command, on a directory under this
+	 * mount point */
+	if (fuse_parse_cmdline(&lib.vol_args, &lib.mountpoint, NULL, NULL) < 0 || ! lib.mountpoint) {
+		ltfsmsg(AFS0079E, -1);
 		goto out_close;
 	}
 	/* Each drive reads the options of the tape backend from the copy when it is opened.
@@ -1302,6 +1907,9 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 out_close:
 	close_drives();
 	fuse_opt_free_args(&lib.tape_args);
+	fuse_opt_free_args(&lib.vol_args);
+	free(lib.mountpoint);
+	lib.mountpoint = NULL;
 	free(fsname);
 	changer_close(lib.ch);
 	lib.ch = NULL;

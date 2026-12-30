@@ -16,11 +16,15 @@ the operation has ended well, and its text tells how the last one ended:
     mv drives/<serial> excluded/drives/     stop using it
     mv tapes/<BARCODE> drives/<serial>/     move the cartridge into the drive
     mv drives/<serial>/<BARCODE> tapes/     move it back to storage
+    mv tapes/<BARCODE> drives/<serial>/mount                mount the volume on <BARCODE>/
+    mv drives/<serial>/<BARCODE> drives/<serial>/mount      in the root of the mount
+    mv drives/<serial>/<BARCODE> drives/<serial>/unmount
 """
 
 import errno
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -30,6 +34,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from common.altfs import format_tape  # noqa: E402
 from common.changer import DRIVE_START, IE_START, STORAGE_START, FileLibrary  # noqa: E402
 
 pytestmark = pytest.mark.mount
@@ -68,9 +73,21 @@ class Mount:
             cmd += ["-o", opt]
         return subprocess.run(cmd + [str(self.mnt)], capture_output=True, text=True)
 
+    def pids(self):
+        """The processes of this mount, the oldest first: the parent, then one per volume."""
+        out = subprocess.run(["pgrep", "-f", f"changer={self.lib.dir} "], capture_output=True, text=True).stdout
+        return sorted((int(p) for p in out.split()),
+                      key=lambda p: (os.stat(f"/proc/{p}").st_ctime if os.path.exists(f"/proc/{p}") else 0, p))
+
     def umount(self):
         if os.path.ismount(self.mnt):
-            subprocess.run(["fusermount", "-u", str(self.mnt)], check=True)
+            # The kernel refuses a plain unmount while a volume is mounted inside
+            if subprocess.run(["fusermount", "-u", str(self.mnt)], capture_output=True).returncode != 0:
+                subprocess.run(["fusermount", "-u", "-z", str(self.mnt)], check=True)
+        end = time.monotonic() + 30
+        while self.pids() and time.monotonic() < end:
+            time.sleep(0.05)
+        assert not self.pids()
 
 
 @pytest.fixture
@@ -145,7 +162,8 @@ def test_drives_the_mount_uses_and_those_it_does_not(library):
     assert drive.pop("last_finished")
     assert drive == {"serial": "DRV002", "address": str(D2), "used": "yes", "tape": "AAA002L5",
                      "accessible": "yes", "exception": "", "device": str(m.lib.drive_files[1]),
-                     "job": "", "job_tape": "", "last_job": "use", "last_tape": "", "last_result": "0"}
+                     "job": "", "job_tape": "", "last_job": "use", "last_tape": "", "last_result": "0",
+                     "volume": "", "volume_pid": ""}
     (drive,) = read(m.mnt / "excluded" / "drives" / "DRV001")
     assert drive["used"] == "no" and drive["tape"] == "AAA001L5"
     assert not (m.mnt / "drives" / "DRV001").exists()
@@ -417,6 +435,286 @@ def test_move_that_fails_is_told_by_the_cartridge_and_the_drive(library):
     os.rename(tapes / "AAA001L5", drive / "AAA001L5")
     assert _wait(lambda: read(tapes / "AAA001L5")[0]["where"] == "drive")
     assert read(tapes / "AAA001L5")[0]["last_result"] == "0"
+
+
+# A volume is mounted by a child of the mount, through fusermount: it has to get into the
+# file system of the library, which only root may without allow_other
+VOLUMES = () if os.geteuid() == 0 else ("allow_other",)
+LTFS_VOLUME_BUSY, LTFS_VOLUME_SERVER_ENDED = 6016, 6017
+
+
+def _formatted(m, *names):
+    for name in names:
+        format_tape(m.lib.cartridge_dir(name), serial=name[:6], label=name)
+
+
+def _mounted(m, barcode, serial="DRV001"):
+    tape = _done(m.mnt / "tapes" / barcode, "mount")
+    assert tape["last_result"] == "0" and tape["volume"] == "mounted", tape
+    assert tape["mountpoint"] == str(m.mnt / barcode) and tape["drive"] == serial
+    assert os.path.ismount(m.mnt / barcode)
+    return tape
+
+
+def test_volume_is_mounted_and_unmounted_with_mv(library):
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    _formatted(m, "AAA001L5")
+    tapes, drive, vol = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "AAA001L5"
+    assert sorted(os.listdir(m.mnt)) == ["drives", "excluded", "ie-slot", "tapes"]
+
+    # From storage: the cartridge is moved, then mounted
+    assert _mv(tapes / "AAA001L5", drive / "mount").returncode == 0
+    _mounted(m, "AAA001L5")
+    assert sorted(os.listdir(m.mnt)) == ["AAA001L5", "drives", "excluded", "ie-slot", "tapes"]
+    assert m.lib.content(D1) == "AAA001L5"
+    # The target of the rename was a word, not a name: nothing is called mount
+    assert sorted(os.listdir(drive)) == ["AAA001L5", "status"] and not (drive / "mount").exists()
+    status = read(drive / "status")[0]
+    assert status["volume"] == "mounted" and int(status["volume_pid"]) in m.pids()[1:]
+    assert len(m.pids()) == 2
+    (vol / "file").write_text("one")
+    assert os.stat(vol).st_dev != os.stat(m.mnt).st_dev
+
+    # Unmount only: the cartridge stays in the drive
+    assert _mv(drive / "AAA001L5", drive / "unmount").returncode == 0
+    tape = _done(tapes / "AAA001L5", "unmount")
+    assert tape["last_result"] == "0" and tape["volume"] == "" and tape["mountpoint"] == ""
+    assert tape["where"] == "drive" and m.lib.content(D1) == "AAA001L5"
+    assert not vol.exists() and "AAA001L5" not in os.listdir(m.mnt)
+    assert not (drive / "unmount").exists() and len(m.pids()) == 1
+    assert read(drive / "status")[0]["volume_pid"] == ""
+
+    # From the drive, and the file that was written is on the tape
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+    assert (vol / "file").read_text() == "one"
+    (vol / "file2").write_text("two")
+
+    # Back to storage while mounted: unmounted first
+    os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+    tape = _done(tapes / "AAA001L5", "return")
+    assert tape["last_result"] == "0" and tape["where"] == "storage" and tape["volume"] == ""
+    assert not vol.exists() and m.lib.content(D1) is None and len(m.pids()) == 1
+
+    os.rename(tapes / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+    assert sorted(os.listdir(vol)) == ["file", "file2"]
+
+
+def test_drive_serves_one_volume_after_another_and_two_drives_two_at_once(library):
+    m = library(drives="DRV001:DRV002", opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    _formatted(m, "AAA001L5", "AAA002L5")
+    tapes, d1, d2 = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "drives" / "DRV002"
+
+    os.rename(tapes / "AAA001L5", d1 / "mount")
+    os.rename(tapes / "AAA002L5", d2 / "mount")
+    _mounted(m, "AAA001L5", "DRV001")
+    _mounted(m, "AAA002L5", "DRV002")
+    assert len(m.pids()) == 3
+    (m.mnt / "AAA001L5" / "a").write_text("on 1")
+    (m.mnt / "AAA002L5" / "b").write_text("on 2")
+    # Two file systems: a rename from one to the other is no rename
+    with pytest.raises(OSError) as e:
+        os.rename(m.mnt / "AAA001L5" / "a", m.mnt / "AAA002L5" / "a")
+    assert e.value.errno == errno.EXDEV
+
+    for barcode, drive in (("AAA001L5", d1), ("AAA002L5", d2)):
+        os.rename(drive / barcode, tapes / barcode)
+    assert _done(tapes / "AAA001L5", "return")["where"] == "storage"
+    assert _done(tapes / "AAA002L5", "return")["where"] == "storage"
+
+    # The other way round: each drive has seen the other cartridge before
+    os.rename(tapes / "AAA002L5", d1 / "mount")
+    os.rename(tapes / "AAA001L5", d2 / "mount")
+    _mounted(m, "AAA002L5", "DRV001")
+    _mounted(m, "AAA001L5", "DRV002")
+    assert os.listdir(m.mnt / "AAA001L5") == ["a"] and (m.mnt / "AAA001L5" / "a").read_text() == "on 1"
+    assert os.listdir(m.mnt / "AAA002L5") == ["b"] and (m.mnt / "AAA002L5" / "b").read_text() == "on 2"
+
+
+def test_unmount_is_refused_while_a_file_is_open(library):
+    m = library(opts=VOLUMES, cartridges={D1: "AAA001L5"})
+    _formatted(m, "AAA001L5")
+    tapes, drive, vol = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "AAA001L5"
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+
+    with open(vol / "file", "w") as f:
+        f.write("kept")
+        f.flush()
+        # The request is accepted; the kernel refuses the unmount afterwards
+        os.rename(drive / "AAA001L5", drive / "unmount")
+        tape = _done(tapes / "AAA001L5", "unmount")
+        assert int(tape["last_result"]) == LTFS_VOLUME_BUSY and tape["volume"] == "mounted"
+        # The same for the way back to storage, and the cartridge stays
+        os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+        tape = _done(tapes / "AAA001L5", "return")
+        assert int(tape["last_result"]) == LTFS_VOLUME_BUSY and tape["where"] == "drive"
+        assert os.path.ismount(vol)
+        f.write(" and written")
+
+    os.rename(drive / "AAA001L5", drive / "unmount")
+    assert _done(tapes / "AAA001L5", "unmount")["last_result"] == "0"
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+    assert (vol / "file").read_text() == "kept and written"
+
+
+def test_mount_that_fails_leaves_the_cartridge_in_the_drive(library):
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    _formatted(m, "AAA002L5")
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+
+    # Not formatted: the mount fails in the parent, with the error code of libaltfs
+    os.rename(tapes / "AAA001L5", drive / "mount")
+    tape = _done(tapes / "AAA001L5", "mount")
+    assert int(tape["last_result"]) > 0 and tape["volume"] == "" and tape["where"] == "drive"
+    status = read(drive / "status")[0]
+    assert status["last_job"] == "mount" and status["last_result"] == tape["last_result"]
+    assert status["volume"] == "" and status["used"] == "yes"
+    assert "AAA001L5" not in os.listdir(m.mnt) and len(m.pids()) == 1
+
+    # The drive is as usable as before
+    os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+    assert _done(tapes / "AAA001L5", "return")["where"] == "storage"
+    os.rename(tapes / "AAA002L5", drive / "mount")
+    _mounted(m, "AAA002L5")
+
+
+def test_mounts_and_unmounts_that_are_refused(library):
+    m = library(drives="DRV001:DRV002", opts=VOLUMES,
+                cartridges={S0: "AAA001L5", S1: "AAA002L5", D2: "AAA003L5", IE0: "AAA004L5"}, ie=1)
+    _formatted(m, "AAA001L5")
+    tapes, d1, d2 = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "drives" / "DRV002"
+
+    def refused(src, dst, *errnos):
+        with pytest.raises(OSError) as e:
+            os.rename(src, dst)
+        assert e.value.errno in errnos, e.value
+
+    refused(tapes / "AAA002L5", d2 / "mount", errno.EBUSY)              # the drive is full
+    refused(tapes / "AAA003L5", d1 / "mount", errno.EBUSY)              # it is in another drive
+    refused(tapes / "AAA004L5", d1 / "mount", errno.EPERM)              # import/export station
+    refused(tapes / "AAA009L5", d1 / "mount", errno.ENOENT)
+    refused(tapes / "AAA001L5", m.mnt / "drives" / "DRV009" / "mount", errno.ENOENT)
+    refused(d2 / "AAA003L5", d1 / "mount", errno.EPERM)                 # the word of another drive
+    refused(d2 / "AAA003L5", d2 / "unmount", errno.EINVAL)              # it is not mounted
+    refused(tapes / "AAA003L5", d2 / "unmount", errno.EPERM)
+    refused(d2 / "status", d2 / "mount", errno.EPERM)
+
+    os.rename(tapes / "AAA001L5", d1 / "mount")
+    _mounted(m, "AAA001L5")
+    refused(d1 / "AAA001L5", d1 / "mount", errno.EEXIST)                # mounted already
+    refused(tapes / "AAA001L5", d1 / "mount", errno.EEXIST)
+    refused(d1, m.mnt / "excluded" / "drives" / "DRV001", errno.EBUSY)  # a drive with a volume stays
+    # The directory of the volume is where a file system is mounted: the kernel keeps it
+    refused(m.mnt / "AAA001L5", m.mnt / "AAA009L5", errno.EBUSY, errno.EXDEV)
+    with pytest.raises(OSError):
+        os.rmdir(m.mnt / "AAA001L5")
+    with pytest.raises(OSError):
+        os.mkdir(m.mnt / "AAA009L5")
+    assert os.path.ismount(m.mnt / "AAA001L5")
+
+
+def test_volume_whose_process_dies_is_cleaned_up_after(library):
+    m = library(opts=VOLUMES, cartridges={D1: "AAA001L5"})
+    _formatted(m, "AAA001L5")
+    tapes, drive, vol = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "AAA001L5"
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+    os.kill(int(read(drive / "status")[0]["volume_pid"]), signal.SIGKILL)
+    tape = _done(tapes / "AAA001L5", "serve")
+    assert int(tape["last_result"]) == LTFS_VOLUME_SERVER_ENDED
+    assert tape["volume"] == "" and tape["where"] == "drive"
+    # Its mount is gone with it, and nothing is mounted again on its own
+    assert _wait(lambda: "AAA001L5" not in os.listdir(m.mnt))
+    assert not os.path.ismount(vol) and len(m.pids()) == 1
+    time.sleep(0.5)
+    assert read(tapes / "AAA001L5")[0]["volume"] == ""
+
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+
+    # With data on the tape that no index tells of, the volume needs a recovery: the mount
+    # says so, as it does for a single drive
+    (vol / "file").write_text("not in an index")
+    with open(vol / "file") as f:
+        os.fsync(f.fileno())
+    os.kill(int(read(drive / "status")[0]["volume_pid"]), signal.SIGKILL)
+    assert int(_done(tapes / "AAA001L5", "serve")["last_result"]) == LTFS_VOLUME_SERVER_ENDED
+    os.rename(drive / "AAA001L5", drive / "mount")
+    tape = _done(tapes / "AAA001L5", "mount")
+    assert int(tape["last_result"]) > 0 and tape["volume"] == "" and tape["where"] == "drive"
+
+
+def test_volume_unmounted_from_outside_is_noticed(library):
+    m = library(opts=VOLUMES, cartridges={D1: "AAA001L5"})
+    _formatted(m, "AAA001L5")
+    tapes, drive, vol = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "AAA001L5"
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+    (vol / "file").write_text("written")
+
+    subprocess.run(["fusermount", "-u", str(vol)], check=True)
+    # The child wrote the index and ended with 0: no failure, and the volume is gone
+    tape = _done(tapes / "AAA001L5", "serve")
+    assert tape["last_result"] == "0" and tape["volume"] == "" and tape["where"] == "drive"
+    assert "AAA001L5" not in os.listdir(m.mnt)
+
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+    assert (vol / "file").read_text() == "written"
+
+
+def test_end_of_the_mount_ends_its_volumes(library, tmp_path):
+    m = library(drives="DRV001:DRV002", opts=VOLUMES, cartridges={D1: "AAA001L5", D2: "AAA002L5"})
+    _formatted(m, "AAA001L5", "AAA002L5")
+    for serial, barcode in (("DRV001", "AAA001L5"), ("DRV002", "AAA002L5")):
+        os.rename(m.mnt / "drives" / serial / barcode, m.mnt / "drives" / serial / "mount")
+        _mounted(m, barcode, serial)
+        (m.mnt / barcode / "file").write_text(barcode)
+    assert len(m.pids()) == 3
+
+    # A plain unmount of the library is refused by the kernel while volumes are inside
+    assert subprocess.run(["fusermount", "-u", str(m.mnt)], capture_output=True).returncode != 0
+    assert os.path.ismount(m.mnt / "AAA001L5")
+
+    # The stop of the service: each child writes its index, and all of them end
+    os.kill(m.pids()[0], signal.SIGTERM)
+    assert _wait(lambda: not m.pids(), timeout=30)
+    assert not os.path.ismount(m.mnt)
+    # The cartridges are back in storage
+    assert m.lib.content(D1) is None and m.lib.content(D2) is None
+
+    r = m.mount("drives=DRV001:DRV002", *VOLUMES)
+    assert r.returncode == 0, r.stderr[-2000:]
+    for serial, barcode in (("DRV001", "AAA001L5"), ("DRV002", "AAA002L5")):
+        os.rename(m.mnt / "tapes" / barcode, m.mnt / "drives" / serial / "mount")
+        _mounted(m, barcode, serial)
+        assert (m.mnt / barcode / "file").read_text() == barcode
+
+
+def test_end_of_the_mount_does_not_wait_for_an_open_file(library):
+    m = library(opts=VOLUMES, cartridges={D1: "AAA001L5"})
+    _formatted(m, "AAA001L5")
+    drive, vol = m.mnt / "drives" / "DRV001", m.mnt / "AAA001L5"
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+
+    fd = os.open(vol / "file", os.O_WRONLY | os.O_CREAT)
+    os.write(fd, b"written before the stop")
+    # The open file keeps the file system of the volume alive after the lazy unmount: the
+    # parent tells the child to end, and the child writes the index
+    os.kill(m.pids()[0], signal.SIGTERM)
+    assert _wait(lambda: not m.pids(), timeout=30)
+    with pytest.raises(OSError):
+        os.close(fd)
+
+    r = m.mount("drives=DRV001", *VOLUMES)
+    assert r.returncode == 0, r.stderr[-2000:]
+    os.rename(m.mnt / "tapes" / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+    assert (vol / "file").read_text() == "written before the stop"
 
 
 @pytest.mark.parametrize("drives", ["", "DRV001"])

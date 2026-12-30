@@ -1084,7 +1084,26 @@ int main(int argc, char **argv)
 	return ret;
 }
 
-int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
+/* single_drive_setup() ended the command without anything to mount */
+#define SETUP_NOTHING_TO_SERVE 2
+
+/* A failed setup closes the device, except in a library parent: it keeps the drive
+ * so the failure can be looked at, recovered or retried in the same process */
+static void setup_release(struct ltfs_fuse_data *priv)
+{
+	if (! priv->in_library)
+		ltfs_volume_free(&priv->data);
+}
+
+/**
+ * First half of a single drive mount: open the device, load the tape and mount the volume
+ * in memory. Nothing is mounted on the mount point yet.
+ * A library mount calls this in the parent and forks afterwards.
+ * @return 0 when the volume is ready to be served by single_drive_serve(),
+ *         SETUP_NOTHING_TO_SERVE when the command is done without a mount,
+ *         another positive value on failure (priv->setup_error has the libaltfs code if known)
+ */
+int single_drive_setup(struct fuse_args *args, struct ltfs_fuse_data *priv)
 {
 	int ret, altret, fd = -1;
 	char *index_rules_utf8;
@@ -1094,10 +1113,6 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 #ifdef __APPLE__
 	char *opt_volname = NULL;
 #endif
-	char *mountpoint = NULL;
-	struct fuse_args tmpa=FUSE_ARGS_INIT(0, NULL);
-	int i;
-	int foreground = 0;
 	bool is_worm = false, is_ro = false;
 
 	if (priv->devname) {
@@ -1112,8 +1127,11 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		ltfsmsg(ALC0002E, "fsname");
 		return -ENOMEM;
 	}
-	/*  Setup signal handler to terminate cleanly */
-	ret = ltfs_set_signal_handlers();
+	priv->setup_error = 0;
+
+	/*  Setup signal handler to terminate cleanly.
+	 *  The handlers are process wide: in a library parent they belong to its FUSE session */
+	ret = priv->in_library ? 0 : ltfs_set_signal_handlers();
 	if (ret < 0) {
 		ltfsmsg(ALC0012E);
 		return 1;
@@ -1175,7 +1193,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	}
 
 	/* Allocate the LTFS volume structure */
-	if (ltfs_volume_alloc("altfs", &priv->data) < 0) {
+	if (! priv->data && ltfs_volume_alloc("altfs", &priv->data) < 0) {
 		/* Could not allocate LTFS volume structure */
 		ltfsmsg(AFS0011E);
 		return 1;
@@ -1186,36 +1204,40 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	if (priv->devname) {
 		unsigned long device_waited = 0;
 
-		ret = ltfs_device_open(priv->devname, priv->tape_plugin.ops, priv->data);
+		/* A library parent opens the drive once and keeps it over the mounts */
+		ret = priv->device_opened ? 0 :
+			ltfs_device_open(priv->devname, priv->tape_plugin.ops, priv->data);
 		if (ret == -EDEV_DEVICE_UNOPENABLE && priv->wait_medium && ! priv->release_device) {
 			ret = wait_device(priv, &device_waited);
 			if (ret == -LTFS_INTERRUPTED) {
 				ltfs_volume_free(&priv->data);
 				ltfsmsg(AFS0156I);
-				return 0;
+				return SETUP_NOTHING_TO_SERVE;
 			} else if (ret == 0)
 				ltfsmsg(AFS0155I);
 		}
 		if (ret < 0) {
 			/* Could not open device */
 			ltfsmsg(ALC0005E, priv->devname);
+			priv->setup_error = ret;
 			ltfs_volume_free(&priv->data);
 			return 1;
 		}
+		priv->device_opened = true;
 
 		if (priv->release_device) {
 			/* The reservation is released by the close, also when the unload failed */
 			ret = ltfs_release_medium(priv->data);
 			ltfs_device_close(priv->data);
 			ltfs_volume_free(&priv->data);
-			return (ret < 0) ? 1 : 0;
+			return (ret < 0) ? 1 : SETUP_NOTHING_TO_SERVE;
 		}
 
 		/* Parse backend options */
 		if (ltfs_parse_tape_backend_opts(args, priv->data)) {
 			/* Backend option parsing failed */
 			ltfsmsg(AFS0012E);
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 
@@ -1223,14 +1245,14 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 			if (kmi_init(&priv->kmi_plugin, priv->data) < 0) {
 				/* Encryption function disabled. */
 				ltfsmsg(AFS0074E);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 
 			if (ltfs_parse_kmi_backend_opts(args, priv->data)) {
 				/* Backend option parsing failed */
 				ltfsmsg(AFS0075E);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 
@@ -1262,7 +1284,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 				/* Asked to stop before there was anything to mount: not a failure */
 				ltfs_volume_free(&priv->data);
 				ltfsmsg(AFS0144I);
-				return 0;
+				return SETUP_NOTHING_TO_SERVE;
 			} else if (ret == -EDEV_NO_MEDIUM) {
 				ltfsmsg(AFS0145E, priv->wait_medium_sec);
 			} else if (ret == 0) {
@@ -1275,14 +1297,17 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		}
 		if (ret < 0) {
 			ltfsmsg(AFS0068E);
-			ltfs_volume_free(&priv->data);
+			priv->setup_error = ret;
+			setup_release(priv);
 			return 1;
 		}
 
 		priv->data->append_only_mode = (bool)priv->append_only_mode;
-		if (ltfs_setup_device(priv->data)) {
+		ret = ltfs_setup_device(priv->data);
+		if (ret) {
 			ltfsmsg(AFS0068E);
-			ltfs_volume_free(&priv->data);
+			priv->setup_error = ret;
+			setup_release(priv);
 			return 1;
 		}
 
@@ -1316,13 +1341,13 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		if (priv->index_cache_dir) {
 			if (priv->capture_dir) {
 				ltfsmsg(AFS0162E);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 			/* Either failure has reported itself */
 			if (mkdir_p(priv->index_cache_dir, S_IRWXU | S_IRGRP | S_IXGRP) != 0 ||
 				ltfs_set_index_cache_dir(priv->index_cache_dir, priv->data) < 0) {
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 		}
@@ -1332,13 +1357,15 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		if (priv->index_file) {
 			if (ltfs_mount_indexfile(priv->index_file, true, priv->data) < 0) {
 				ltfsmsg(AFS0013E, "index file");
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 		} else {
-			if (ltfs_mount(false, false, false, false, priv->rollback_gen, priv->data) < 0) {
+			ret = ltfs_mount(false, false, false, false, priv->rollback_gen, priv->data);
+			if (ret < 0) {
 				ltfsmsg(AFS0013E, "device");
-				ltfs_volume_free(&priv->data);
+				priv->setup_error = ret;
+				setup_release(priv);
 				return 1;
 			}
 		}
@@ -1346,7 +1373,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		ret = tape_get_worm_status(priv->data->device, &is_worm);
 		if (ret != 0 || is_worm) {
 			ltfsmsg(AFS0091E, ret);
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 
@@ -1356,7 +1383,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 			if (ret < 0) {
 				/* Could not format data placement rules. */
 				ltfsmsg(AFS0015E, ret);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 			ret = ltfs_override_policy(index_rules_utf8, false, priv->data);
@@ -1367,7 +1394,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 			} else if (ret < 0) {
 				/* Could not parse data placement rules */
 				ltfsmsg(AFS0016E, ret);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 		}
@@ -1390,7 +1417,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 				/* Fail immidiatly when return code is NOT success or NOT possible R/O related errors */
 				/* Could not get read-only status of medium */
 				ltfsmsg(AFS0017E);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 				break;
 		}
@@ -1398,7 +1425,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		/* try to mount from index file (meta-only mount) */
 		if (ltfs_mount_indexfile(priv->index_file, false, priv->data) < 0) {
 			ltfsmsg(AFS0013E, "index file");
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 		ret = 0;
@@ -1453,7 +1480,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 				} else {
 					/* Unexpected condition */
 					ltfsmsg(AFS0093E, ret);
-					ltfs_volume_free(&priv->data);
+					setup_release(priv);
 					return 1;
 				}
 				break;
@@ -1474,7 +1501,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		if (ret < 0) {
 			/* Could not set FUSE option */
 			ltfsmsg(AFS0002E, "ro", ret);
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 	}
@@ -1502,7 +1529,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 			}
 		} else {
 			ltfsmsg(ALC0002E, "capture_dir");
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 	} else {
@@ -1512,10 +1539,10 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	}
 
 	/*  Cleanup signal handler */
-	ret = ltfs_unset_signal_handlers();
+	ret = priv->in_library ? 0 : ltfs_unset_signal_handlers();
 	if (ret < 0) {
 		ltfsmsg(ALC0013E);
-		ltfs_volume_free(&priv->data);
+		setup_release(priv);
 		return 1;
 	}
 
@@ -1528,7 +1555,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		if (ret < 0) {
 			/* Memory allocation failed */
 			ltfsmsg(ALC0002E, "option string for volume name");
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 
@@ -1536,12 +1563,31 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		if (ret < 0) {
 			/* Could not set FUSE option */
 			ltfsmsg(AFS0002E, "volname", ret);
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			free(opt_volname);
 			return 1;
 		}
+		free(opt_volname);
 	}
 #endif
+
+	return 0;
+}
+
+/**
+ * Second half of a single drive mount: serve the volume mounted by single_drive_setup()
+ * on the mount point in args until it is unmounted, then close the volume.
+ * In a library child (priv->in_library) the device is left as it is: the parent holds the
+ * same open file description and the reservation, and takes the drive back when the child exits.
+ */
+int single_drive_serve(struct fuse_args *args, struct ltfs_fuse_data *priv)
+{
+	int ret;
+	char *mountpoint = NULL;
+	struct fuse_args tmpa=FUSE_ARGS_INIT(0, NULL);
+	int i;
+	int foreground = 0;
+
 
 	/* Get and store mount point */
 	for ( i=0; i<args->argc; i++) {
@@ -1603,6 +1649,11 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	}
 #endif
 
+	/* A library child ends here. It has handlers of its own, and the device belongs to
+	 * the parent. */
+	if (priv->in_library)
+		return ret;
+
 	/*  Setup signal handler again to terminate cleanly */
 	ret = ltfs_set_signal_handlers();
 	if (ret < 0) {
@@ -1614,14 +1665,23 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		ltfs_eject_tape(false, priv->data);
 
 	/* close the volume */
-#ifdef __APPLE__
-	if (opt_volname)
-		free(opt_volname);
-#endif
 	if (priv->devname)
 		ltfs_device_close(priv->data);
 	ltfs_volume_free(&priv->data);
 	ltfs_unset_signal_handlers();
 
 	return ret;
+}
+
+int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
+{
+	int ret;
+
+	ret = single_drive_setup(args, priv);
+	if (ret == SETUP_NOTHING_TO_SERVE)
+		return 0;
+	else if (ret)
+		return ret;
+
+	return single_drive_serve(args, priv);
 }
