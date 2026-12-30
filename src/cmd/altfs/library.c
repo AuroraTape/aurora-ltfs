@@ -113,6 +113,7 @@
 #define ATTENTION_INTERVAL 10
 
 #define UNLABELED "unlabeled"
+#define LIBRARY   "tape-library"
 #define LIST      "list"
 #define STATUS    "status"
 #define MOUNT     "mount"       /* drives/<serial>/mount: the target of the rename that mounts */
@@ -134,8 +135,10 @@ enum node {
 	NODE_EXCLUDED,          /* excluded */
 	NODE_EXCLUDED_TAPES,    /* excluded/tapes */
 	NODE_EXCLUDED_DRIVES,   /* excluded/drives */
+	NODE_LIBRARY,           /* tape-library */
 	NODE_VOLUME,            /* <BARCODE>: where the volume of a mounted cartridge goes */
 	/* files */
+	NODE_LIBRARY_STATUS,    /* tape-library/status */
 	NODE_TAPES_LIST,        /* tapes/list */
 	NODE_TAPE,              /* tapes/<BARCODE> */
 	NODE_DRIVES_LIST,       /* drives/list */
@@ -293,7 +296,8 @@ static void text_add(struct text *t, const char *fmt, ...)
  * The texts are JSON: one object on one line for a cartridge or a drive, and a list is one
  * such line for each of its members (JSON Lines). A key is always there; a value that does
  * not exist is null. The layers of an object are named after where the values come from:
- * "altfs" for what this mount keeps, "changer" for what the changer reported.
+ * "altfs" for what this mount keeps, "changer" for what the changer reported. "status" and
+ * "severity" lead: the overall status, worked out from the layers.
  */
 #define TEXT_SCHEMA 1
 
@@ -342,6 +346,23 @@ static void json_str(struct text *t, const char *key, const char *value)
 			text_add(t, "%c", *c);
 	}
 	text_add(t, "\"");
+}
+
+/* An array of names; the ones that are NULL are left out */
+static void json_names(struct text *t, const char *key, const char *const *names, size_t n)
+{
+	size_t i;
+
+	json_key(t, key);
+	text_add(t, "[");
+	for (i = 0; i < n; i++) {
+		if (! names[i])
+			continue;
+		if (t->buf && t->len && t->buf[t->len - 1] != '[')
+			text_add(t, ",");
+		text_add(t, "\"%s\"", names[i]);
+	}
+	text_add(t, "]");
 }
 
 static void json_int(struct text *t, const char *key, long long value)
@@ -969,6 +990,48 @@ static void *job_main(void *arg)
 }
 
 /*
+ * Can the operation start on the drive now? The same answer for the rename that asks for
+ * it and for "actions" of the texts. Call with the lock held.
+ * @param d  the record of the drive, NULL for a drive that was never touched
+ * @return 0 or a negative errno
+ */
+static int job_check(const struct drive *d, enum job job, const char *tape)
+{
+	const struct drive *other;
+
+	if (lib.stop)
+		return -ESHUTDOWN;
+	if (d && d->job)
+		return -EBUSY;
+	if ((d && d->used) == (job == JOB_USE))
+		return -ENOENT;
+	/* A drive with a volume is not given up, and a volume is mounted once */
+	if (job == JOB_EXCLUDE && d->volume != VOL_NONE)
+		return -EBUSY;
+	if (job == JOB_MOUNT && d->volume != VOL_NONE)
+		return -EEXIST;
+	if (job == JOB_UNMOUNT && (d->volume != VOL_MOUNTED || ! tape || strcmp(d->vol_tape, tape)))
+		return -EINVAL;
+	if (job == JOB_MOVE && d->volume != VOL_NONE)
+		return -EBUSY;
+	/* One operation at a time on a cartridge, too */
+	for (other = lib.drives; tape && other; other = other->next)
+		if (other->job && ! strcmp(other->job_tape, tape))
+			return -EBUSY;
+	return 0;
+}
+
+static bool job_possible(const char *serial, enum job job, const char *tape)
+{
+	bool possible;
+
+	pthread_mutex_lock(&lib.lock);
+	possible = job_check(drive_record(serial, false), job, tape) == 0;
+	pthread_mutex_unlock(&lib.lock);
+	return possible;
+}
+
+/*
  * Start an operation on a drive. The checks are made here, and the caller gets their
  * result; how the operation itself ends is in the text of the drive.
  * @return 0 or a negative errno
@@ -977,32 +1040,12 @@ static int job_start(const char *serial, enum job job, const char *tape)
 {
 	pthread_attr_t attr;
 	pthread_t thread;
-	struct drive *d, *other;
-	int ret = 0;
+	struct drive *d;
+	int ret;
 
 	pthread_mutex_lock(&lib.lock);
 	d = drive_record(serial, true);
-	if (! d)
-		ret = -ENOMEM;
-	else if (lib.stop)
-		ret = -ESHUTDOWN;
-	else if (d->job)
-		ret = -EBUSY;
-	else if (d->used == (job == JOB_USE))
-		ret = -ENOENT;
-	/* A drive with a volume is not given up, and a volume is mounted once */
-	else if (job == JOB_EXCLUDE && d->volume != VOL_NONE)
-		ret = -EBUSY;
-	else if (job == JOB_MOUNT && d->volume != VOL_NONE)
-		ret = -EEXIST;
-	else if (job == JOB_UNMOUNT && (d->volume != VOL_MOUNTED || strcmp(d->vol_tape, tape)))
-		ret = -EINVAL;
-	else if (job == JOB_MOVE && d->volume != VOL_NONE)
-		ret = -EBUSY;
-	/* One operation at a time on a cartridge, too */
-	for (other = lib.drives; tape && other && ret == 0; other = other->next)
-		if (other->job && ! strcmp(other->job_tape, tape))
-			ret = -EBUSY;
+	ret = d ? job_check(d, job, tape) : -ENOMEM;
 	if (ret == 0) {
 		snprintf(d->job_tape, sizeof(d->job_tape), "%s", tape ? tape : "");
 		pthread_attr_init(&attr);
@@ -1073,7 +1116,7 @@ static void resolve(const char *path, struct where *w)
 	if (n == 0) {
 		w->node = NODE_ROOT;
 	} else if (strcmp(c[0], "tapes") && strcmp(c[0], "drives") && strcmp(c[0], "ie-slot") &&
-			   strcmp(c[0], "excluded")) {
+			   strcmp(c[0], "excluded") && strcmp(c[0], LIBRARY)) {
 		/* Any other name in the root can only be a volume */
 		if (strlen(c[0]) <= CHANGER_VOLTAG_MAX) {
 			w->node = n == 1 ? NODE_VOLUME : NODE_VOLUME_INSIDE;
@@ -1081,6 +1124,11 @@ static void resolve(const char *path, struct where *w)
 		}
 	} else if (deep) {
 		return;
+	} else if (! strcmp(c[0], LIBRARY)) {
+		if (n == 1)
+			w->node = NODE_LIBRARY;
+		else if (n == 2 && ! strcmp(c[1], STATUS))
+			w->node = NODE_LIBRARY_STATUS;
 	} else if (! strcmp(c[0], "tapes")) {
 		if (n == 1)
 			w->node = NODE_TAPES;
@@ -1236,7 +1284,304 @@ static const char *drive_of(const struct changer_tape *tape, const struct change
 	return "";
 }
 
-static void text_drive(struct text *t, const struct changer_drive *d)
+/*
+ * The overall status: one value worked out from what the layers say, the first condition
+ * that holds in a fixed order. It is never kept: every text works it out again.
+ */
+struct overall {
+	const char *status;
+	const char *severity;
+};
+
+#define SEV_OK       "OK"
+#define SEV_INFO     "INFO"
+#define SEV_WARNING  "WARNING"
+#define SEV_DEGRADED "DEGRADED"
+#define SEV_ERROR    "ERROR"
+
+static void json_overall(struct text *t, struct overall o)
+{
+	json_str(t, "status", o.status);
+	json_str(t, "severity", o.severity);
+}
+
+/* The changer moves no cartridge while it does not answer or its tables are in doubt */
+static int library_can_move(const struct changer_inventory *inv)
+{
+	return inv->ready && ! inv->stale ? 0 : -EAGAIN;
+}
+
+static int library_can_move_now(void)
+{
+	struct changer_inventory inv;
+	int ret;
+
+	if (changer_inventory(lib.ch, &inv) < 0)
+		return -EIO;
+	ret = library_can_move(&inv);
+	changer_inventory_free(&inv);
+	return ret;
+}
+
+static struct overall library_overall(const struct changer_inventory *inv)
+{
+	bool stop;
+
+	pthread_mutex_lock(&lib.lock);
+	stop = lib.stop;
+	pthread_mutex_unlock(&lib.lock);
+	if (stop)
+		return (struct overall) { "STOPPING", SEV_INFO };
+	if (! inv->ready)
+		return (struct overall) { "NOT_READY", SEV_ERROR };
+	if (inv->stale)
+		return (struct overall) { "STALE", SEV_WARNING };
+	return (struct overall) { "AVAILABLE", SEV_OK };
+}
+
+/*
+ * A drive that was asked for and could not be opened is not EXCLUDED, which is a decision.
+ * DEVICE_ERROR and NEED_CLEANING have no source yet: nothing reads the drive for them.
+ */
+static struct overall drive_overall(const struct changer_drive *d, const struct drive *rec)
+{
+	bool open_failed = ! rec->used && rec->last_job == JOB_USE && rec->last_result;
+
+	if (! rec->used && ! open_failed)
+		return (struct overall) { "EXCLUDED", SEV_INFO };
+	if (! d->accessible || d->exception)
+		return (struct overall) { "INACCESSIBLE", SEV_WARNING };
+	if (open_failed)
+		return (struct overall) { "OPEN_FAILED", SEV_ERROR };
+	/* The cartridge is still there after a return that failed */
+	if (d->full && rec->last_job == JOB_RETURN && rec->last_result)
+		return (struct overall) { "STUCK", SEV_ERROR };
+	return (struct overall) { "AVAILABLE", SEV_OK };
+}
+
+static bool is_cleaning(const struct changer_tape *tape)
+{
+	return tape->base_state == CHANGER_TAPE_CLEANING;
+}
+
+static struct overall tape_overall(const struct changer_tape *tape, const struct ltfs_condition *c)
+{
+	bool format = c->format_observed.tv_sec != 0;
+	int mount = c->mount_result < 0 ? -c->mount_result : c->mount_result;
+
+	/* Not used at all, not reachable, not told apart */
+	if (! tape->barcode[0] || is_cleaning(tape))
+		return (struct overall) { "EXCLUDED", SEV_INFO };
+	if (tape->base_state == CHANGER_TAPE_NOT_ACCESSIBLE)
+		return (struct overall) { "INACCESSIBLE", SEV_WARNING };
+	if (tape->state == CHANGER_TAPE_DUPLICATE)
+		return (struct overall) { "DUPLICATED", SEV_WARNING };
+
+	/* What was written cannot be read: worse than a tape that cannot be written */
+	if (c->media_observed.tv_sec && c->read_errors)
+		return (struct overall) { "READ_ERROR", SEV_DEGRADED };
+	if (format && ! mount && IS_DOUBLE_WRITE_PERM(c->lock))
+		return (struct overall) { "WRITE_ERROR", SEV_DEGRADED };
+	if (format && ! mount && IS_SINGLE_WRITE_PERM(c->lock))
+		return (struct overall) { "WRITE_FENCED", SEV_DEGRADED };
+
+	if (format && mount) {
+		switch (mount) {
+			/* Without its key a tape does not even show its label: before NEED_FORMAT */
+			case EDEV_CRYPTO_ERROR:
+			case EDEV_KEY_SERVICE_ERROR:
+			case EDEV_KEY_CHANGE_DETECTED:
+			case EDEV_KEY_REQUIRED:
+				return (struct overall) { "UNDECRYPTABLE", SEV_ERROR };
+			case LTFS_LABEL_POSSIBLE_VALID:
+				return (struct overall) { "NEED_HBA_CHECK", SEV_ERROR };
+			case LTFS_NOT_PARTITIONED:
+			case LTFS_LABEL_INVALID:
+				return (struct overall) { "NEED_FORMAT", SEV_INFO };
+			case LTFS_INDEX_INVALID:
+			case LTFS_INCONSISTENT:
+			case LTFS_BOTH_EOD_MISSING:
+			case LTFS_NO_INDEX:
+				return (struct overall) { "NEED_RECOVERY", SEV_ERROR };
+			default:
+				return (struct overall) { "MOUNT_FAILED", SEV_ERROR };
+		}
+	}
+	if (! format)
+		return (struct overall) { "NOT_MOUNTED_YET", SEV_OK };
+	/* The index in memory did not reach the tape */
+	if (c->write_failed || (c->unmounted && c->unmount_result))
+		return (struct overall) { "NEED_RECOVERY", SEV_ERROR };
+
+	if (c->dp_space == CONDITION_SPACE_NONE)
+		return (struct overall) { "FULL", SEV_INFO };
+	if (c->dp_space == CONDITION_SPACE_LESS)
+		return (struct overall) { "METADATA_WRITABLE", SEV_INFO };
+	if (c->lock == LOCKED_MAM || c->lock == PERMLOCKED_MAM || c->write_protect)
+		return (struct overall) { "WRITE_PROTECTED", SEV_OK };
+	return (struct overall) { "WRITABLE", SEV_OK };
+}
+
+/*
+ * The kind of a cartridge by the two characters that end an 8 character barcode, which is
+ * also how the kind the drive reported is named here. The values are those of the mode
+ * page of the medium (tape_drivers.h).
+ */
+static const struct {
+	const char *id;
+	unsigned cart_type;
+} formats[] = {
+	{ "L1", 0x18 }, { "L2", 0x28 }, { "L3", 0x38 }, { "L4", 0x48 }, { "L5", 0x58 },
+	{ "L6", 0x68 }, { "L7", 0x78 }, { "L8", 0x88 }, { "L9", 0x98 },
+	{ "LT", 0x3C }, { "LU", 0x4C }, { "LV", 0x5C }, { "LW", 0x6C }, { "LX", 0x7C },
+	{ "LY", 0x8C }, { "LZ", 0x9C },
+	{ "JA", 0x91 }, { "JW", 0xA1 }, { "JJ", 0xB1 }, { "JR", 0xC1 }, { "JB", 0x92 },
+	{ "JX", 0xA2 }, { "JC", 0x93 }, { "JY", 0xA3 }, { "JK", 0xB2 }, { "JD", 0x94 },
+	{ "JZ", 0xA4 }, { "JL", 0xB3 }, { "JE", 0x95 }, { "JV", 0xA5 }, { "JM", 0xB4 },
+	{ "JF", 0x96 },
+};
+
+#define DENSITY_M8 0x5D   /* an LTO7 cartridge that was initialized as type M */
+
+/* What the drive said the cartridge is. NULL for a kind that has no name here. */
+static const char *format_of_medium(const struct ltfs_condition *c)
+{
+	size_t i;
+
+	if (c->cart_type == 0x78 && c->density == DENSITY_M8)
+		return "M8";
+	for (i = 0; i < sizeof(formats) / sizeof(formats[0]); i++)
+		if (formats[i].cart_type == c->cart_type)
+			return formats[i].id;
+	return NULL;
+}
+
+/* A guess, good until a drive has seen the cartridge: a label can be wrong */
+static const char *format_of_barcode(const char *barcode)
+{
+	size_t i;
+
+	if (strlen(barcode) != 8)
+		return NULL;
+	if (! strcmp(barcode + 6, "M8"))
+		return "M8";
+	for (i = 0; i < sizeof(formats) / sizeof(formats[0]); i++)
+		if (! strcmp(barcode + 6, formats[i].id))
+			return formats[i].id;
+	return NULL;
+}
+
+/*
+ * A move or a mount of the cartridge with the drive, on a snapshot of both.
+ * @param can_move  what library_can_move() says
+ * @return 0 or a negative errno
+ */
+static int check_into_drive(const struct changer_tape *tape, const struct changer_drive *drive,
+							bool mount, int can_move)
+{
+	if (tape->where == CHANGER_ELEMENT_DATA_TRANSFER) {
+		/* In another drive: it goes back to storage first */
+		if (tape->address != drive->address)
+			return -EBUSY;
+		/* In this one: there is nothing to move, and the changer is not needed */
+		return mount ? 0 : -EEXIST;
+	}
+	if (tape->state == CHANGER_TAPE_MOVING || drive->full)
+		return -EBUSY;
+	/* From storage only: what is in the import/export station is imported first */
+	if (tape->where != CHANGER_ELEMENT_STORAGE || tape->state != CHANGER_TAPE_AVAILABLE)
+		return -EPERM;
+	return can_move;
+}
+
+/* "actions": the operations that a rename would be taken for now */
+static void text_drive_actions(struct text *t, const struct changer_drive *d, const struct drive *rec,
+							   const struct changer_inventory *inv)
+{
+	const char *names[3];
+
+	names[0] = job_possible(d->serial, JOB_USE, NULL) ? "use" : NULL;
+	names[1] = job_possible(d->serial, JOB_EXCLUDE, NULL) ? "exclude" : NULL;
+	/* It can take a cartridge */
+	names[2] = rec->used && ! d->full && library_can_move(inv) == 0 &&
+		job_possible(d->serial, JOB_MOVE, NULL) ? "load" : NULL;
+	json_names(t, "actions", names, 3);
+}
+
+static void text_tape_actions(struct text *t, const struct changer_tape *tape,
+							  const struct changer_inventory *inv)
+{
+	const char *names[4] = { NULL, NULL, NULL, NULL };
+	int can_move = library_can_move(inv);
+	const struct changer_drive *d;
+	size_t i;
+
+	/* A barcode that two cartridges carry names neither of them */
+	for (i = 0; i < inv->n_drives && tape->barcode[0] && tape->state != CHANGER_TAPE_DUPLICATE; i++) {
+		d = &inv->drives[i];
+		if (! d->serial[0] || ! drive_is_used(d->serial))
+			continue;
+		if (check_into_drive(tape, d, false, can_move) == 0 && job_possible(d->serial, JOB_MOVE, tape->barcode))
+			names[0] = "move";
+		if (check_into_drive(tape, d, true, can_move) == 0 && job_possible(d->serial, JOB_MOUNT, tape->barcode))
+			names[1] = "mount";
+		if (tape->where == CHANGER_ELEMENT_DATA_TRANSFER && tape->address == d->address) {
+			if (job_possible(d->serial, JOB_UNMOUNT, tape->barcode))
+				names[2] = "unmount";
+			if (can_move == 0 && job_possible(d->serial, JOB_RETURN, tape->barcode))
+				names[3] = "return";
+		}
+	}
+	json_names(t, "actions", names, 4);
+}
+
+static void text_library(struct text *t, const struct changer_inventory *inv)
+{
+	unsigned jobs, volumes;
+	bool stop;
+
+	pthread_mutex_lock(&lib.lock);
+	jobs = lib.jobs;
+	volumes = lib.children;
+	stop = lib.stop;
+	pthread_mutex_unlock(&lib.lock);
+
+	json_open(t, NULL);
+	json_int(t, "schema", TEXT_SCHEMA);
+	json_overall(t, library_overall(inv));
+	json_str(t, "serial", inv->info.serial_number);
+
+	json_open(t, "altfs");
+	json_bool(t, "stopping", stop);
+	json_int(t, "jobs", jobs);
+	json_int(t, "volumes", volumes);
+	json_close(t);
+
+	json_open(t, "changer");
+	json_str(t, "vendor", inv->info.vendor);
+	json_str(t, "model", inv->info.model);
+	json_str(t, "product_rev", inv->info.product_rev);
+	json_bool(t, "ready", inv->ready);
+	/* An EDEV_* code */
+	if (inv->ready)
+		json_null(t, "not_ready_reason");
+	else
+		json_int(t, "not_ready_reason", inv->not_ready_reason < 0 ? -inv->not_ready_reason : inv->not_ready_reason);
+	json_bool(t, "stale", inv->stale);
+	json_time(t, "inventory_time", &inv->inventory_time);
+	json_int(t, "tapes", inv->n_tapes - inv->n_unlabeled);
+	json_int(t, "unlabeled", inv->n_unlabeled);
+	json_int(t, "drives", inv->n_drives);
+	json_int(t, "storage_free", inv->storage_free);
+	json_int(t, "storage_unusable", inv->storage_unusable);
+	json_int(t, "ie_free", inv->ie_free);
+	json_close(t);
+
+	json_close(t);
+	text_add(t, "\n");
+}
+
+static void text_drive(struct text *t, const struct changer_drive *d, const struct changer_inventory *inv)
 {
 	char devname[PATH_MAX];
 	struct drive rec;
@@ -1244,6 +1589,7 @@ static void text_drive(struct text *t, const struct changer_drive *d)
 	drive_snapshot(d->serial, &rec, devname, sizeof(devname));
 	json_open(t, NULL);
 	json_int(t, "schema", TEXT_SCHEMA);
+	json_overall(t, drive_overall(d, &rec));
 	json_str(t, "serial", d->serial);
 
 	json_open(t, "altfs");
@@ -1265,6 +1611,7 @@ static void text_drive(struct text *t, const struct changer_drive *d)
 		json_int(t, "volume_pid", rec.child);
 	else
 		json_null(t, "volume_pid");
+	text_drive_actions(t, d, &rec, inv);
 	json_close(t);
 
 	json_open(t, "changer");
@@ -1312,23 +1659,48 @@ static void text_tape_job(struct text *t, const char *barcode)
 }
 
 /*
- * "ltfsformat" and "media": the condition record of the cartridge, which the process that
- * held the drive wrote. All null for a cartridge that was never in a drive of this mount.
+ * The condition record of the cartridge, which the process that held the drive wrote.
+ * All zero, which is "not observed", for a cartridge that was never in a drive of this mount.
  */
-static void text_condition(struct text *t, const char *barcode, enum volume volume)
+static void tape_condition(const char *barcode, enum volume volume, struct ltfs_condition *cond)
 {
-	struct ltfs_condition cond;
-	char path[PATH_MAX], text[2048];
+	char path[PATH_MAX];
 
-	if (! condition_path(barcode, path, sizeof(path)) || ltfs_condition_read(path, &cond) < 0)
-		memset(&cond, 0, sizeof(cond));
+	if (! condition_path(barcode, path, sizeof(path)) || ltfs_condition_read(path, cond) < 0)
+		memset(cond, 0, sizeof(*cond));
 	/* In service without a volume: the process ended without an unmount, and nobody has
 	 * looked at the format since. The next mount does. What is known of the medium stays. */
-	if (cond.in_service && volume == VOL_NONE)
-		memset(&cond.format_observed, 0, sizeof(cond.format_observed));
-	ltfs_condition_print(text, sizeof(text), &cond);
-	json_sep(t);
-	text_add(t, "%s", text);
+	if (cond->in_service && volume == VOL_NONE)
+		memset(&cond->format_observed, 0, sizeof(cond->format_observed));
+}
+
+/* What is worked out from more than one layer */
+static void text_tape_judgments(struct text *t, const struct changer_tape *tape,
+								const struct ltfs_condition *cond)
+{
+	const char *reasons[2], *format;
+
+	/* The kind of the cartridge: what a drive said, and the barcode until one did */
+	format = cond->media_observed.tv_sec ? format_of_medium(cond) : NULL;
+	if (format) {
+		json_str(t, "format_id", format);
+		json_str(t, "format_id_source", "drive");
+	} else {
+		format = cond->media_observed.tv_sec ? NULL : format_of_barcode(tape->barcode);
+		json_str(t, "format_id", format);
+		json_str(t, "format_id_source", format ? "barcode" : NULL);
+	}
+
+	/* The label of the volume is of another cartridge than the barcode says. A label
+	 * carries six characters. */
+	if (cond->format_observed.tv_sec && ! cond->mount_result && cond->label_barcode[0] && tape->barcode[0])
+		json_bool(t, "label_mismatch", strncmp(cond->label_barcode, tape->barcode, 6) != 0);
+	else
+		json_null(t, "label_mismatch");
+
+	reasons[0] = tape->barcode[0] ? NULL : "unlabeled";
+	reasons[1] = is_cleaning(tape) ? "cleaning" : NULL;
+	json_names(t, "excluded_reasons", reasons, 2);
 }
 
 /*
@@ -1338,23 +1710,29 @@ static void text_condition(struct text *t, const char *barcode, enum volume volu
 static void text_tape(struct text *t, const char *name, const struct changer_tape *tape,
 					  const struct changer_inventory *inv)
 {
-	char mountpoint[PATH_MAX] = "";
+	char mountpoint[PATH_MAX] = "", record[2048];
+	struct ltfs_condition cond;
 	enum volume volume;
+
+	volume = tape->where == CHANGER_ELEMENT_DATA_TRANSFER ? volume_of(tape->barcode, NULL, 0) : VOL_NONE;
+	tape_condition(tape->barcode, volume, &cond);
 
 	json_open(t, NULL);
 	json_int(t, "schema", TEXT_SCHEMA);
+	json_overall(t, tape_overall(tape, &cond));
 	json_str(t, "name", name);
 	json_bool(t, "name_is_stable", tape->barcode[0] != '\0');
 	json_str(t, "barcode", tape->barcode);
 
 	json_open(t, "altfs");
 	/* Where the files are, while the volume is mounted */
-	volume = tape->where == CHANGER_ELEMENT_DATA_TRANSFER ? volume_of(tape->barcode, NULL, 0) : VOL_NONE;
 	json_str(t, "volume", volume_name(volume));
 	if (volume == VOL_MOUNTED)
 		snprintf(mountpoint, sizeof(mountpoint), "%s/%s", lib.mountpoint, tape->barcode);
 	json_str(t, "mountpoint", mountpoint);
 	text_tape_job(t, tape->barcode);
+	text_tape_judgments(t, tape, &cond);
+	text_tape_actions(t, tape, inv);
 	json_close(t);
 
 	json_open(t, "changer");
@@ -1372,7 +1750,10 @@ static void text_tape(struct text *t, const char *name, const struct changer_tap
 	json_time(t, "last_seen", &tape->last_seen);
 	json_close(t);
 
-	text_condition(t, tape->barcode, volume);
+	/* "ltfsformat" and "media" */
+	ltfs_condition_print(record, sizeof(record), &cond);
+	json_sep(t);
+	text_add(t, "%s", record);
 	json_close(t);
 	text_add(t, "\n");
 }
@@ -1394,6 +1775,10 @@ static int make_text(const struct where *w, struct text *t)
 	first_unlabeled = inv.n_tapes - inv.n_unlabeled;
 
 	switch (w->node) {
+		case NODE_LIBRARY_STATUS:
+			text_library(t, &inv);
+			found = true;
+			break;
 		case NODE_TAPES_LIST:
 			for (i = 0; i < first_unlabeled; i++)
 				text_tape(t, inv.tapes[i].barcode, &inv.tapes[i], &inv);
@@ -1412,14 +1797,14 @@ static int make_text(const struct where *w, struct text *t)
 			for (i = 0; i < inv.n_drives; i++)
 				if (inv.drives[i].serial[0] &&
 					drive_is_used(inv.drives[i].serial) == (w->node == NODE_DRIVES_LIST))
-					text_drive(t, &inv.drives[i]);
+					text_drive(t, &inv.drives[i], &inv);
 			found = true;
 			break;
 		case NODE_DRIVE_STATUS:
 		case NODE_EXCLUDED_DRIVE:
 			for (i = 0; i < inv.n_drives && ! found; i++) {
 				if (inv.drives[i].serial[0] && ! strcmp(inv.drives[i].serial, w->drive)) {
-					text_drive(t, &inv.drives[i]);
+					text_drive(t, &inv.drives[i], &inv);
 					found = true;
 				}
 			}
@@ -1515,6 +1900,7 @@ static int library_readdir(const char *path, void *buf, fuse_fill_dir_t filler, 
 	filler(buf, "..", NULL, 0);
 
 	if (w.node == NODE_ROOT) {
+		filler(buf, LIBRARY, NULL, 0);
 		filler(buf, "tapes", NULL, 0);
 		filler(buf, "drives", NULL, 0);
 		filler(buf, "ie-slot", NULL, 0);
@@ -1529,6 +1915,10 @@ static int library_readdir(const char *path, void *buf, fuse_fill_dir_t filler, 
 	if (w.node == NODE_EXCLUDED) {
 		filler(buf, "tapes", NULL, 0);
 		filler(buf, "drives", NULL, 0);
+		return 0;
+	}
+	if (w.node == NODE_LIBRARY) {
+		filler(buf, STATUS, NULL, 0);
 		return 0;
 	}
 
@@ -1613,8 +2003,8 @@ static int library_open(const char *path, struct fuse_file_info *fi)
 	return 0;
 }
 
-/* The checks of a move into a drive, on the tables as they are now */
-static int rename_move(const char *barcode, const char *serial)
+/* A move or a mount of a cartridge with a drive: the checks, on the tables as they are now */
+static int rename_into_drive(const char *barcode, const char *serial, enum job job)
 {
 	struct changer_drive drive;
 	struct changer_tape tape;
@@ -1627,42 +2017,10 @@ static int rename_move(const char *barcode, const char *serial)
 		return -ENOTUNIQ;
 	if (ret < 0)
 		return -ENOENT;
-	if (tape.where == CHANGER_ELEMENT_DATA_TRANSFER)
-		/* In this drive already, or in another one: it goes back to storage first */
-		return tape.address == drive.address ? -EEXIST : -EBUSY;
-	if (tape.state == CHANGER_TAPE_MOVING || drive.full)
-		return -EBUSY;
-	/* From storage only: what is in the import/export station is imported first */
-	if (tape.where != CHANGER_ELEMENT_STORAGE || tape.state != CHANGER_TAPE_AVAILABLE)
-		return -EPERM;
-	return job_start(serial, JOB_MOVE, barcode);
-}
-
-/* The checks of a mount, on the tables as they are now. The cartridge is in the drive, or
- * in storage and the drive is empty. */
-static int rename_mount(const char *barcode, const char *serial)
-{
-	struct changer_drive drive;
-	struct changer_tape tape;
-	int ret;
-
-	if (! drive_is_used(serial) || changer_find_drive(lib.ch, serial, &drive) < 0)
-		return -ENOENT;
-	ret = changer_find_tape(lib.ch, barcode, &tape);
-	if (ret == -LTFS_BARCODE_AMBIGUOUS)
-		return -ENOTUNIQ;
+	ret = check_into_drive(&tape, &drive, job == JOB_MOUNT, library_can_move_now());
 	if (ret < 0)
-		return -ENOENT;
-	if (tape.where == CHANGER_ELEMENT_DATA_TRANSFER) {
-		if (tape.address != drive.address)
-			return -EBUSY;
-	} else {
-		if (tape.state == CHANGER_TAPE_MOVING || drive.full)
-			return -EBUSY;
-		if (tape.where != CHANGER_ELEMENT_STORAGE || tape.state != CHANGER_TAPE_AVAILABLE)
-			return -EPERM;
-	}
-	return job_start(serial, JOB_MOUNT, barcode);
+		return ret;
+	return job_start(serial, job, barcode);
 }
 
 /*
@@ -1672,6 +2030,7 @@ static int rename_mount(const char *barcode, const char *serial)
 static int library_rename(const char *from, const char *to)
 {
 	struct where f, t;
+	int ret;
 
 	resolve(from, &f);
 	resolve(to, &t);
@@ -1686,15 +2045,19 @@ static int library_rename(const char *from, const char *to)
 		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_EXCLUDE, NULL);
 	if (f.node == NODE_TAPE && t.node == NODE_DRIVE_TAPE) {
 		if (! strcmp(t.tape, MOUNT))
-			return rename_mount(f.tape, t.drive);
-		return strcmp(f.tape, t.tape) ? -EPERM : rename_move(f.tape, t.drive);
+			return rename_into_drive(f.tape, t.drive, JOB_MOUNT);
+		return strcmp(f.tape, t.tape) ? -EPERM : rename_into_drive(f.tape, t.drive, JOB_MOVE);
 	}
 	/* The source exists from here: the drive is used and holds this cartridge */
-	if (f.node == NODE_DRIVE_TAPE && t.node == NODE_TAPE)
-		return strcmp(f.tape, t.tape) ? -EINVAL : job_start(f.drive, JOB_RETURN, f.tape);
+	if (f.node == NODE_DRIVE_TAPE && t.node == NODE_TAPE) {
+		if (strcmp(f.tape, t.tape))
+			return -EINVAL;
+		ret = library_can_move_now();
+		return ret < 0 ? ret : job_start(f.drive, JOB_RETURN, f.tape);
+	}
 	if (f.node == NODE_DRIVE_TAPE && t.node == NODE_DRIVE_TAPE && ! strcmp(f.drive, t.drive)) {
 		if (! strcmp(t.tape, MOUNT))
-			return rename_mount(f.tape, f.drive);
+			return rename_into_drive(f.tape, f.drive, JOB_MOUNT);
 		if (! strcmp(t.tape, UNMOUNT))
 			return job_start(f.drive, JOB_UNMOUNT, f.tape);
 	}
