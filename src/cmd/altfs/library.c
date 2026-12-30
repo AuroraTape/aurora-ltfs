@@ -54,10 +54,10 @@
 **                  listing is the whole picture. The directory of a drive and ie-slot/ show
 **                  the same cartridges again, by where they are.
 **
-**                  A read returns text made from the tables of the changer layer: "key=value"
-**                  lines for one object, one line per object for a list. A read never sends
-**                  a command to the changer, and nothing but an explicit operation moves a
-**                  cartridge.
+**                  A read returns JSON made from the tables of the changer layer and of this
+**                  mount: one object on one line for a cartridge or a drive, and one such
+**                  line per member for a list. A read never sends a command to the changer,
+**                  and nothing but an explicit operation moves a cartridge.
 **
 **                  An operation is a rename. The call checks the request and returns; the
 **                  work is done by a thread of its own, and how it ended is read from the
@@ -288,14 +288,96 @@ static void text_add(struct text *t, const char *fmt, ...)
 	}
 }
 
-static void text_add_time(struct text *t, const char *key, const struct ltfs_timespec *ts)
+/*
+ * The texts are JSON: one object on one line for a cartridge or a drive, and a list is one
+ * such line for each of its members (JSON Lines). A key is always there; a value that does
+ * not exist is null. The layers of an object are named after where the values come from:
+ * "altfs" for what this mount keeps, "changer" for what the changer reported.
+ */
+#define TEXT_SCHEMA 1
+
+/* The comma before a member, unless it is the first one of its object or of the line */
+static void json_sep(struct text *t)
+{
+	if (t->buf && t->len && t->buf[t->len - 1] != '{' && t->buf[t->len - 1] != '\n')
+		text_add(t, ",");
+}
+
+static void json_key(struct text *t, const char *key)
+{
+	json_sep(t);
+	if (key)
+		text_add(t, "\"%s\":", key);
+}
+
+static void json_open(struct text *t, const char *key)
+{
+	json_key(t, key);
+	text_add(t, "{");
+}
+
+static void json_close(struct text *t)
+{
+	text_add(t, "}");
+}
+
+/* An empty string is no value */
+static void json_str(struct text *t, const char *key, const char *value)
+{
+	const unsigned char *c;
+
+	json_key(t, key);
+	if (! value || ! value[0]) {
+		text_add(t, "null");
+		return;
+	}
+	text_add(t, "\"");
+	for (c = (const unsigned char *) value; *c; c++) {
+		if (*c == '"' || *c == '\\')
+			text_add(t, "\\%c", *c);
+		else if (*c < 0x20)
+			text_add(t, "\\u%04x", *c);
+		else
+			text_add(t, "%c", *c);
+	}
+	text_add(t, "\"");
+}
+
+static void json_int(struct text *t, const char *key, long long value)
+{
+	json_key(t, key);
+	text_add(t, "%lld", value);
+}
+
+static void json_null(struct text *t, const char *key)
+{
+	json_key(t, key);
+	text_add(t, "null");
+}
+
+static void json_bool(struct text *t, const char *key, bool value)
+{
+	json_key(t, key);
+	text_add(t, value ? "true" : "false");
+}
+
+static void json_time(struct text *t, const char *key, const struct ltfs_timespec *ts)
 {
 	char when[32] = "";
 	struct tm tm;
 
 	if (ts->tv_sec && ltfs_gmtime(&ts->tv_sec, &tm))
 		strftime(when, sizeof(when), "%Y-%m-%dT%H:%M:%SZ", &tm);
-	text_add(t, "%s=%s\n", key, when);
+	json_str(t, key, when);
+}
+
+/* ASC/ASCQ of an element that reported an exception */
+static void json_exception(struct text *t, bool exception, uint8_t asc, uint8_t ascq)
+{
+	char code[8];
+
+	snprintf(code, sizeof(code), "%02X/%02X", asc, ascq);
+	json_str(t, "exception", exception ? code : NULL);
 }
 
 static const char *where_name(enum changer_element_type type)
@@ -1139,37 +1221,48 @@ static void text_drive(struct text *t, const struct changer_drive *d)
 	struct drive rec;
 
 	drive_snapshot(d->serial, &rec, devname, sizeof(devname));
-	text_add(t, "serial=%s\n", d->serial);
-	text_add(t, "address=%u\n", d->address);
-	text_add(t, "used=%s\n", rec.used ? "yes" : "no");
-	text_add(t, "device=%s\n", devname);
+	json_open(t, NULL);
+	json_int(t, "schema", TEXT_SCHEMA);
+	json_str(t, "serial", d->serial);
+
+	json_open(t, "altfs");
+	json_bool(t, "used", rec.used);
+	json_str(t, "device", devname);
 	/* The operation that runs now, and how the one before ended (an LTFS error code, 0 is success) */
-	text_add(t, "job=%s\n", job_name(rec.job));
-	text_add(t, "job_tape=%s\n", rec.job_tape);
-	text_add(t, "last_job=%s\n", job_name(rec.last_job));
-	text_add(t, "last_tape=%s\n", rec.last_tape);
+	json_str(t, "job", job_name(rec.job));
+	json_str(t, "job_tape", rec.job_tape);
+	json_str(t, "last_job", job_name(rec.last_job));
+	json_str(t, "last_tape", rec.last_tape);
 	if (rec.last_job)
-		text_add(t, "last_result=%d\n", rec.last_result);
+		json_int(t, "last_result", rec.last_result);
 	else
-		text_add(t, "last_result=\n");
-	text_add_time(t, "last_finished", &rec.last_finished);
-	text_add(t, "tape=%s\n", ! d->full ? "" : d->barcode[0] ? d->barcode : UNLABELED);
-	/* The volume of that cartridge, and the process that serves it */
-	text_add(t, "volume=%s\n", volume_name(rec.volume));
+		json_null(t, "last_result");
+	json_time(t, "last_finished", &rec.last_finished);
+	/* The volume of the cartridge in the drive, and the process that serves it */
+	json_str(t, "volume", volume_name(rec.volume));
 	if (rec.child)
-		text_add(t, "volume_pid=%d\n", (int) rec.child);
+		json_int(t, "volume_pid", rec.child);
 	else
-		text_add(t, "volume_pid=\n");
-	text_add(t, "accessible=%s\n", d->accessible ? "yes" : "no");
-	if (d->exception)
-		text_add(t, "exception=%02X/%02X\n", d->asc, d->ascq);
-	else
-		text_add(t, "exception=\n");
+		json_null(t, "volume_pid");
+	json_close(t);
+
+	json_open(t, "changer");
+	json_int(t, "address", d->address);
+	json_bool(t, "full", d->full);
+	/* null with full: a cartridge without a barcode */
+	json_str(t, "tape", d->full ? d->barcode : NULL);
+	json_bool(t, "accessible", d->accessible);
+	json_exception(t, d->exception, d->asc, d->ascq);
+	json_close(t);
+
+	json_close(t);
+	text_add(t, "\n");
 }
 
 /* The operation that runs on the cartridge now, and the last one that ended, with its drive */
 static void text_tape_job(struct text *t, const char *barcode)
 {
+	static const struct ltfs_timespec never;
 	struct drive *d, *last = NULL;
 	const char *job = "", *job_drive = "";
 
@@ -1185,63 +1278,61 @@ static void text_tape_job(struct text *t, const char *barcode)
 			  d->last_finished.tv_nsec > last->last_finished.tv_nsec)))
 			last = d;
 	}
-	text_add(t, "job=%s\n", job);
-	text_add(t, "job_drive=%s\n", job_drive);
-	text_add(t, "last_job=%s\n", last ? job_name(last->last_job) : "");
-	text_add(t, "last_drive=%s\n", last ? last->serial : "");
+	json_str(t, "job", job);
+	json_str(t, "job_drive", job_drive);
+	json_str(t, "last_job", last ? job_name(last->last_job) : NULL);
+	json_str(t, "last_drive", last ? last->serial : NULL);
 	if (last)
-		text_add(t, "last_result=%d\n", last->last_result);
+		json_int(t, "last_result", last->last_result);
 	else
-		text_add(t, "last_result=\n");
+		json_null(t, "last_result");
+	json_time(t, "last_finished", last ? &last->last_finished : &never);
 	pthread_mutex_unlock(&lib.lock);
 }
 
-static void text_tape(struct text *t, const struct changer_tape *tape, const struct changer_inventory *inv)
-{
-	enum volume volume;
-
-	text_add(t, "barcode=%s\n", tape->barcode);
-	if (! tape->barcode[0])
-		text_add(t, "raw_volume_tag=%s\n", tape->raw_voltag);
-	text_add(t, "where=%s\n", where_name(tape->where));
-	text_add(t, "address=%u\n", tape->address);
-	text_add(t, "drive=%s\n", drive_of(tape, inv));
-	text_add(t, "state=%s\n", changer_tape_state_name(tape->state));
-	/* Where the files are, while the volume is mounted */
-	volume = tape->where == CHANGER_ELEMENT_DATA_TRANSFER ? volume_of(tape->barcode, NULL, 0) : VOL_NONE;
-	text_add(t, "volume=%s\n", volume_name(volume));
-	if (volume == VOL_MOUNTED)
-		text_add(t, "mountpoint=%s/%s\n", lib.mountpoint, tape->barcode);
-	else
-		text_add(t, "mountpoint=\n");
-	text_tape_job(t, tape->barcode);
-	if (tape->home)
-		text_add(t, "home=%u\n", tape->home);
-	else
-		text_add(t, "home=\n");
-	if (tape->state == CHANGER_TAPE_NOT_ACCESSIBLE)
-		text_add(t, "exception=%02X/%02X\n", tape->asc, tape->ascq);
-	else
-		text_add(t, "exception=\n");
-	text_add_time(t, "first_seen", &tape->first_seen);
-	text_add_time(t, "last_seen", &tape->last_seen);
-}
-
-/* One line of a list of cartridges */
-static void line_tape(struct text *t, const char *name, const struct changer_tape *tape,
+/*
+ * @param name  the name of the cartridge in the tree: its barcode, or unlabeled<n>, which
+ *              is the rank by element address at this moment and changes with the inventory
+ */
+static void text_tape(struct text *t, const char *name, const struct changer_tape *tape,
 					  const struct changer_inventory *inv)
 {
-	const char *drive = drive_of(tape, inv);
+	char mountpoint[PATH_MAX] = "";
+	enum volume volume;
 
-	text_add(t, "%s where=%s address=%u drive=%s state=%s\n", name, where_name(tape->where), tape->address,
-			 drive[0] ? drive : "-", changer_tape_state_name(tape->state));
-}
+	json_open(t, NULL);
+	json_int(t, "schema", TEXT_SCHEMA);
+	json_str(t, "name", name);
+	json_bool(t, "name_is_stable", tape->barcode[0] != '\0');
+	json_str(t, "barcode", tape->barcode);
 
-/* One line of a list of drives */
-static void line_drive(struct text *t, const struct changer_drive *d)
-{
-	text_add(t, "%s address=%u tape=%s accessible=%s\n", d->serial, d->address,
-			 ! d->full ? "-" : d->barcode[0] ? d->barcode : UNLABELED, d->accessible ? "yes" : "no");
+	json_open(t, "altfs");
+	/* Where the files are, while the volume is mounted */
+	volume = tape->where == CHANGER_ELEMENT_DATA_TRANSFER ? volume_of(tape->barcode, NULL, 0) : VOL_NONE;
+	json_str(t, "volume", volume_name(volume));
+	if (volume == VOL_MOUNTED)
+		snprintf(mountpoint, sizeof(mountpoint), "%s/%s", lib.mountpoint, tape->barcode);
+	json_str(t, "mountpoint", mountpoint);
+	text_tape_job(t, tape->barcode);
+	json_close(t);
+
+	json_open(t, "changer");
+	json_str(t, "where", where_name(tape->where));
+	json_int(t, "address", tape->address);
+	json_str(t, "drive", drive_of(tape, inv));
+	json_str(t, "state", changer_tape_state_name(tape->state));
+	if (tape->home)
+		json_int(t, "home", tape->home);
+	else
+		json_null(t, "home");
+	json_exception(t, tape->state == CHANGER_TAPE_NOT_ACCESSIBLE, tape->asc, tape->ascq);
+	json_str(t, "raw_volume_tag", tape->barcode[0] ? NULL : tape->raw_voltag);
+	json_time(t, "first_seen", &tape->first_seen);
+	json_time(t, "last_seen", &tape->last_seen);
+	json_close(t);
+
+	json_close(t);
+	text_add(t, "\n");
 }
 
 /*
@@ -1263,13 +1354,13 @@ static int make_text(const struct where *w, struct text *t)
 	switch (w->node) {
 		case NODE_TAPES_LIST:
 			for (i = 0; i < first_unlabeled; i++)
-				line_tape(t, inv.tapes[i].barcode, &inv.tapes[i], &inv);
+				text_tape(t, inv.tapes[i].barcode, &inv.tapes[i], &inv);
 			found = true;
 			break;
 		case NODE_EXCLUDED_TAPES_LIST:
 			for (i = 0; i < inv.n_unlabeled; i++) {
 				snprintf(name, sizeof(name), UNLABELED "%zu", i);
-				line_tape(t, name, &inv.tapes[first_unlabeled + i], &inv);
+				text_tape(t, name, &inv.tapes[first_unlabeled + i], &inv);
 			}
 			found = true;
 			break;
@@ -1279,7 +1370,7 @@ static int make_text(const struct where *w, struct text *t)
 			for (i = 0; i < inv.n_drives; i++)
 				if (inv.drives[i].serial[0] &&
 					drive_is_used(inv.drives[i].serial) == (w->node == NODE_DRIVES_LIST))
-					line_drive(t, &inv.drives[i]);
+					text_drive(t, &inv.drives[i]);
 			found = true;
 			break;
 		case NODE_DRIVE_STATUS:
@@ -1294,9 +1385,7 @@ static int make_text(const struct where *w, struct text *t)
 		case NODE_EXCLUDED_TAPE:
 			n = unlabeled_number(w->tape);
 			if (n >= 0 && (size_t) n < inv.n_unlabeled) {
-				/* The number is the rank by element address at this moment */
-				text_add(t, "number_is_stable=no\n");
-				text_tape(t, &inv.tapes[first_unlabeled + n], &inv);
+				text_tape(t, w->tape, &inv.tapes[first_unlabeled + n], &inv);
 				found = true;
 			}
 			break;
@@ -1304,12 +1393,10 @@ static int make_text(const struct where *w, struct text *t)
 		case NODE_DRIVE_TAPE:
 		case NODE_IE_TAPE:
 			/* The same text under every name of the cartridge. Two cartridges with one
-			 * barcode are two blocks, apart by an empty line. */
+			 * barcode are two lines. */
 			for (i = 0; i < first_unlabeled; i++) {
 				if (! strcmp(inv.tapes[i].barcode, w->tape)) {
-					if (found)
-						text_add(t, "\n");
-					text_tape(t, &inv.tapes[i], &inv);
+					text_tape(t, w->tape, &inv.tapes[i], &inv);
 					found = true;
 				}
 			}
