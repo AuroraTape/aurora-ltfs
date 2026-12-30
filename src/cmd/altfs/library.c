@@ -36,7 +36,7 @@
 **
 ** FILE NAME:       library.c
 **
-** DESCRIPTION:     Library mount (altfs -o changer=<name>): the file system of a tape
+** DESCRIPTION:     Library mount (altfs -o devname=<medium changer>): the file system of a tape
 **                  library.
 **
 **                    tapes/list            every cartridge this mount uses, one per line
@@ -1935,6 +1935,72 @@ static int add_arg(struct fuse_args *args, const char *arg)
 	return ret;
 }
 
+/* Does the tape backend know the name as one of its drives? */
+static bool is_tape_drive(const char *devname, struct ltfs_fuse_data *priv)
+{
+	struct tape_ops *ops = priv->tape_plugin.ops;
+	struct tc_drive_info *list;
+	bool found = false;
+	int count, i;
+
+	count = ops && ops->get_device_list ? ops->get_device_list(NULL, 0) : 0;
+	if (count <= 0)
+		return false;
+	list = calloc(count, sizeof(*list));
+	if (! list)
+		return false;
+	count = ops->get_device_list(list, count);
+	for (i = 0; i < count && ! found; i++)
+		found = ! strcmp(list[i].name, devname) || ! strcmp(list[i].serial_number, devname);
+	free(list);
+	return found;
+}
+
+/**
+ * Is the device of -o devname a medium changer? The medium changer backend is asked to open
+ * it: a backend opens nothing but a changer.
+ * @param priv options of the command
+ * @return 1 for a medium changer, 0 for anything else, a negative value for an error that
+ *         was reported
+ */
+int library_probe(struct ltfs_fuse_data *priv)
+{
+	const char *backend = priv->changer_backend_name;
+	struct libltfs_plugin plugin;
+	struct changer_ops *ops;
+	void *handle = NULL;
+	int ret;
+
+	if (! backend)
+		backend = config_file_get_default_plugin("changer", priv->config);
+	if (! backend || ! strcmp(backend, "none"))
+		return 0;
+
+	memset(&plugin, 0, sizeof(plugin));
+	ret = plugin_load(&plugin, "changer", backend, priv->config);
+	if (ret < 0) {
+		/* A backend that was asked for by name has to be there */
+		if (! priv->changer_backend_name)
+			return 0;
+		ltfsmsg(AFS0164E, backend, ret);
+		return -1;
+	}
+	ops = plugin.ops;
+	ret = ops->open(priv->devname, &handle);
+	if (ret == 0)
+		ops->close(handle);
+	plugin_unload(&plugin);
+	if (ret < 0)
+		return 0;
+
+	/* A serial number can be the one of a drive and of a changer */
+	if (is_tape_drive(priv->devname, priv)) {
+		ltfsmsg(AFS0165E, priv->devname);
+		return -1;
+	}
+	return 1;
+}
+
 /**
  * Mount a tape library.
  * @param args FUSE arguments, with the options of altfs already taken out
@@ -1952,12 +2018,9 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	char *fsname = NULL;
 	int ret, rc = 1;
 
+	/* library_probe() found the backend and the changer a moment ago */
 	if (! backend)
 		backend = config_file_get_default_plugin("changer", priv->config);
-	if (! backend || ! strcmp(backend, "none")) {
-		ltfsmsg(AFS0165E);
-		return 1;
-	}
 
 	memset(&plugin, 0, sizeof(plugin));
 	ret = plugin_load(&plugin, "changer", backend, priv->config);
@@ -1969,14 +2032,14 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 
 	ret = changer_load_messages(&layer_messages);
 	if (ret < 0) {
-		ltfsmsg(AFS0166E, priv->changer, ret);
+		ltfsmsg(AFS0166E, priv->devname, ret);
 		goto out_plugin;
 	}
 
 	memset(&copts, 0, sizeof(copts));
-	ret = changer_open(&lib.ch, priv->changer, ops, &copts);
+	ret = changer_open(&lib.ch, priv->devname, ops, &copts);
 	if (ret < 0) {
-		ltfsmsg(AFS0166E, priv->changer, ret);
+		ltfsmsg(AFS0166E, priv->devname, ret);
 		goto out_messages;
 	}
 
@@ -1988,7 +2051,7 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	}
 
 	if (changer_inventory(lib.ch, &inv) < 0) {
-		ltfsmsg(AFS0166E, priv->changer, -LTFS_NO_MEMORY);
+		ltfsmsg(AFS0166E, priv->devname, -LTFS_NO_MEMORY);
 		goto out_close;
 	}
 	ltfsmsg(AFS0167I, inv.info.vendor, inv.info.model, inv.info.serial_number, inv.n_drives, inv.n_tapes);

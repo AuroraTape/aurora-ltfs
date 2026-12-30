@@ -1,4 +1,4 @@
-"""Library mount (altfs -o changer=<name>): the read side of the file system of a tape
+"""Library mount (altfs -o devname=<medium changer>): the read side of the file system of a tape
 library, on the file medium changer.
 
     tapes/list, tapes/<BARCODE>           every cartridge the mount uses, wherever it is
@@ -87,14 +87,14 @@ class Mount:
         self.mnt.mkdir()
 
     def mount(self, *opts):
-        cmd = ["altfs", "-o", f"changer={self.lib.dir}", "-o", "changer_backend=file", "-o", "tape_backend=file"]
+        cmd = ["altfs", "-o", f"devname={self.lib.dir}", "-o", "changer_backend=file", "-o", "tape_backend=file"]
         for opt in opts:
             cmd += ["-o", opt]
         return subprocess.run(cmd + [str(self.mnt)], capture_output=True, text=True)
 
     def pids(self):
         """The processes of this mount, the oldest first: the parent, then one per volume."""
-        out = subprocess.run(["pgrep", "-f", f"changer={self.lib.dir} "], capture_output=True, text=True).stdout
+        out = subprocess.run(["pgrep", "-f", f"devname={self.lib.dir} "], capture_output=True, text=True).stdout
         return sorted((int(p) for p in out.split()),
                       key=lambda p: (os.stat(f"/proc/{p}").st_ctime if os.path.exists(f"/proc/{p}") else 0, p))
 
@@ -778,15 +778,39 @@ def test_unmount_closes_the_drives(library, tmp_path):
 
 def test_mount_fails_without_a_changer_to_open(tmp_path):
     m = Mount(tmp_path)
-    r = subprocess.run(["altfs", "-o", f"changer={tmp_path / 'no-such-library'}", "-o", "changer_backend=file",
-                        str(m.mnt)], capture_output=True, text=True)
-    assert r.returncode != 0 and "AFS0166E" in r.stderr
+    # What is not a medium changer is taken for the drive of one tape, and fails as that
+    r = subprocess.run(["altfs", "-o", f"devname={tmp_path / 'no-such-library'}", "-o", "changer_backend=file",
+                        "-o", "tape_backend=file", str(m.mnt)], capture_output=True, text=True)
+    assert r.returncode != 0 and "AFS0166E" not in r.stderr
     assert not os.path.ismount(m.mnt)
 
-    r = subprocess.run(["altfs", "-o", f"changer={m.lib.dir}", "-o", "changer_backend=no-such-backend",
+    r = subprocess.run(["altfs", "-o", f"devname={m.lib.dir}", "-o", "changer_backend=no-such-backend",
                         str(m.mnt)], capture_output=True, text=True)
     assert r.returncode != 0 and "AFS0164E" in r.stderr
     assert not os.path.ismount(m.mnt)
+
+
+def test_device_says_whether_it_is_a_library_or_a_drive(library, tmp_path):
+    # A medium changer mounts its library, with nothing but its name
+    m = library(cartridges={S0: "AAA001L5"})
+    assert "altfs-library:" in Path("/proc/self/mountinfo").read_text()
+    assert sorted(os.listdir(m.mnt)) == ["drives", "excluded", "ie-slot", "tapes"]
+
+    # The directory of a cartridge is the drive of one tape, also with a medium changer backend
+    # at hand. -o drives is of a library and is refused there.
+    _formatted(m, "AAA001L5")
+    single = tmp_path / "single"
+    single.mkdir()
+    base = ["altfs", "-o", f"devname={m.lib.cartridge_dir('AAA001L5')}", "-o", "changer_backend=file",
+            "-o", "tape_backend=file"]
+    r = subprocess.run(base + ["-o", "drives=DRV001", str(single)], capture_output=True, text=True)
+    assert r.returncode != 0 and "AFS0187E" in r.stderr and not os.path.ismount(single)
+    r = subprocess.run(base + [str(single)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-2000:]
+    try:
+        assert os.path.ismount(single) and os.listdir(single) == []
+    finally:
+        subprocess.run(["fusermount", "-u", str(single)], check=True)
 
 
 def test_condition_record_follows_the_mount_and_the_unmount(library, tmp_path):

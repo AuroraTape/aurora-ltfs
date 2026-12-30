@@ -105,7 +105,6 @@ struct ltfs_fuse_data {
 	const char *iosched_backend_name; /**< Name or path to the I/O scheduler backend library */
 	const char *dcache_backend_name;  /**< Name or path to the dentry cache library */
 	const char *kmi_backend_name;     /**< Name or path to the key manager interface backend library */
-	const char *changer;              /**< Medium changer of the library to mount (-o changer) */
 	const char *changer_backend_name; /**< Name or path to the medium changer backend library */
 	const char *drives;               /**< Drives a library mount uses, serial numbers apart by ':' (-o drives) */
 
@@ -230,6 +229,7 @@ struct file_info {
 #define REQ_SYNC        fffe
 */
 
+int library_probe(struct ltfs_fuse_data *priv);
 int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv);
 
 #endif /* __ltfs_fuse_h__ */

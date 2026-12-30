@@ -105,7 +105,6 @@ static struct fuse_opt ltfs_options[] = {
 	LTFS_OPT("atime",                  atime, 1),
 	LTFS_OPT("noatime",                atime, 0),
 	LTFS_OPT("tape_backend=%s",        tape_backend_name, 0),
-	LTFS_OPT("changer=%s",             changer, 0),
 	LTFS_OPT("changer_backend=%s",     changer_backend_name, 0),
 	LTFS_OPT("drives=%s",              drives, 0),
 	LTFS_OPT("iosched_backend=%s",     iosched_backend_name, 0),
@@ -153,6 +152,7 @@ void single_drive_advanced_usage(const char *default_device, const char *default
 		ltfsresult(AFS0136I, default_device);          /* -o devname=<dev> (default: %s) */
 	else
 		ltfsresult(AFS0100I);                          /* -o devname=<dev> */
+	ltfsresult(AFS0168I);                              /* a medium changer mounts its library */
 	ltfsresult(AFS0105I, LTFS_CONFIG_FILE);            /* -o config_file=<file> */
 	ltfsresult(AFS0101I, LTFS_DEFAULT_WORK_DIR);       /* -o work_directory=<dir> */
 	ltfsresult(AFS0106I);                              /* -o atime */
@@ -181,7 +181,6 @@ void single_drive_advanced_usage(const char *default_device, const char *default
 	ltfsresult(AFS0128I);                              /* -o symlink_type=type */
 	ltfsresult(AFS0127I);                              /* -o capture_index */
 	ltfsresult(AFS0163I);                              /* -o index_cache_dir */
-	ltfsresult(AFS0168I);                              /* -o changer */
 	ltfsresult(AFS0171I);                              /* -o changer_backend */
 	ltfsresult(AFS0172I);                              /* -o drives */
 	ltfsresult(AFS0129I);                              /* -o scsi_append_only_mode=<on|off> */
@@ -673,6 +672,7 @@ static int show_device_list(struct ltfs_fuse_data *priv)
 int main(int argc, char **argv)
 {
 	int ret, i, cmd_args_len;
+	bool is_library = false;
 	struct fuse_args args = FUSE_ARGS_INIT(argc, argv);
 	struct ltfs_fuse_data *priv = (struct ltfs_fuse_data *) calloc(1, sizeof(struct ltfs_fuse_data));
 	char *lang, **mount_options, *cmd_args;
@@ -1041,8 +1041,24 @@ int main(int argc, char **argv)
 		}
 	}
 
+	/*
+	 * The device says what it is: a medium changer mounts its tape library, anything else
+	 * is the drive of one tape.
+	 */
+	if (priv->devname && ! priv->index_only) {
+		ret = library_probe(priv);
+		if (ret < 0)
+			return 1;
+		is_library = (ret > 0);
+	}
+	if (priv->drives && ! is_library) {
+		/* -o drives names the drives of a tape library */
+		ltfsmsg(AFS0187E, priv->devname ? priv->devname : "");
+		return 1;
+	}
+
 	/* Make sure we have a device name */
-	if (! priv->devname && ! priv->index_only && ! priv->changer) {
+	if (! priv->devname && ! priv->index_only) {
 		priv->devname = ltfs_default_device_name(priv->tape_plugin.ops);
 		if (! priv->devname) {
 			/* The backend \'%s\' does not have a default device */
@@ -1063,7 +1079,7 @@ int main(int argc, char **argv)
 		ltfsmsg(AFS0089E);
 		return 1;
 	}
-	if (priv->changer)
+	if (is_library)
 		ret = library_main(&args, priv);
 	else
 		ret = single_drive_main(&args, priv);
