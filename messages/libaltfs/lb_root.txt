@@ -329,5 +329,6 @@ root:table {
 		ALB0289I:string { "Index cache: the index is read from %s instead of the tape (Gen = %llu, VCR = %llu)" }
 		ALB0290I:string { "Index cache: %s is not used, the index is read from the tape (%s)" }
 		ALB0291W:string { "Index cache: cannot set the extended attributes of %s (%d). The file will not be used to mount the volume" }
+		ALB0292W:string { "Cannot write the condition record of the cartridge to %s (%d)" }
 	}
 }

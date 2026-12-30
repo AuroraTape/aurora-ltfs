@@ -49,6 +49,12 @@ IE0 = IE_START
 LAYERS = ("altfs", "changer")
 
 
+FORMAT_KEYS = ("observed", "mount_result", "lock", "dp_space", "ip_space", "write_failed", "in_service",
+               "unmount_result", "label_barcode", "volume_uuid", "generation", "valid_blocks")
+MEDIA_KEYS = ("observed", "cart_type", "density", "encrypted", "worm", "write_protect", "total_dp",
+              "remaining_dp", "total_ip", "remaining_ip", "tape_alert", "read_errors", "last_read_error")
+
+
 def read_objects(path):
     """The objects of a text as they are: one JSON object on each line."""
     return [json.loads(line) for line in Path(path).read_text().splitlines()]
@@ -157,6 +163,9 @@ def test_text_is_one_json_object_on_a_line_with_its_layers(library):
     text = (m.mnt / "tapes" / "AAA002L5").read_text()
     assert text.endswith("}\n") and text.count("\n") == 1 and " " not in text
     (tape,) = read_objects(m.mnt / "tapes" / "AAA002L5")
+    # Nothing is known of a cartridge that was never mounted: every key is there, with null
+    assert tape.pop("ltfsformat") == dict.fromkeys(FORMAT_KEYS)
+    assert tape.pop("media") == dict.fromkeys(MEDIA_KEYS) | {"read_errors": 0}
     assert tape.pop("changer").keys() == {"where", "address", "drive", "state", "home", "exception",
                                           "raw_volume_tag", "first_seen", "last_seen"}
     assert tape == {"schema": 1, "name": "AAA002L5", "name_is_stable": True, "barcode": "AAA002L5",
@@ -778,3 +787,64 @@ def test_mount_fails_without_a_changer_to_open(tmp_path):
                         str(m.mnt)], capture_output=True, text=True)
     assert r.returncode != 0 and "AFS0164E" in r.stderr
     assert not os.path.ismount(m.mnt)
+
+
+def test_condition_record_follows_the_mount_and_the_unmount(library, tmp_path):
+    cache = tmp_path / "cache"
+    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5"})
+    _formatted(m, "AAA001L5")
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+
+    os.rename(tapes / "AAA001L5", drive / "mount")
+    tape = _mounted(m, "AAA001L5")
+    fmt, media = tape["ltfsformat"], tape["media"]
+    assert tuple(fmt) == FORMAT_KEYS and tuple(media) == MEDIA_KEYS
+    assert fmt["observed"] and fmt["mount_result"] == 0 and fmt["in_service"] is True
+    assert (fmt["lock"], fmt["dp_space"], fmt["ip_space"]) == ("unlocked", "ok", "ok")
+    assert fmt["write_failed"] == 0 and fmt["unmount_result"] is None
+    assert fmt["label_barcode"] == "AAA001" and len(fmt["volume_uuid"]) == 36 and fmt["generation"] >= 1
+    assert media["observed"] and media["cart_type"] and media["density"]
+    assert media["write_protect"] == "none" and media["worm"] is False
+    assert media["total_dp"] > media["total_ip"] > 0 and media["remaining_dp"] > 0
+    assert media["read_errors"] == 0 and media["last_read_error"] is None
+    # The record is a file of its own, written by the process that holds the drive
+    record = json.loads((cache / "AAA001L5.cond").read_text())
+    assert record == {"schema": 1, "ltfsformat": fmt, "media": media}
+
+    (m.mnt / "AAA001L5" / "file").write_text("x")
+    os.rename(drive / "AAA001L5", drive / "unmount")
+    tape = _done(tapes / "AAA001L5", "unmount")
+    after = tape["ltfsformat"]
+    assert after["in_service"] is False and after["unmount_result"] == 0
+    assert after["generation"] > fmt["generation"] and after["volume_uuid"] == fmt["volume_uuid"]
+
+    # In storage, the record is what was seen last
+    os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+    tape = _done(tapes / "AAA001L5", "return")
+    assert tape["where"] == "storage" and tape["ltfsformat"] == after
+
+
+def test_condition_record_of_a_mount_that_fails_and_of_a_process_that_dies(library, tmp_path):
+    cache = tmp_path / "cache"
+    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    _formatted(m, "AAA002L5")
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+
+    # Not formatted: the parent writes how the mount went, and what the drive says of the medium
+    os.rename(tapes / "AAA001L5", drive / "mount")
+    tape = _done(tapes / "AAA001L5", "mount")
+    fmt = tape["ltfsformat"]
+    assert fmt["mount_result"] == tape["last_result"] > 0 and fmt["in_service"] is False
+    assert fmt["lock"] is None and fmt["generation"] is None
+    assert tape["media"]["observed"] and tape["media"]["cart_type"]
+    os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+    _done(tapes / "AAA001L5", "return")
+
+    # The process ends without an unmount: nobody has looked at the format since
+    os.rename(tapes / "AAA002L5", drive / "mount")
+    _mounted(m, "AAA002L5")
+    os.kill(read(drive / "status")[0]["volume_pid"], signal.SIGKILL)
+    tape = _done(tapes / "AAA002L5", "serve")
+    assert tape["ltfsformat"] == dict.fromkeys(FORMAT_KEYS)
+    assert tape["media"]["observed"] and tape["media"]["cart_type"]
+    assert json.loads((cache / "AAA002L5.cond").read_text())["ltfsformat"]["in_service"] is True

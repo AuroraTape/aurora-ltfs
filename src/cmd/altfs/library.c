@@ -106,6 +106,7 @@
 #include "libltfs/kmi.h"
 #include "libltfs/plugin.h"
 #include "libltfs/config_file.h"
+#include "libltfs/condition.h"
 #include "libaltfschanger/changer.h"
 
 /* Seconds between two looks at the changer for a unit attention it holds for us */
@@ -734,8 +735,22 @@ static void *child_main(void *arg)
 }
 
 /* What this process knows of the volume is stale once a child serves it */
+/*
+ * The file of the condition record of a cartridge: next to the index cache, by the barcode
+ * the changer reads. Without a directory for the index cache there are no records.
+ * @return false when the cartridge has no record
+ */
+static bool condition_path(const char *barcode, char *path, size_t size)
+{
+	if (! lib.priv->index_cache_dir || ! barcode[0])
+		return false;
+	return (size_t) snprintf(path, size, "%s/%s.cond", lib.priv->index_cache_dir, barcode) < size;
+}
+
 static void parent_forget_volume(struct ltfs_volume *vol)
 {
+	/* The record is written by the process that serves the volume from here on */
+	ltfs_set_condition_file(NULL, vol);
 	if (kmi_initialized(vol))
 		kmi_destroy(vol);
 	if (vol->index)
@@ -765,7 +780,7 @@ static int tape_mount(struct drive *d)
 	struct changer_drive drive;
 	pthread_attr_t attr;
 	pthread_t thread;
-	char *path = NULL;
+	char *path = NULL, record[PATH_MAX];
 	bool mounted = false, gone = false;
 	int ret, i;
 	pid_t pid;
@@ -807,6 +822,12 @@ static int tape_mount(struct drive *d)
 	/* A mount that failed leaves the volume without an index structure */
 	if (! d->vol->index)
 		ltfs_index_alloc(&d->vol->index, d->vol);
+
+	/* The mount adds to what is known about the cartridge, and says how it went */
+	if (condition_path(d->job_tape, record, sizeof(record))) {
+		mkdir_p(lib.priv->index_cache_dir, S_IRWXU | S_IRGRP | S_IXGRP);
+		ltfs_set_condition_file(record, d->vol);
+	}
 
 	/* Load, wait until the drive is ready, mount: all that can fail on the tape fails here */
 	if (single_drive_setup(&vargs, &d->vpriv) != 0) {
@@ -1291,6 +1312,26 @@ static void text_tape_job(struct text *t, const char *barcode)
 }
 
 /*
+ * "ltfsformat" and "media": the condition record of the cartridge, which the process that
+ * held the drive wrote. All null for a cartridge that was never in a drive of this mount.
+ */
+static void text_condition(struct text *t, const char *barcode, enum volume volume)
+{
+	struct ltfs_condition cond;
+	char path[PATH_MAX], text[2048];
+
+	if (! condition_path(barcode, path, sizeof(path)) || ltfs_condition_read(path, &cond) < 0)
+		memset(&cond, 0, sizeof(cond));
+	/* In service without a volume: the process ended without an unmount, and nobody has
+	 * looked at the format since. The next mount does. What is known of the medium stays. */
+	if (cond.in_service && volume == VOL_NONE)
+		memset(&cond.format_observed, 0, sizeof(cond.format_observed));
+	ltfs_condition_print(text, sizeof(text), &cond);
+	json_sep(t);
+	text_add(t, "%s", text);
+}
+
+/*
  * @param name  the name of the cartridge in the tree: its barcode, or unlabeled<n>, which
  *              is the rank by element address at this moment and changes with the inventory
  */
@@ -1331,6 +1372,7 @@ static void text_tape(struct text *t, const char *name, const struct changer_tap
 	json_time(t, "last_seen", &tape->last_seen);
 	json_close(t);
 
+	text_condition(t, tape->barcode, volume);
 	json_close(t);
 	text_add(t, "\n");
 }

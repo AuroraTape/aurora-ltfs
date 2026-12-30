@@ -164,6 +164,7 @@ struct ltfs_fuse_data {
 
 int single_drive_setup(struct fuse_args *args, struct ltfs_fuse_data *priv);
 int single_drive_serve(struct fuse_args *args, struct ltfs_fuse_data *priv);
+int mkdir_p(const char *path, mode_t mode);
 
 /**
  * This structure holds information about individual file handles.

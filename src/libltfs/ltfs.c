@@ -61,6 +61,7 @@
 #include "ltfs.h"
 #include "ltfs_internal.h"
 #include "index_cache.h"
+#include "condition.h"
 #include "libltfs/ltfslogging.h"
 #include "tape.h"
 #include "tape_ops.h"
@@ -437,6 +438,8 @@ void _ltfs_volume_free(bool force, struct ltfs_volume **volume)
 			free((*volume)->index_cache_path_r);
 		if ((*volume)->index_cache_dir)
 			free((*volume)->index_cache_dir);
+		free((*volume)->condition_path);
+		free((*volume)->condition);
 		destroy_mrsw(&(*volume)->lock);
 		ltfs_thread_mutex_destroy(&(*volume)->reval_lock);
 		ltfs_thread_cond_destroy(&(*volume)->reval_cond);
@@ -1559,7 +1562,25 @@ static inline int _ltfs_search_index_wp(bool recover_symlink, bool can_skip_ip,
  * @param vol the volume to load
  * @return 0 on success or a negative value on error.
  */
+static int _ltfs_mount(bool force_full, bool deep_recovery, bool recover_extra, bool recover_symlink,
+			   unsigned short gen, struct ltfs_volume *vol);
+
 int ltfs_mount(bool force_full, bool deep_recovery, bool recover_extra, bool recover_symlink,
+			   unsigned short gen, struct ltfs_volume *vol)
+{
+	int ret;
+
+	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
+
+	ret = _ltfs_mount(force_full, deep_recovery, recover_extra, recover_symlink, gen, vol);
+
+	/* Whoever looks at the cartridge next learns from its record how the mount went */
+	condition_mounted(ret, vol);
+
+	return ret;
+}
+
+static int _ltfs_mount(bool force_full, bool deep_recovery, bool recover_extra, bool recover_symlink,
 			   unsigned short gen, struct ltfs_volume *vol)
 {
 	int ret = 0;
@@ -2119,7 +2140,23 @@ void ltfs_unset_index_dirty(bool update_version, struct ltfs_index *idx)
  * This function doesn't bother locking vol->index, as it will be called after all other index
  * operations are complete.
  */
+static int _ltfs_unmount(char *reason, struct ltfs_volume *vol);
+
 int ltfs_unmount(char *reason, struct ltfs_volume *vol)
+{
+	int ret;
+
+	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
+
+	ret = _ltfs_unmount(reason, vol);
+
+	/* The record keeps how the volume was left, whether the unmount worked or not */
+	condition_unmounted(ret, vol);
+
+	return ret;
+}
+
+static int _ltfs_unmount(char *reason, struct ltfs_volume *vol)
 {
 	int ret;
 	cartridge_health_info h;
@@ -2664,7 +2701,21 @@ static enum ltfs_index_type _ltfs_resolve_index_type(enum ltfs_index_type type, 
  * @param vol LTFS volume
  * @return 0 on success or a negative value on error
  */
+static int _ltfs_write_index(char partition, char *reason, enum ltfs_index_type type, struct ltfs_volume *vol);
+
 int ltfs_write_index(char partition, char *reason, enum ltfs_index_type type, struct ltfs_volume *vol)
+{
+	int ret;
+
+	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
+
+	ret = _ltfs_write_index(partition, reason, type, vol);
+	condition_index_result(ret, vol);
+
+	return ret;
+}
+
+static int _ltfs_write_index(char partition, char *reason, enum ltfs_index_type type, struct ltfs_volume *vol)
 {
 	int ret, ret_mam;
 	struct tape_offset old_selfptr, old_backptr, old_selfptr_inc, old_backptr_inc;
