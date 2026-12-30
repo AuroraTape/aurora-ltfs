@@ -109,15 +109,13 @@
 #include "libltfs/condition.h"
 #include "libaltfschanger/changer.h"
 
-/* Seconds between two looks at the changer for a unit attention it holds for us */
-#define ATTENTION_INTERVAL 10
-
 #define UNLABELED "unlabeled"
 #define LIBRARY   "tape-library"
 #define LIST      "list"
 #define STATUS    "status"
 #define MOUNT     "mount"       /* drives/<serial>/mount: the target of the rename that mounts */
 #define UNMOUNT   "unmount"
+#define REFRESH   "refresh"     /* tape-library/refresh: the target of the rename that reads the library again */
 
 /* Seconds the file system of a volume is waited for after the fork */
 #define MOUNT_WAIT 60
@@ -139,6 +137,7 @@ enum node {
 	NODE_VOLUME,            /* <BARCODE>: where the volume of a mounted cartridge goes */
 	/* files */
 	NODE_LIBRARY_STATUS,    /* tape-library/status */
+	NODE_LIBRARY_REFRESH,   /* tape-library/refresh: no file, the target of a rename */
 	NODE_TAPES_LIST,        /* tapes/list */
 	NODE_TAPE,              /* tapes/<BARCODE> */
 	NODE_DRIVES_LIST,       /* drives/list */
@@ -260,17 +259,16 @@ static struct {
 	unsigned children;            /* processes that serve a volume, under lock */
 	pthread_cond_t child_cond;    /* one of them ended */
 
-	pthread_t attention_thread;
-	bool attention_running;
 	bool stop;
 	pthread_mutex_t lock;
-	pthread_cond_t cond;
 } lib = {
 	.lock = PTHREAD_MUTEX_INITIALIZER,
-	.cond = PTHREAD_COND_INITIALIZER,
 	.job_cond = PTHREAD_COND_INITIALIZER,
 	.child_cond = PTHREAD_COND_INITIALIZER,
 };
+
+static void records_sweep(void);
+static int library_refresh(void);
 
 /* The text of one read, made when the file is opened */
 struct text {
@@ -1238,6 +1236,8 @@ static void *job_main(void *arg)
 		default:          ret = -LTFS_UNSUPPORTED; break;
 	}
 	job_done(d, ret);
+	/* The operation may have read the whole library again */
+	records_sweep();
 	return NULL;
 }
 
@@ -1381,6 +1381,8 @@ static void resolve(const char *path, struct where *w)
 			w->node = NODE_LIBRARY;
 		else if (n == 2 && ! strcmp(c[1], STATUS))
 			w->node = NODE_LIBRARY_STATUS;
+		else if (n == 2 && ! strcmp(c[1], REFRESH))
+			w->node = NODE_LIBRARY_REFRESH;
 	} else if (! strcmp(c[0], "tapes")) {
 		if (n == 1)
 			w->node = NODE_TAPES;
@@ -1500,6 +1502,7 @@ static bool node_exists(const struct where *w)
 
 	switch (w->node) {
 		case NODE_NONE:
+		case NODE_LIBRARY_REFRESH:
 			return false;
 		case NODE_VOLUME:
 		case NODE_VOLUME_INSIDE:
@@ -1810,6 +1813,7 @@ static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 
 static void text_library(struct text *t, const struct changer_inventory *inv)
 {
+	const char *names[1];
 	unsigned jobs, volumes;
 	bool stop;
 
@@ -1828,6 +1832,8 @@ static void text_library(struct text *t, const struct changer_inventory *inv)
 	json_bool(t, "stopping", stop);
 	json_int(t, "jobs", jobs);
 	json_int(t, "volumes", volumes);
+	names[0] = REFRESH;
+	json_names(t, "actions", names, stop ? 0 : 1);
 	json_close(t);
 
 	json_open(t, "changer");
@@ -2336,10 +2342,20 @@ static int library_rename(const char *from, const char *to)
 
 	resolve(from, &f);
 	resolve(to, &t);
+	if (! caller_is_admin())
+		return node_exists(&f) ? -EACCES : -ENOENT;
+	/* An operation: the names are checked against what the changer says now */
+	ret = library_refresh();
 	if (! node_exists(&f))
 		return -ENOENT;
-	if (! caller_is_admin())
-		return -EACCES;
+
+	/*
+	 * The operation that does nothing more than that. A cartridge that was put in at the
+	 * panel has no name here until an operation has asked the changer, and no operation
+	 * can name it before that.
+	 */
+	if (f.node == NODE_LIBRARY_STATUS && t.node == NODE_LIBRARY_REFRESH)
+		return ret == 0 ? 0 : ret == -LTFS_CHANGER_NOT_READY ? -EAGAIN : -EIO;
 
 	if (f.node == NODE_EXCLUDED_DRIVE && t.node == NODE_DRIVE_DIR)
 		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_USE, NULL);
@@ -2427,44 +2443,101 @@ static int library_statfs(const char *path, struct statvfs *st)
 	return 0;
 }
 
-/*
- * A changer keeps a unit attention until somebody sends it a command: a door that was
- * opened, an inventory that changed. Ask now and then, so that the tables follow what the
- * operator did at the panel. This sends TEST UNIT READY and, after a change, READ ELEMENT
- * STATUS. It never moves a cartridge.
- */
-static void *attention_main(void *arg)
+static int barcode_cmp(const void *key, const void *tape)
 {
-	struct timespec until;
-	(void) arg;
-
-	pthread_mutex_lock(&lib.lock);
-	while (! lib.stop) {
-		clock_gettime(CLOCK_REALTIME, &until);
-		until.tv_sec += ATTENTION_INTERVAL;
-		pthread_cond_timedwait(&lib.cond, &lib.lock, &until);
-		if (lib.stop)
-			break;
-		pthread_mutex_unlock(&lib.lock);
-		changer_check_attention(lib.ch);
-		pthread_mutex_lock(&lib.lock);
-	}
-	pthread_mutex_unlock(&lib.lock);
-	return NULL;
+	return strcmp(key, ((const struct changer_tape *) tape)->barcode);
 }
 
-/* Threads start here, not before: fuse_main() forks to go to the background */
-static void *library_init(struct fuse_conn_info *conn)
+/*
+ * Forget the cartridges that have left the library: the condition record, with the count
+ * of the read errors in it, and what this mount decided. That is the one way a cartridge
+ * with a read error gets back into use, and it takes a person to carry it out and in.
+ *
+ * This is called after a look at the changer and after an operation, and does nothing
+ * unless the whole library was read since the last call.
+ *
+ * A cartridge is gone when the tables are sound and it is in none of the elements:
+ * storage, drives, import/export. While the changer does not answer, or its tables could
+ * not be rebuilt, nothing is forgotten. Records that an earlier life of the mount left
+ * for a cartridge that is not there now go the same way.
+ */
+static void records_sweep(void)
 {
-	int ret;
-	(void) conn;
+	static pthread_mutex_t sweep_lock = PTHREAD_MUTEX_INITIALIZER;
+	static struct ltfs_timespec swept;
+	struct ltfs_timespec read_at;
+	struct changer_inventory inv;
+	struct tape_rec *r, **link;
+	char path[PATH_MAX], barcode[CHANGER_VOLTAG_MAX + 1];
+	struct dirent *e;
+	size_t i, labeled, len;
+	DIR *dir;
 
-	ret = pthread_create(&lib.attention_thread, NULL, attention_main, NULL);
-	if (ret)
-		ltfsmsg(AFS0170W, ret);
-	else
-		lib.attention_running = true;
-	return NULL;
+	/* A cartridge leaves the tables only when the whole library is read again */
+	pthread_mutex_lock(&sweep_lock);
+	changer_inventory_time(lib.ch, &read_at);
+	if ((read_at.tv_sec == swept.tv_sec && read_at.tv_nsec == swept.tv_nsec) ||
+		changer_inventory(lib.ch, &inv) < 0) {
+		pthread_mutex_unlock(&sweep_lock);
+		return;
+	}
+	labeled = inv.n_tapes - inv.n_unlabeled;
+	/* Tables in doubt: looked at again when they are read the next time */
+	if (! inv.ready || inv.stale) {
+		changer_inventory_free(&inv);
+		pthread_mutex_unlock(&sweep_lock);
+		return;
+	}
+
+	/* The labeled cartridges are sorted by barcode */
+#define IN_LIBRARY(name) (bsearch((name), inv.tapes, labeled, sizeof(inv.tapes[0]), barcode_cmp) != NULL)
+	pthread_mutex_lock(&lib.lock);
+	for (i = 0; i < TAPE_BUCKETS; i++) {
+		for (link = &lib.tapes[i]; (r = *link) != NULL; ) {
+			if (IN_LIBRARY(r->barcode)) {
+				link = &r->next;
+			} else {
+				*link = r->next;
+				free(r);
+			}
+		}
+	}
+	pthread_mutex_unlock(&lib.lock);
+
+	dir = lib.priv->index_cache_dir ? opendir(lib.priv->index_cache_dir) : NULL;
+	while (dir && (e = readdir(dir)) != NULL) {
+		len = strlen(e->d_name);
+		if (len <= 5 || len - 5 >= sizeof(barcode) || strcmp(e->d_name + len - 5, ".cond"))
+			continue;
+		memcpy(barcode, e->d_name, len - 5);
+		barcode[len - 5] = '\0';
+		if (IN_LIBRARY(barcode) || ! condition_path(barcode, path, sizeof(path)))
+			continue;
+		if (unlink(path) == 0)
+			ltfsmsg(AFS0170I, barcode);
+	}
+	if (dir)
+		closedir(dir);
+#undef IN_LIBRARY
+
+	swept = inv.inventory_time;
+	changer_inventory_free(&inv);
+	pthread_mutex_unlock(&sweep_lock);
+}
+
+/*
+ * Bring the tables in line with the changer before a request is checked against them.
+ * This is the start of an operation and of nothing else: a read of the tree sends no
+ * command and returns the tables as they were committed last, and no thread watches the
+ * changer. The device keeps what was done at its panel as a unit attention for the next
+ * command, so the first operation after a change finds out and reads the tables again.
+ */
+static int library_refresh(void)
+{
+	int ret = changer_refresh_inventory(lib.ch);
+
+	records_sweep();
+	return ret;
 }
 
 static void library_destroy(void *data)
@@ -2475,7 +2548,6 @@ static void library_destroy(void *data)
 	/* No new operation from here, and those that run are waited for */
 	pthread_mutex_lock(&lib.lock);
 	lib.stop = true;
-	pthread_cond_signal(&lib.cond);
 	while (lib.jobs)
 		pthread_cond_wait(&lib.job_cond, &lib.lock);
 	/*
@@ -2493,11 +2565,6 @@ static void library_destroy(void *data)
 		d->vol_tape[0] = '\0';
 	}
 	pthread_mutex_unlock(&lib.lock);
-
-	if (lib.attention_running) {
-		pthread_join(lib.attention_thread, NULL);
-		lib.attention_running = false;
-	}
 
 	/*
 	 * The cartridges go back to storage: a drive that keeps one is not cleaned by the
@@ -2527,7 +2594,6 @@ static void library_destroy(void *data)
 }
 
 static struct fuse_operations library_ops = {
-	.init    = library_init,
 	.destroy = library_destroy,
 	.getattr = library_getattr,
 	.readdir = library_readdir,
@@ -2757,6 +2823,7 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	}
 	if (open_drives(priv->drives) < 0)
 		goto out_close;
+	records_sweep();
 
 	/* Every lookup asks this process: what is in the library changes under the kernel */
 	if (add_arg(args, fsname) < 0 ||

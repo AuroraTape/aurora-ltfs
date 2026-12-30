@@ -103,6 +103,7 @@ struct file_changer {
 	bool                prevent_supported;
 	unsigned int        move_ms;
 	unsigned int        inventory_ms;
+	unsigned int        elements_ms;	/* READ ELEMENT STATUS of the whole library takes this long */
 	uint16_t            dt_start;	/* from the conf: drives are numbered from here in name order */
 	uint16_t            transport_start;
 	uint16_t            transport_count;
@@ -1050,6 +1051,7 @@ int file_changer_open(const char *devname, void **handle)
 	priv->prevent_supported   = _conf_bool(conf, "prevent_supported", true);
 	priv->move_ms             = (unsigned int)_conf_ulong(conf, "move_ms", 0);
 	priv->inventory_ms        = (unsigned int)_conf_ulong(conf, "inventory_ms", 0);
+	priv->elements_ms         = (unsigned int)_conf_ulong(conf, "elements_ms", 0);
 	priv->transport_start     = (uint16_t)_conf_ulong(conf, "transport_start", 1);
 	priv->transport_count     = (uint16_t)_conf_ulong(conf, "transport_count", 1);
 	priv->dt_start            = (uint16_t)_conf_ulong(conf, "dt_start", 257);
@@ -1191,6 +1193,9 @@ int file_changer_get_elements(void *handle, enum changer_element_type type, uint
 	ret = _enter(priv, "get_elements", NULL);
 	if (ret < 0)
 		return ret;
+	/* A large library needs minutes to report every element; one element is quick */
+	if (type == CHANGER_ELEMENT_ANY && !count)
+		_sleep_ms(priv->elements_ms);
 
 	ret = _load_elements(priv, &list, &total);
 	if (ret < 0)

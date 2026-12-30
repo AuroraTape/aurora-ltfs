@@ -266,7 +266,7 @@ root:table {
 		AFS0167I:string { "Mounting the library of the medium changer %s %s (serial number %s): %zu drives, %zu cartridges" }
 		AFS0168I:string { "                              A medium changer mounts its tape library instead of one tape" }
 		AFS0169E:string { "Cannot parse the options of the medium changer backend (%d)" }
-		AFS0170W:string { "Cannot start the thread that watches the medium changer for changes (%d). The inventory will not follow what is done at the panel" }
+		AFS0170I:string { "Cartridge %s is not in the library any more: what was recorded about it is forgotten" }
 		AFS0171I:string { "    -o changer_backend=<name> Medium changer backend to use (default: the one of the configuration file)" }
 		AFS0172I:string { "    -o drives=<serial>[:<serial>...]  Drives of the tape library that this mount uses (default: none)" }
 		AFS0173I:string { "Drive %s is used by this mount (device %s)" }

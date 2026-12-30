@@ -29,6 +29,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -193,7 +194,7 @@ def test_text_is_one_json_object_on_a_line_with_its_layers(library):
     (lib,) = read_objects(m.mnt / "tape-library" / "status")
     assert lib.pop("changer").pop("inventory_time").endswith("Z")
     assert lib == {"schema": 1, "status": "AVAILABLE", "severity": "OK", "serial": "FLIB0001",
-                   "altfs": {"stopping": False, "jobs": 0, "volumes": 0}}
+                   "altfs": {"stopping": False, "jobs": 0, "volumes": 0, "actions": ["refresh"]}}
     (lib,) = read_objects(m.mnt / "tape-library" / "status")
     assert lib["changer"].keys() == {"vendor", "model", "product_rev", "ready", "not_ready_reason", "stale",
                                      "inventory_time", "tapes", "unlabeled", "drives", "storage_free",
@@ -291,12 +292,24 @@ def test_inventory_follows_a_change_at_the_panel(library):
     # The operator puts a cartridge in; the changer holds a unit attention for it
     m.lib.put(S2, "AAA009L5")
     m.lib.inject("ua 06/2800")
-    deadline = time.time() + 30
-    while time.time() < deadline and not (m.mnt / "tapes" / "AAA009L5").exists():
-        time.sleep(0.5)
+    # Nothing watches the changer, and a read does not ask it: the tables are the ones
+    # that were committed last
+    assert "AAA009L5" not in os.listdir(m.mnt / "tapes")
+    # An operation gets the unit attention and reads the library again
+    _refresh(m)
+    assert sorted(os.listdir(m.mnt / "tape-library")) == ["status"]
+    assert _status(m.mnt / "tape-library" / "status") == ("AVAILABLE", "OK")
     (tape,) = read(m.mnt / "tapes" / "AAA009L5")
     assert tape["address"] == S2
     assert len(read_list(m.mnt / "tapes" / "list")) == 2
+
+
+def _refresh(m):
+    """mv tape-library/status tape-library/refresh: ask the changer what has changed.
+
+    Only an operation does that. A read returns the tables as they were committed last.
+    """
+    os.rename(m.mnt / "tape-library" / "status", m.mnt / "tape-library" / "refresh")
 
 
 def _wait(predicate, timeout=10):
@@ -1058,14 +1071,61 @@ def test_actions_are_the_renames_that_are_taken_now(library):
     assert actions(tapes / "AAA001L5") == ["mount", "return"]
 
 
+def test_operation_waits_for_the_inventory_that_another_one_started(library):
+    # The changer takes 3 seconds to report its elements
+    m = library(conf={"elements_ms": 3000}, cartridges={S0: "AAA001L5"})
+    tapes = m.mnt / "tapes"
+    m.lib.put(S2, "AAA009L5")
+    m.lib.inject("ua 06/2800")
+    ended = {}
+
+    def run(name, operation):
+        try:
+            operation()
+        except OSError as e:
+            ended[name + "_error"] = e.errno
+        ended[name] = time.monotonic()
+
+    # The first operation gets the unit attention and reads the whole library again
+    start = time.monotonic()
+    first = threading.Thread(target=run, args=("first", lambda: _refresh(m)))
+    first.start()
+    time.sleep(0.5)
+
+    # A read does not wait for that: it returns the tables that were committed last
+    before = time.monotonic()
+    assert sorted(os.listdir(tapes)) == ["AAA001L5", "list"]
+    assert [name for name, _ in read_list(tapes / "list")] == ["AAA001L5"]
+    assert time.monotonic() - before < 1 and "first" not in ended
+
+    # A second operation, from another thread, waits until the tables are there
+    second = threading.Thread(
+        target=run, args=("second", lambda: os.rename(tapes / "AAA001L5", m.mnt / "drives" / "DRV001" / "AAA001L5")))
+    second.start()
+    time.sleep(0.5)
+    assert "second" not in ended and "first" not in ended
+    first.join(30)
+    second.join(30)
+    assert "first_error" not in ended and "second_error" not in ended, ended
+    assert ended["first"] - start >= 2.9
+    assert ended["second"] >= ended["first"] - 0.05, ended
+    # It worked on the new tables: the cartridge that was put in has its name
+    assert "AAA009L5" in os.listdir(tapes)
+    assert _wait(lambda: read(tapes / "AAA001L5")[0]["where"] == "drive" and read(tapes / "AAA001L5")[0]["job"] is None,
+                 timeout=30)
+
+
 def test_no_cartridge_is_moved_while_the_changer_is_not_ready(library):
     m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", D1: "AAA002L5"})
     _formatted(m, "AAA002L5")
     tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
     lib = m.mnt / "tape-library" / "status"
-    # The door is opened; the mount notices at its next look at the changer
+    # The door is opened; the mount finds out at its next operation
     m.lib.inject("door_open 3600")
-    assert _wait(lambda: _status(lib) == ("NOT_READY", "ERROR"), timeout=40)
+    assert _status(lib) == ("AVAILABLE", "OK")
+    with pytest.raises(BlockingIOError):
+        _refresh(m)
+    assert _status(lib) == ("NOT_READY", "ERROR")
     (status,) = read(lib)
     assert status["ready"] is False and status["not_ready_reason"] > 0
 
@@ -1249,3 +1309,57 @@ def test_drive_loads_the_cartridge_after_the_move_and_says_what_it_is(library, t
     assert (tape["last_job"], tape["last_result"], tape["where"]) == ("move", LTFS_UNSUPPORTED_MEDIUM, "storage")
     assert (tape["format_id"], tape["format_id_source"], tape["actions"]) == ("L8", "drive", [])
     assert os.listdir(drive) == ["status"]
+
+
+def test_records_of_a_cartridge_are_forgotten_when_it_leaves_the_library(library, tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    # What an earlier life of the mount left of a cartridge that is not there now
+    (cache / "ZZZ999L5.cond").write_text("{}\n")
+    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), ie=1, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    assert not (cache / "ZZZ999L5.cond").exists()
+    _formatted(m, "AAA001L5", "AAA002L5")
+    tapes, drive, record = m.mnt / "tapes", m.mnt / "drives" / "DRV001", cache / "AAA001L5.cond"
+
+    for barcode in ("AAA001L5", "AAA002L5"):
+        os.rename(tapes / barcode, drive / "mount")
+        _mounted(m, barcode)
+        os.rename(drive / barcode, tapes / barcode)
+        _done(tapes / barcode, "return")
+    data = json.loads(record.read_text())
+    data["media"]["read_errors"] = 1
+    record.write_text(json.dumps(data, separators=(",", ":")) + "\n")
+    assert _status(tapes / "AAA001L5") == ("READ_ERROR", "DEGRADED")
+
+    # In the import/export station the cartridge is still in the library
+    m.lib.put(S0, None)
+    m.lib.put(IE0, "AAA001L5")
+    m.lib.inject("ua 06/2800")
+    _refresh(m)
+    assert read(tapes / "AAA001L5")[0]["where"] == "ie"
+    assert record.exists() and _status(tapes / "AAA001L5") == ("READ_ERROR", "DEGRADED")
+
+    # While the changer does not answer, nothing is forgotten
+    m.lib.inject("door_open 3600")
+    with pytest.raises(BlockingIOError):
+        _refresh(m)
+    assert _status(m.mnt / "tape-library" / "status")[0] == "NOT_READY"
+    # The tables are the ones that were committed last
+    assert sorted(os.listdir(tapes)) == ["AAA001L5", "AAA002L5", "list"]
+    assert record.exists() and (cache / "AAA002L5.cond").exists()
+    # The operator takes the cartridge out and closes the door
+    m.lib.put(IE0, None)
+    (m.lib.dir / "state.conf").write_text("")
+    # The next operation finds the changer ready again, and the cartridge gone
+    _refresh(m)
+    assert sorted(os.listdir(tapes)) == ["AAA002L5", "list"]
+    assert not record.exists() and (cache / "AAA002L5.cond").exists()
+    assert _status(tapes / "AAA002L5") == ("WRITABLE", "OK")
+
+    # It comes back as a cartridge that nobody has seen
+    m.lib.put(S0, "AAA001L5")
+    m.lib.inject("ua 06/2800")
+    _refresh(m)
+    (tape,) = read(tapes / "AAA001L5")
+    assert (tape["status"], tape["format_id_source"]) == ("NOT_MOUNTED_YET", "barcode")
+    assert tape["media"]["read_errors"] == 0 and tape["media"]["observed"] is None
