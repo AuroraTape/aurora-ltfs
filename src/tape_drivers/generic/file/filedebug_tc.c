@@ -121,6 +121,7 @@ struct filedebug_data {
 	int      fd;                           /**< File descriptor to contain the pointer to directory where blocks reside */
 	char     *dirbase;                     /**< Base directory for searcing directoty from the pointer */
 	char     *dirname;                     /**< Directory where blocks reside */
+	char     *devpath;                     /**< The file the drive was opened on, NULL in directory mode */
 	bool     device_reserved;              /**< True when the device has been successfully reserved */
 	bool     medium_locked;                /**< True when preventing medium removal by the user */
 	bool     null_backend;                 /**< True when runiing on null backend_mode */
@@ -454,6 +455,8 @@ int filedebug_open(const char *name, void **handle)
 			return -EDEV_DEVICE_UNOPENABLE;
 		}
 
+		state->devpath = strdup(devname);
+
 		/* Parse pid and serial from filename */
 		cur = (char*)devname;
 		cur += strlen(devname) - 1;
@@ -586,6 +589,7 @@ int filedebug_close(void *device)
 			free(state->dirbase);
 		if (state->dirname)
 			free(state->dirname);
+		free(state->devpath);
 		if (state->serial_number)
 			free(state->serial_number);
 		free(state);
@@ -1469,6 +1473,8 @@ static inline int _sanitize_tape(struct filedebug_data *state)
 
 #define BARCODE_SIZE (36)
 
+static bool _drive_says(struct filedebug_data *state, const char *what, char *value, size_t size);
+
 int filedebug_load(void *device, struct tc_position *pos)
 {
 	struct filedebug_data *state = (struct filedebug_data *)device;
@@ -1477,6 +1483,10 @@ int filedebug_load(void *device, struct tc_position *pos)
 	uint64_t wp;
 	char buf[BARCODE_SIZE], *dirlink, *config_file;
 	struct stat d;
+
+	/* ".<drive file>.hwerror": the drive is broken and loads nothing */
+	if (_drive_says(state, "hwerror", buf, sizeof(buf)))
+		return -EDEV_HARDWARE_ERROR;
 
 	if (state->ready) {
 		emulate_load_wait(state);
@@ -1879,9 +1889,46 @@ int filedebug_get_cartridge_health(void *device, struct tc_cartridge_health *car
 	return DEVICE_GOOD;
 }
 
+/*
+ * What a test wants a drive file to say, from a file next to it: ".<drive file>.<what>",
+ * with the dot in front so that it is not taken for one more drive. Returns false when
+ * there is no such file.
+ */
+static bool _drive_says(struct filedebug_data *state, const char *what, char *value, size_t size)
+{
+	char *path = NULL, *base;
+	FILE *f;
+	bool found = false;
+	int ret;
+
+	value[0] = '\0';
+	if (! state->devpath)
+		return false;
+	base = strrchr(state->devpath, '/');
+	if (base)
+		ret = asprintf(&path, "%.*s/.%s.%s", (int)(base - state->devpath), state->devpath, base + 1, what);
+	else
+		ret = asprintf(&path, ".%s.%s", state->devpath, what);
+	if (ret < 0)
+		return false;
+	f = fopen(path, "r");
+	if (f) {
+		found = true;
+		if (! fgets(value, size, f))
+			value[0] = '\0';
+		fclose(f);
+	}
+	free(path);
+	return found;
+}
+
+/* ".<drive file>.alert" holds the TapeAlert flags in hex, as tape_get_tape_alert() gives them */
 int filedebug_get_tape_alert(void *device, uint64_t *tape_alert)
 {
-	*tape_alert = 0;
+	struct filedebug_data *state = (struct filedebug_data *)device;
+	char value[64];
+
+	*tape_alert = _drive_says(state, "alert", value, sizeof(value)) ? strtoull(value, NULL, 16) : 0;
 	return DEVICE_GOOD;
 }
 

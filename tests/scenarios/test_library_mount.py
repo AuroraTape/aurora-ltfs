@@ -50,6 +50,16 @@ IE0 = IE_START
 LAYERS = ("altfs", "changer")
 
 
+def _drive_says(m, index, what, value=""):
+    """What the file drive says of itself: 'alert' (TapeAlert flags in hex) or 'hwerror'. None takes it back."""
+    path = m.lib.drive_files[index]
+    path = path.with_name(f".{path.name}.{what}")
+    if value is None:
+        path.unlink()
+    else:
+        path.write_text(value + "\n")
+
+
 FORMAT_KEYS = ("observed", "mount_result", "lock", "dp_space", "ip_space", "write_failed", "in_service",
                "unmount_result", "label_barcode", "volume_uuid", "generation", "valid_blocks")
 MEDIA_KEYS = ("observed", "cart_type", "density", "encrypted", "worm", "write_protect", "total_dp",
@@ -182,12 +192,16 @@ def test_text_is_one_json_object_on_a_line_with_its_layers(library):
 
     (drive,) = read_objects(m.mnt / "drives" / "DRV001" / "status")
     assert drive["altfs"].pop("last_finished").endswith("Z")
+    observed = drive["device"]["observed"]
     assert drive == {"schema": 1, "status": "AVAILABLE", "severity": "OK", "serial": "DRV001",
-                     "altfs": {"used": True, "device": str(m.lib.drive_files[0]), "job": None,
+                     "altfs": {"used": True, "devname": str(m.lib.drive_files[0]), "job": None,
                                "job_tape": None, "last_job": "use", "last_tape": None, "last_result": 0,
                                "volume": None, "volume_pid": None, "actions": ["exclude"]},
                      "changer": {"address": D1, "full": True, "tape": "AAA002L5", "accessible": True,
-                                 "exception": None}}
+                                 "exception": None},
+                     "device": {"observed": observed, "tape_alert": "0000000000000000",
+                                "cleaning_requested": False, "error": None, "error_time": None}}
+    assert observed.endswith("Z")
 
     text = (m.mnt / "tape-library" / "status").read_text()
     assert text.endswith("}\n") and text.count("\n") == 1
@@ -226,7 +240,7 @@ def test_drives_the_mount_uses_and_those_it_does_not(library):
     m = library(drives="DRV002", cartridges={D1: "AAA001L5", D2: "AAA002L5"})
     (drive,) = read(m.mnt / "drives" / "DRV002" / "status")
     assert drive["used"] is True and drive["tape"] == "AAA002L5" and drive["address"] == D2
-    assert drive["device"] == str(m.lib.drive_files[1]) and drive["last_job"] == "use"
+    assert drive["devname"] == str(m.lib.drive_files[1]) and drive["last_job"] == "use"
     (drive,) = read(m.mnt / "excluded" / "drives" / "DRV001")
     assert drive["used"] is False and drive["tape"] == "AAA001L5"
     assert not (m.mnt / "drives" / "DRV001").exists()
@@ -329,7 +343,7 @@ def test_drive_is_used_and_excluded_with_mv(library):
     m = library(cartridges={D2: "AAA002L5"})
     used, excluded = m.mnt / "drives", m.mnt / "excluded" / "drives"
     (before,) = read(excluded / "DRV002")
-    assert before["used"] is False and before["device"] is None and before["last_job"] is None
+    assert before["used"] is False and before["devname"] is None and before["last_job"] is None
 
     assert _mv(excluded / "DRV002", str(used) + "/").returncode == 0
     assert _wait(lambda: (used / "DRV002").is_dir())
@@ -338,7 +352,7 @@ def test_drive_is_used_and_excluded_with_mv(library):
     (status,) = read(used / "DRV002" / "status")
     assert status["used"] is True and status["job"] is None
     assert status["last_job"] == "use" and status["last_result"] == 0 and status["last_finished"]
-    assert status["device"] == str(m.lib.drive_files[1])
+    assert status["devname"] == str(m.lib.drive_files[1])
     # The cartridge that was in the drive is where it was, and shows in the drive now
     assert sorted(os.listdir(used / "DRV002")) == ["AAA002L5", "status"]
     assert m.lib.content(D2) == "AAA002L5"
@@ -347,7 +361,7 @@ def test_drive_is_used_and_excluded_with_mv(library):
     assert _wait(lambda: (excluded / "DRV002").is_file())
     assert sorted(os.listdir(used)) == ["DRV001", "list"]
     (after,) = read(excluded / "DRV002")
-    assert after["used"] is False and after["device"] is None
+    assert after["used"] is False and after["devname"] is None
     assert after["last_job"] == "exclude" and after["last_result"] == 0
     assert m.lib.content(D2) == "AAA002L5"
 
@@ -1027,6 +1041,77 @@ def test_overall_status_of_drives_and_of_the_library(library):
     os.rename(drive / "AAA003L5", tapes / "AAA003L5")
     _done(tapes / "AAA003L5", "return")
     assert _status(drive / "status") == ("AVAILABLE", "OK")
+
+
+def test_drive_without_a_cleaning_cartridge_in_the_library_needs_cleaning(library):
+    m = library(cartridges={S0: "AAA001L5"})
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+    # TapeAlert flag 20, clean now. Nothing asks the drive between operations.
+    _drive_says(m, 0, "alert", "80000")
+    assert _status(drive / "status") == ("AVAILABLE", "OK")
+    os.rename(tapes / "AAA001L5", drive / "AAA001L5")
+    _done(tapes / "AAA001L5", "move")
+    (status,) = read_objects(drive / "status")
+    # With a cartridge in it the request is only shown: the library cleans an empty drive
+    assert status["device"]["tape_alert"] == "0000000000080000" and status["device"]["cleaning_requested"] is True
+    assert (status["status"], status["altfs"]["actions"]) == ("AVAILABLE", ["exclude"])
+    os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+    _done(tapes / "AAA001L5", "return")
+    # Empty, still asking, and the library has nothing to clean it with
+    assert _status(drive / "status") == ("NEED_CLEANING", "WARNING")
+    assert "load" in read(drive / "status")[0]["actions"]
+
+    # A cleaning cartridge is put in: the library takes care of it from here
+    m.lib.put(S3, "CLN001L1")
+    m.lib.inject("ua 06/2800")
+    _refresh(m)
+    assert _status(drive / "status") == ("AVAILABLE", "OK")
+    assert read_objects(drive / "status")[0]["device"]["cleaning_requested"] is True
+    # After the cleaning the drive says so at the next operation on it
+    _drive_says(m, 0, "alert", None)
+    os.rename(tapes / "AAA001L5", drive / "AAA001L5")
+    _done(tapes / "AAA001L5", "move")
+    assert read_objects(drive / "status")[0]["device"]["cleaning_requested"] is False
+
+
+def test_drive_with_an_error_of_its_own_takes_no_cartridge_until_it_is_opened_again(library):
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    _formatted(m, "AAA001L5")
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+    excluded = m.mnt / "excluded" / "drives"
+    # The drive fails the load with sense key 4
+    _drive_says(m, 0, "hwerror")
+    os.rename(tapes / "AAA001L5", drive / "AAA001L5")
+    tape = _done(tapes / "AAA001L5", "move")
+    assert tape["last_result"] == 20400 and tape["where"] == "drive"
+    (status,) = read_objects(drive / "status")
+    assert (status["status"], status["severity"]) == ("DEVICE_ERROR", "ERROR")
+    assert status["device"]["error"] == 20400 and status["device"]["error_time"].endswith("Z")
+
+    # The error stays when the drive works again: somebody has to say that it is well
+    _drive_says(m, 0, "hwerror", None)
+    assert read(tapes / "AAA001L5")[0]["actions"] == ["return"]
+    with pytest.raises(OSError) as e:
+        os.rename(drive / "AAA001L5", drive / "mount")
+    assert e.value.errno == errno.EIO
+    # What is in the drive goes back, and nothing else comes in
+    os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+    assert _done(tapes / "AAA001L5", "return")["where"] == "storage"
+    assert _status(drive / "status") == ("DEVICE_ERROR", "ERROR")
+    assert "load" not in read(drive / "status")[0]["actions"]
+    with pytest.raises(OSError) as e:
+        os.rename(tapes / "AAA002L5", drive / "AAA002L5")
+    assert e.value.errno == errno.EIO
+
+    # Given up and opened again, the drive is as good as any
+    os.rename(drive, excluded / "DRV001")
+    assert _wait(lambda: (excluded / "DRV001").is_file())
+    os.rename(excluded / "DRV001", m.mnt / "drives" / "DRV001")
+    assert _wait(lambda: drive.is_dir())
+    (status,) = read_objects(drive / "status")
+    assert (status["status"], status["device"]["error"]) == ("AVAILABLE", None)
+    os.rename(tapes / "AAA001L5", drive / "mount")
+    assert _done(tapes / "AAA001L5", "mount")["last_result"] == 0
 
 
 def test_drive_that_was_asked_for_and_cannot_be_opened_is_not_excluded_by_its_status(library):

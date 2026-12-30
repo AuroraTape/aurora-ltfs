@@ -82,6 +82,7 @@
 *************************************************************************************
 */
 
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -226,7 +227,22 @@ struct drive {
 	int child_status;         /* wait status of the last child */
 	struct ltfs_fuse_data vpriv;  /* the options of the mount, for the volumes of this drive */
 	bool vpriv_ready;
+
+	/* What the drive said of itself when this process asked it last */
+	struct ltfs_timespec dev_observed;
+	uint64_t dev_alert;       /* TapeAlert flags, flag 1 in the lowest bit */
+	int dev_error;            /* device error code of an operation, until the drive is opened again */
+	struct ltfs_timespec dev_error_time;
 };
+
+/* TapeAlert flags 20 (clean now) and 21 (clean periodic): the drive asks for cleaning */
+#define ALERT_CLEAN  ((1ULL << 19) | (1ULL << 20))
+
+/* An error of the drive itself: sense key 4, or a drive that does not answer */
+static bool is_device_error(int code)
+{
+	return IS_HARDWARE_ERROR(code) || code == EDEV_TIMEOUT || code == EDEV_CONNECTION_LOST;
+}
 
 
 /*
@@ -267,6 +283,7 @@ static struct {
 	.child_cond = PTHREAD_COND_INITIALIZER,
 };
 
+static void drive_observe(struct drive *d, int result);
 static void records_sweep(void);
 static int library_refresh(void);
 
@@ -1220,6 +1237,45 @@ static void job_done(struct drive *d, int ret)
 	pthread_mutex_unlock(&lib.lock);
 }
 
+/*
+ * Ask the drive about itself after an operation, while this process is the one that
+ * talks to it: not while a child serves its volume. Nothing asks it between operations.
+ */
+static void drive_observe(struct drive *d, int result)
+{
+	struct ltfs_volume *vol;
+	uint64_t alert = 0;
+	enum job job;
+	bool ask, known;
+
+	pthread_mutex_lock(&lib.lock);
+	job = d->job;
+	vol = d->vol;
+	ask = vol && job != JOB_EXCLUDE && d->volume == VOL_NONE && ! d->child;
+	pthread_mutex_unlock(&lib.lock);
+
+	known = ask && tape_get_tape_alert(vol->device, &alert) == 0;
+
+	pthread_mutex_lock(&lib.lock);
+	if (known) {
+		d->dev_alert = alert;
+		get_current_timespec(&d->dev_observed);
+	}
+	if (job == JOB_USE || job == JOB_EXCLUDE) {
+		/* Opened again, or given up: the place where somebody decides that it is well */
+		d->dev_error = 0;
+		memset(&d->dev_error_time, 0, sizeof(d->dev_error_time));
+		if (job == JOB_EXCLUDE || result < 0) {
+			d->dev_alert = 0;
+			memset(&d->dev_observed, 0, sizeof(d->dev_observed));
+		}
+	} else if (result < 0 && is_device_error(-result)) {
+		d->dev_error = -result;
+		get_current_timespec(&d->dev_error_time);
+	}
+	pthread_mutex_unlock(&lib.lock);
+}
+
 static void *job_main(void *arg)
 {
 	struct drive *d = arg;
@@ -1235,6 +1291,7 @@ static void *job_main(void *arg)
 		case JOB_UNMOUNT: ret = tape_unmount(d); break;
 		default:          ret = -LTFS_UNSUPPORTED; break;
 	}
+	drive_observe(d, ret);
 	job_done(d, ret);
 	/* The operation may have read the whole library again */
 	records_sweep();
@@ -1262,6 +1319,10 @@ static int job_check(const struct drive *d, enum job job, const char *tape)
 		return -EBUSY;
 	if (job == JOB_MOUNT && d->volume != VOL_NONE)
 		return -EEXIST;
+	/* A drive with an error of its own takes no cartridge and mounts none: what is in it
+	 * can go back */
+	if ((job == JOB_MOUNT || job == JOB_MOVE) && d->dev_error)
+		return -EIO;
 	if (job == JOB_UNMOUNT && (d->volume != VOL_MOUNTED || ! tape || strcmp(d->vol_tape, tape)))
 		return -EINVAL;
 	if (job == JOB_MOVE && d->volume != VOL_NONE)
@@ -1611,8 +1672,13 @@ static struct overall library_overall(const struct changer_inventory *inv)
  * A drive that was asked for and could not be opened is not EXCLUDED, which is a decision.
  * DEVICE_ERROR and NEED_CLEANING have no source yet: nothing reads the drive for them.
  */
-static struct overall drive_overall(const struct changer_drive *d, const struct drive *rec)
+static bool is_cleaning(const struct changer_tape *tape);
+
+static struct overall drive_overall(const struct changer_drive *d, const struct drive *rec,
+									const struct changer_inventory *inv)
 {
+	size_t i, cleaners = 0;
+
 	bool open_failed = ! rec->used && rec->last_job == JOB_USE && rec->last_result;
 
 	if (! rec->used && ! open_failed)
@@ -1621,9 +1687,20 @@ static struct overall drive_overall(const struct changer_drive *d, const struct 
 		return (struct overall) { "INACCESSIBLE", SEV_WARNING };
 	if (open_failed)
 		return (struct overall) { "OPEN_FAILED", SEV_ERROR };
+	if (rec->dev_error)
+		return (struct overall) { "DEVICE_ERROR", SEV_ERROR };
 	/* The cartridge is still there after a return that failed */
 	if (d->full && rec->last_job == JOB_RETURN && rec->last_result)
 		return (struct overall) { "STUCK", SEV_ERROR };
+	/*
+	 * Cleaning is left to the library, which does it when the drive is empty. The drive
+	 * stays in need of it only when the library has no cleaning cartridge.
+	 */
+	for (i = 0; i < inv->n_tapes; i++)
+		if (is_cleaning(&inv->tapes[i]))
+			cleaners++;
+	if (! d->full && (rec->dev_alert & ALERT_CLEAN) && ! cleaners)
+		return (struct overall) { "NEED_CLEANING", SEV_WARNING };
 	return (struct overall) { "AVAILABLE", SEV_OK };
 }
 
@@ -1862,18 +1939,18 @@ static void text_library(struct text *t, const struct changer_inventory *inv)
 
 static void text_drive(struct text *t, const struct changer_drive *d, const struct changer_inventory *inv)
 {
-	char devname[PATH_MAX];
+	char devname[PATH_MAX], alert[17];
 	struct drive rec;
 
 	drive_snapshot(d->serial, &rec, devname, sizeof(devname));
 	json_open(t, NULL);
 	json_int(t, "schema", TEXT_SCHEMA);
-	json_overall(t, drive_overall(d, &rec));
+	json_overall(t, drive_overall(d, &rec, inv));
 	json_str(t, "serial", d->serial);
 
 	json_open(t, "altfs");
 	json_bool(t, "used", rec.used);
-	json_str(t, "device", devname);
+	json_str(t, "devname", devname);
 	/* The operation that runs now, and how the one before ended (an LTFS error code, 0 is success) */
 	json_str(t, "job", job_name(rec.job));
 	json_str(t, "job_tape", rec.job_tape);
@@ -1900,6 +1977,24 @@ static void text_drive(struct text *t, const struct changer_drive *d, const stru
 	json_str(t, "tape", d->full ? d->barcode : NULL);
 	json_bool(t, "accessible", d->accessible);
 	json_exception(t, d->exception, d->asc, d->ascq);
+	json_close(t);
+
+	/* What the drive said of itself after the last operation of this process on it */
+	json_open(t, "device");
+	json_time(t, "observed", &rec.dev_observed);
+	if (rec.dev_observed.tv_sec) {
+		snprintf(alert, sizeof(alert), "%016" PRIx64, rec.dev_alert);
+		json_str(t, "tape_alert", alert);
+		json_bool(t, "cleaning_requested", (rec.dev_alert & ALERT_CLEAN) != 0);
+	} else {
+		json_null(t, "tape_alert");
+		json_null(t, "cleaning_requested");
+	}
+	if (rec.dev_error)
+		json_int(t, "error", rec.dev_error);
+	else
+		json_null(t, "error");
+	json_time(t, "error_time", &rec.dev_error_time);
 	json_close(t);
 
 	json_close(t);
@@ -2644,8 +2739,10 @@ static int open_drives(const char *list)
 		d->last_job = JOB_USE;
 		d->last_result = -ret;
 		get_current_timespec(&d->last_finished);
-		if (ret == 0)
+		if (ret == 0) {
 			d->used = true;
+			drive_observe(d, 0);
+		}
 	}
 	free(copy);
 	return 0;
