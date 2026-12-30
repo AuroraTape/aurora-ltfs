@@ -573,16 +573,60 @@ static int drive_close(struct drive *d)
  * Move the cartridge into the drive. The layer checks the barcode of what arrived. The
  * drive is not told to load it; that is left to the mount.
  */
+static void parent_forget_volume(struct ltfs_volume *vol);
+static bool condition_path(const char *barcode, char *path, size_t size);
+static bool tape_judge_again(const char *barcode, struct ltfs_volume *vol);
+
+/*
+ * The drive loads the cartridge that the changer put into it, and says what it is.
+ *
+ * The move of the changer is over when the cartridge is in the drive. The drive may then
+ * load it by itself, as it does with a cartridge put in by hand, and may not. A LOAD that
+ * arrives in the middle of that returns when the load is over, so the LOAD is sent in
+ * every case and waited for: after it the drive has an answer.
+ *
+ * @return 0, -LTFS_UNSUPPORTED_MEDIUM for a cartridge no drive of this mount can handle,
+ *         which is back in its slot then, or the error of the load
+ */
+static int tape_load(struct drive *d)
+{
+	char record[PATH_MAX];
+	bool recorded;
+	int ret, back;
+
+	recorded = condition_path(d->job_tape, record, sizeof(record));
+	if (recorded) {
+		mkdir_p(lib.priv->index_cache_dir, S_IRWXU | S_IRGRP | S_IXGRP);
+		ltfs_set_condition_file(record, d->vol);
+	}
+	ret = ltfs_load_tape(d->vol);
+	if (recorded) {
+		condition_loaded(d->vol);
+		parent_forget_volume(d->vol);
+	}
+	if (tape_judge_again(d->job_tape, d->vol)) {
+		ltfs_release_medium(d->vol);
+		back = changer_return(lib.ch, d->serial);
+		if (back < 0)
+			ltfsmsg(AFS0181W, d->job_tape, d->serial, back);
+		else
+			ltfsmsg(AFS0180I, d->job_tape, d->serial);
+		return -LTFS_UNSUPPORTED_MEDIUM;
+	}
+	return ret;
+}
+
 static int tape_move(struct drive *d)
 {
 	int ret;
 
 	ret = changer_load(lib.ch, d->job_tape, d->serial);
-	if (ret < 0)
+	if (ret < 0) {
 		ltfsmsg(AFS0179W, d->job_tape, d->serial, ret);
-	else
-		ltfsmsg(AFS0178I, d->job_tape, d->serial);
-	return ret;
+		return ret;
+	}
+	ltfsmsg(AFS0178I, d->job_tape, d->serial);
+	return tape_load(d);
 }
 
 static int tape_unmount(struct drive *d);
@@ -983,8 +1027,12 @@ static int tape_mount(struct drive *d)
 	pid_t pid;
 
 	ret = changer_find_drive(lib.ch, d->serial, &drive);
-	if (ret == 0 && ! drive.full)
+	if (ret == 0 && ! drive.full) {
 		ret = changer_load(lib.ch, d->job_tape, d->serial);
+		/* An unformatted or damaged tape still loads; what fails here is the drive */
+		if (ret == 0)
+			ret = tape_load(d);
+	}
 	if (ret < 0)
 		goto out;
 
@@ -2464,7 +2512,11 @@ static void library_destroy(void *data)
 		if (! d->used || ! d->vol || changer_find_drive(lib.ch, d->serial, &drive) < 0 ||
 			! drive.full || ! drive.barcode[0])
 			continue;
-		ret = ltfs_release_medium(d->vol);
+		/* A changer that does not answer is not waited for at the end: the cartridge
+		 * stays loaded in its drive */
+		ret = library_can_move_now() == 0 ? 0 : -LTFS_DEVICE_UNREADY;
+		if (ret == 0)
+			ret = ltfs_release_medium(d->vol);
 		if (ret == 0)
 			ret = changer_return(lib.ch, d->serial);
 		if (ret < 0)

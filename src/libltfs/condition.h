@@ -104,6 +104,7 @@ const char *ltfs_condition_write_protect_name(unsigned write_protect);
 int  ltfs_condition_print(char *buf, size_t size, const struct ltfs_condition *cond);
 
 /* Called by libaltfs where the values change */
+void condition_loaded(struct ltfs_volume *vol);
 void condition_mounted(int ret, struct ltfs_volume *vol);
 void condition_unmounted(int ret, struct ltfs_volume *vol);
 void condition_index_result(int ret, struct ltfs_volume *vol);

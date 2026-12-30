@@ -491,7 +491,7 @@ static enum condition_space space_of(char partition, struct ltfs_volume *vol)
 
 /* What the tape backend says about the medium. The drive answers these from what it has
  * read at the load; the capacity is the one command that goes to the medium's log. */
-static void media_observe(struct ltfs_volume *vol)
+static void media_observe(struct ltfs_volume *vol, bool labeled)
 {
 	struct ltfs_condition *c = vol->condition;
 	struct tc_drive_param param;
@@ -511,7 +511,8 @@ static void media_observe(struct ltfs_volume *vol)
 		c->worm = worm;
 	if (tape_get_tape_alert(vol->device, &alert) == 0)
 		c->tape_alert |= alert;
-	if (vol->label && vol->label->part_num2id[1] && tape_get_capacity(vol->device, &cap) == 0) {
+	/* Which partition is which is in the label, and that is read at the mount */
+	if (labeled && vol->label && vol->label->part_num2id[1] && tape_get_capacity(vol->device, &cap) == 0) {
 		ip_is_p1 = (vol->label->part_num2id[1] == vol->label->partid_ip);
 		c->total_dp = ip_is_p1 ? cap.max_p0 : cap.max_p1;
 		c->remaining_dp = ip_is_p1 ? cap.remaining_p0 : cap.remaining_p1;
@@ -537,6 +538,18 @@ static void format_observe(struct ltfs_volume *vol)
 		c->valid_blocks = vol->index->valid_blocks;
 	}
 	get_current_timespec(&c->format_observed);
+}
+
+/**
+ * The drive has loaded the cartridge, or has tried to: what it says of the medium is
+ * recorded. What is known about the format on it stays as it was.
+ */
+void condition_loaded(struct ltfs_volume *vol)
+{
+	if (! vol->condition)
+		return;
+	media_observe(vol, false);
+	condition_flush(vol);
 }
 
 /**
@@ -580,7 +593,7 @@ void condition_mounted(int ret, struct ltfs_volume *vol)
 		format_observe(vol);
 	else
 		get_current_timespec(&c->format_observed);
-	media_observe(vol);
+	media_observe(vol, true);
 	condition_flush(vol);
 }
 
@@ -594,7 +607,7 @@ void condition_unmounted(int ret, struct ltfs_volume *vol)
 	if (! c || ! c->in_service)
 		return;
 	format_observe(vol);
-	media_observe(vol);
+	media_observe(vol, true);
 	c->in_service = false;
 	c->unmounted = true;
 	c->unmount_result = ret < 0 ? -ret : 0;
@@ -640,7 +653,7 @@ void condition_space_check(struct ltfs_volume *vol)
 		return;
 	if (space_of(ltfs_dp_id(vol), vol) != c->dp_space || space_of(ltfs_ip_id(vol), vol) != c->ip_space) {
 		format_observe(vol);
-		media_observe(vol);
+		media_observe(vol, true);
 		condition_flush(vol);
 	}
 }

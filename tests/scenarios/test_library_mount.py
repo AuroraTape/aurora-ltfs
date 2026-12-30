@@ -1081,6 +1081,11 @@ def test_no_cartridge_is_moved_while_the_changer_is_not_ready(library):
     os.rename(drive / "AAA002L5", drive / "unmount")
     _done(tapes / "AAA002L5", "unmount")
 
+    # The end of the mount does not wait for the changer: the cartridge stays in its drive
+    start = time.monotonic()
+    m.umount()
+    assert time.monotonic() - start < 10 and m.lib.content(D1) == "AAA002L5"
+
 
 LTFS_UNSUPPORTED_MEDIUM = 1016
 
@@ -1212,3 +1217,35 @@ def test_cartridges_are_judged_again_when_the_drives_change(library):
     os.rename(used / "DRV001", unused / "DRV001")
     assert _wait(lambda: (tapes / "AAA008L8").exists())
     assert sorted(os.listdir(excluded)) == ["list"]
+
+
+def test_drive_loads_the_cartridge_after_the_move_and_says_what_it_is(library, tmp_path):
+    cache = tmp_path / "cache"
+    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    tapes, excluded, drive = m.mnt / "tapes", m.mnt / "excluded" / "tapes", m.mnt / "drives" / "DRV001"
+    (tape,) = read(tapes / "AAA001L5")
+    assert tape["format_id_source"] == "barcode" and tape["media"]["observed"] is None
+
+    # A move is the move of the changer and the load of the drive: no mount is needed
+    # to know the medium. Nobody has looked at the format.
+    os.rename(tapes / "AAA001L5", drive / "AAA001L5")
+    tape = _done(tapes / "AAA001L5", "move")
+    assert tape["last_result"] == 0 and tape["where"] == "drive"
+    assert (tape["format_id"], tape["format_id_source"]) == ("L5", "drive")
+    assert tape["media"]["observed"] and tape["media"]["cart_type"] == 0x58
+    assert tape["ltfsformat"]["observed"] is None and tape["status"] == "NOT_MOUNTED_YET"
+    os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+    _done(tapes / "AAA001L5", "return")
+
+    # The barcode says L5, and the cartridge is an L8: the move finds out
+    conf = m.lib.cartridge_dir("AAA001L5") / "filedebug_tc_conf.xml"
+    (m.lib.cartridge_dir("AAA002L5") / "filedebug_tc_conf.xml").write_text(
+        conf.read_text().replace("<cart_type>L5</cart_type>", "<cart_type>L8</cart_type>")
+        .replace("<density_code>58</density_code>", "<density_code>5e</density_code>"))
+    os.rename(tapes / "AAA002L5", drive / "AAA002L5")
+    assert _wait(lambda: (excluded / "AAA002L5").exists())
+    assert _wait(lambda: read(excluded / "AAA002L5")[0]["job"] is None)
+    (tape,) = read(excluded / "AAA002L5")
+    assert (tape["last_job"], tape["last_result"], tape["where"]) == ("move", LTFS_UNSUPPORTED_MEDIUM, "storage")
+    assert (tape["format_id"], tape["format_id_source"], tape["actions"]) == ("L8", "drive", [])
+    assert os.listdir(drive) == ["status"]
