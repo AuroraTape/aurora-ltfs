@@ -143,6 +143,7 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 #define MOUNT     "mount"       /* drives/<serial>/mount: the target of the rename that mounts */
 #define UNMOUNT   "unmount"
 #define FORMAT    "format"      /* drives/<serial>/format: a write formats the cartridge in the drive */
+#define UNFORMAT  "unformat"    /* drives/<serial>/unformat: a write takes the volume off the cartridge */
 #define CHECK     "check"       /* drives/<serial>/check: a write checks its volume, and repairs it */
 #define ROLLBACK  "rollback"    /* drives/<serial>/rollback: a write takes its volume back to an index */
 #define POINTS    "rollback-points" /* drives/<serial>/rollback-points: the indexes that the last list found */
@@ -174,6 +175,7 @@ enum node {
 	NODE_DRIVES_LIST,       /* drives/list */
 	NODE_DRIVE_STATUS,      /* drives/<serial>/status */
 	NODE_DRIVE_FORMAT,      /* drives/<serial>/format: written, not read */
+	NODE_DRIVE_UNFORMAT,    /* drives/<serial>/unformat: written, not read */
 	NODE_DRIVE_CHECK,       /* drives/<serial>/check: written, not read */
 	NODE_DRIVE_ROLLBACK,    /* drives/<serial>/rollback: written, not read */
 	NODE_DRIVE_POINTS,      /* drives/<serial>/rollback-points */
@@ -205,10 +207,13 @@ struct format_opts {
 	bool force;               /* also over a volume that is there */
 	bool no_compression;
 	bool keep_capacity;
+	bool destructive;         /* FORMAT MEDIUM in its destructive form, for the format and the unformat */
+	bool long_wipe;           /* unformat: a long erase of the whole tape after it */
 };
 
 /* The files of a drive that take requests */
-#define IS_REQUEST(node) ((node) == NODE_DRIVE_FORMAT || (node) == NODE_DRIVE_CHECK || (node) == NODE_DRIVE_ROLLBACK)
+#define IS_REQUEST(node) ((node) == NODE_DRIVE_FORMAT || (node) == NODE_DRIVE_UNFORMAT || \
+						  (node) == NODE_DRIVE_CHECK || (node) == NODE_DRIVE_ROLLBACK)
 
 /* What a request to check or to roll back says, named as the options of altfsck are */
 struct check_opts {
@@ -230,6 +235,7 @@ enum job {
 	JOB_MOUNT,      /* mount the volume of the cartridge, after moving it into the drive */
 	JOB_UNMOUNT,    /* unmount the volume; the cartridge stays in the drive */
 	JOB_FORMAT,     /* format the cartridge in the drive; it stays there, not mounted */
+	JOB_UNFORMAT,   /* take the volume off the cartridge in the drive; it stays there */
 	JOB_CHECK,      /* check the volume of the cartridge in the drive, and repair it */
 	JOB_ROLLBACK,   /* take the volume of the cartridge in the drive back to an earlier index */
 	JOB_LIST,       /* list the indexes that the volume of the cartridge in the drive can go back to */
@@ -265,6 +271,7 @@ static const char *job_name(enum job job)
 		case JOB_MOUNT:   return "mount";
 		case JOB_UNMOUNT: return "unmount";
 		case JOB_FORMAT:  return "format";
+		case JOB_UNFORMAT: return "unformat";
 		case JOB_CHECK:   return "check";
 		case JOB_ROLLBACK: return "rollback";
 		case JOB_LIST:     return "list";
@@ -1608,6 +1615,52 @@ static int volume_read_back(struct drive *d)
  * formatted only when the request says force. The new volume is read back before the
  * operation ends, and the cartridge stays in the drive after it, not mounted.
  */
+/*
+ * Take the volume off the cartridge in the drive: one partition again, as mkaltfs --wipe
+ * leaves it, and with long_wipe a long erase of the whole tape after that, which takes
+ * hours. The cartridge stays in the drive.
+ */
+static int volume_unformat(struct drive *d)
+{
+	const struct format_opts *o = &d->format;
+	struct ltfs_volume *vol = NULL;
+	char record[PATH_MAX];
+	int ret;
+
+	ltfsmsg(AFS0214I, d->job_tape, d->serial, o->long_wipe ? ", with a long erase" : "");
+	ret = ltfs_volume_alloc("altfs", &vol);
+	if (ret < 0)
+		goto out;
+	vol->device = d->vol->device;
+	vol->kmi_handle = d->vol->kmi_handle;
+	if (condition_path(d->job_tape, record, sizeof(record)))
+		ltfs_set_condition_file(record, vol);
+	vol->append_only_mode = false;
+	vol->set_pew = false;
+	ret = ltfs_setup_device(vol);
+	if (ret == 0)
+		ret = ltfs_unformat_tape(vol, o->long_wipe, o->destructive);
+	if (ret < 0)
+		goto out;
+
+	ltfsmsg(AFS0215I, d->job_tape, d->serial);
+	/* No volume is there any more, and the record says so without a mount that finds out */
+	condition_formatted(vol);
+	condition_mounted(-LTFS_NOT_PARTITIONED, vol);
+	tape_judge_again(d->job_tape, d->vol);
+
+out:
+	if (ret < 0)
+		ltfsmsg(AFS0216E, d->job_tape, d->serial, ret);
+	if (vol) {
+		ltfs_set_condition_file(NULL, vol);
+		vol->device = NULL;
+		vol->kmi_handle = NULL;
+		ltfs_volume_free(&vol);
+	}
+	return ret;
+}
+
 static int volume_format(struct drive *d)
 {
 	struct ltfs_volume *vol = NULL, *probe = NULL;
@@ -1688,7 +1741,7 @@ static int volume_format(struct drive *d)
 	/* The density is for the cartridges that take more than one; the drive is asked
 	 * whether it writes this one on this cartridge */
 	if (ret == 0)
-		ret = ltfs_format_tape(vol, o->density, false);
+		ret = ltfs_format_tape(vol, o->density, o->destructive);
 	if (ret < 0)
 		goto out;
 
@@ -1955,6 +2008,7 @@ static void *job_main(void *arg)
 		case JOB_MOUNT:   ret = tape_mount(d); break;
 		case JOB_UNMOUNT: ret = tape_unmount(d); break;
 		case JOB_FORMAT:  ret = volume_format(d); break;
+		case JOB_UNFORMAT: ret = volume_unformat(d); break;
 		case JOB_CHECK:
 		case JOB_ROLLBACK:
 		case JOB_LIST:     ret = volume_check(d); break;
@@ -2013,13 +2067,13 @@ static int job_check(const struct drive *d, enum job job, const char *tape)
 	if (job == JOB_EXCHANGE && d->volume != VOL_NONE && d->volume != VOL_MOUNTED)
 		return -EBUSY;
 	/* The cartridge is in the drive and not mounted, and the drive is sound */
-	if ((job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK || job == JOB_LIST) && d->volume != VOL_NONE)
+	if ((job == JOB_FORMAT || job == JOB_UNFORMAT || job == JOB_CHECK || job == JOB_ROLLBACK || job == JOB_LIST) && d->volume != VOL_NONE)
 		return -EBUSY;
-	if ((job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK || job == JOB_LIST) && d->dev_error)
+	if ((job == JOB_FORMAT || job == JOB_UNFORMAT || job == JOB_CHECK || job == JOB_ROLLBACK || job == JOB_LIST) && d->dev_error)
 		return -EIO;
 	/* A cartridge that this drive reads and does not write takes none of what writes. The
 	 * backend answers from its table of drives and cartridges: no command is sent. */
-	if (job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK) {
+	if (job == JOB_FORMAT || job == JOB_UNFORMAT || job == JOB_CHECK || job == JOB_ROLLBACK) {
 		struct tape_rec *r = tape && tape[0] ? tape_record(tape) : NULL;
 
 		if (r && r->cart_type && d->vol && d->vol->device &&
@@ -2167,6 +2221,8 @@ static void resolve(const char *path, struct where *w)
 				w->node = NODE_DRIVE_STATUS;
 			else if (! strcmp(c[2], FORMAT))
 				w->node = NODE_DRIVE_FORMAT;
+			else if (! strcmp(c[2], UNFORMAT))
+				w->node = NODE_DRIVE_UNFORMAT;
 			else if (! strcmp(c[2], CHECK))
 				w->node = NODE_DRIVE_CHECK;
 			else if (! strcmp(c[2], ROLLBACK))
@@ -2287,6 +2343,7 @@ static bool node_exists(const struct where *w)
 		case NODE_DRIVE_DIR:
 		case NODE_DRIVE_STATUS:
 		case NODE_DRIVE_FORMAT:
+		case NODE_DRIVE_UNFORMAT:
 		case NODE_DRIVE_CHECK:
 		case NODE_DRIVE_ROLLBACK:
 		case NODE_DRIVE_POINTS:
@@ -2556,7 +2613,7 @@ static int check_into_drive(const struct changer_tape *tape, const struct change
 static void text_drive_actions(struct text *t, const struct changer_drive *d, const struct drive *rec,
 							   const struct changer_inventory *inv)
 {
-	const char *names[6];
+	const char *names[7];
 	bool volume = d->full && d->barcode[0];
 
 	names[0] = job_possible(d->serial, JOB_USE, NULL) ? "use" : NULL;
@@ -2568,13 +2625,14 @@ static void text_drive_actions(struct text *t, const struct changer_drive *d, co
 	names[3] = volume && job_possible(d->serial, JOB_FORMAT, d->barcode) ? "format" : NULL;
 	names[4] = volume && job_possible(d->serial, JOB_CHECK, d->barcode) ? "check" : NULL;
 	names[5] = volume && job_possible(d->serial, JOB_ROLLBACK, d->barcode) ? "rollback" : NULL;
-	json_names(t, "actions", names, 6);
+	names[6] = volume && job_possible(d->serial, JOB_UNFORMAT, d->barcode) ? "unformat" : NULL;
+	json_names(t, "actions", names, 7);
 }
 
 static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 							  const struct changer_inventory *inv, const struct ltfs_condition *cond)
 {
-	const char *names[10] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+	const char *names[11] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 	bool read_error = cond->media_observed.tv_sec && cond->read_errors;
 	int can_move = library_can_move(inv);
 	bool excluded = tape_is_excluded(tape), by_drive = false, busy;
@@ -2611,6 +2669,8 @@ static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 				names[8] = "check";
 			if (! read_error && job_possible(d->serial, JOB_ROLLBACK, tape->barcode))
 				names[9] = "rollback";
+			if (! read_error && job_possible(d->serial, JOB_UNFORMAT, tape->barcode))
+				names[10] = "unformat";
 		}
 	}
 	/* Taken back into use: what a request left out, and what the barcode alone did */
@@ -2626,7 +2686,7 @@ static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 	if (! excluded && ! busy && tape->where != CHANGER_ELEMENT_DATA_TRANSFER &&
 		tape->state != CHANGER_TAPE_DUPLICATE)
 		names[5] = "exclude";
-	json_names(t, "actions", names, 10);
+	json_names(t, "actions", names, 11);
 }
 
 static void text_library(struct text *t, const struct changer_inventory *inv)
@@ -3241,6 +3301,7 @@ static int library_readdir(const char *path, void *buf, fuse_fill_dir_t filler, 
 		case NODE_DRIVE_DIR:
 			filler(buf, STATUS, NULL, 0);
 			filler(buf, FORMAT, NULL, 0);
+			filler(buf, UNFORMAT, NULL, 0);
 			filler(buf, CHECK, NULL, 0);
 			filler(buf, ROLLBACK, NULL, 0);
 			filler(buf, POINTS, NULL, 0);
@@ -3493,7 +3554,7 @@ static const char *request_string(const char *p, char *out, size_t size)
  * A member that is not known is an error: nothing is formatted on a guess.
  * @return 0 or -EINVAL
  */
-static int format_parse(const char *p, char *tape, size_t tape_size, struct format_opts *o)
+static int format_parse(const char *p, bool unformat, char *tape, size_t tape_size, struct format_opts *o)
 {
 	char key[32], word[16];
 	bool flag, *target;
@@ -3516,6 +3577,17 @@ static int format_parse(const char *p, char *tape, size_t tape_size, struct form
 
 		if (! strcmp(key, "tape")) {
 			p = request_string(p, tape, tape_size);
+		} else if (unformat) {
+			/* Nothing is made, so nothing but how the old volume goes */
+			target = ! strcmp(key, "long_wipe") ? &o->long_wipe
+				: ! strcmp(key, "destructive") ? &o->destructive : NULL;
+			if (! target)
+				return -EINVAL;
+			flag = ! strncmp(p, "true", 4);
+			if (! flag && strncmp(p, "false", 5))
+				return -EINVAL;
+			*target = flag;
+			p += flag ? 4 : 5;
 		} else if (! strcmp(key, "volume_name")) {
 			p = request_string(p, o->volume_name, sizeof(o->volume_name));
 		} else if (! strcmp(key, "rules")) {
@@ -3534,7 +3606,8 @@ static int format_parse(const char *p, char *tape, size_t tape_size, struct form
 		} else {
 			target = ! strcmp(key, "force") ? &o->force
 				: ! strcmp(key, "no_compression") ? &o->no_compression
-				: ! strcmp(key, "keep_capacity") ? &o->keep_capacity : NULL;
+				: ! strcmp(key, "keep_capacity") ? &o->keep_capacity
+				: ! strcmp(key, "destructive") ? &o->destructive : NULL;
 			if (! target)
 				return -EINVAL;
 			flag = ! strncmp(p, "true", 4);
@@ -3696,14 +3769,14 @@ static int check_request(const char *serial, bool rollback, const char *text)
  * The write returns when the request is accepted; the texts of the drive and of the
  * cartridge tell how the format went.
  */
-static int format_request(const char *serial, const char *text)
+static int format_request(const char *serial, bool unformat, const char *text)
 {
 	char barcode[CHANGER_VOLTAG_MAX + 1];
 	struct format_opts opts;
 	struct drive *d;
 	int ret;
 
-	ret = format_parse(text, barcode, sizeof(barcode), &opts);
+	ret = format_parse(text, unformat, barcode, sizeof(barcode), &opts);
 	if (ret < 0)
 		return ret;
 
@@ -3719,7 +3792,7 @@ static int format_request(const char *serial, const char *text)
 		d->format = opts;
 	pthread_mutex_unlock(&lib.lock);
 	if (ret == 0)
-		ret = job_start(serial, JOB_FORMAT, barcode);
+		ret = job_start(serial, unformat ? JOB_UNFORMAT : JOB_FORMAT, barcode);
 	pthread_mutex_unlock(&request_lock);
 	return ret;
 }
@@ -3740,8 +3813,8 @@ static int library_write(const char *path, const char *buf, size_t size, off_t o
 		return -EINVAL;
 	memcpy(text, buf, size);
 	text[size] = '\0';
-	if (t->node == NODE_DRIVE_FORMAT)
-		ret = format_request(t->buf, text);
+	if (t->node == NODE_DRIVE_FORMAT || t->node == NODE_DRIVE_UNFORMAT)
+		ret = format_request(t->buf, t->node == NODE_DRIVE_UNFORMAT, text);
 	else
 		ret = check_request(t->buf, t->node == NODE_DRIVE_ROLLBACK, text);
 	return ret < 0 ? ret : (int) size;
