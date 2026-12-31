@@ -117,6 +117,8 @@ The medium changer plugin (default: the default changer plugin of the configurat
 **-o tapelib_data_dir=** *dir*  
 Where the mount keeps what it knows of the library, under *dir*/\[serial of the library\]: the state of each cartridge with its read errors, the last error of each drive, and the drives and cartridges that a request took out of use (default: /var/lib/altfs/tapelib)
 
+The copies of the indexes of the volumes (see **-o index_cache_dir**) are kept next to it, in *dir*/\[serial of the library\]/cache, unless **-o index_cache_dir** names another directory or **-o capture_index** is given. The mount of a tape library keeps these copies without being asked.
+
 ## FUSE OPTIONS (MOUNT OPTIONS)
 
 **-o umask=** *M*  

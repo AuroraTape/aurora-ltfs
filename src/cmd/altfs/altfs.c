@@ -1059,6 +1059,12 @@ int main(int argc, char **argv)
 		ltfsmsg(AFS0187E, priv->devname ? priv->devname : "");
 		return 1;
 	}
+	if (is_library && priv->index_cache_dir && priv->capture_dir) {
+		/* As for a single drive, where the mount of the volume says so: here no volume is
+		 * mounted before a request, which would be the first to fail */
+		ltfsmsg(AFS0162E);
+		return 1;
+	}
 
 	/* Make sure we have a device name */
 	if (! priv->devname && ! priv->index_only) {

@@ -308,5 +308,7 @@ root:table {
 		AFS0209I:string { "Listing the indexes that the volume of cartridge %s in drive %s can go back to" }
 		AFS0210I:string { "The list of cartridge %s in drive %s ended: %u indexes" }
 		AFS0211E:string { "Cannot list the indexes of the volume of cartridge %s in drive %s (%d)" }
+		AFS0212I:string { "The indexes of the volumes of the library are cached in '%s'" }
+		AFS0213W:string { "Cannot make the directory '%s' for the index cache (%d): the volumes are mounted without it" }
 	}
 }

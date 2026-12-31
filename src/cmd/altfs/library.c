@@ -343,6 +343,7 @@ static struct {
 	struct tape_rec *tapes[TAPE_BUCKETS];  /* under lock, by barcode */
 	struct tape_out *tapes_out;   /* under lock */
 	char *state_dir;              /* what is known of this library and must not be lost */
+	char *cache_dir;              /* the index cache of its volumes, when no option named one */
 	unsigned jobs;                /* operations that run now, under lock */
 	unsigned job_changes;         /* counts the starts and the ends of operations, under lock */
 	pthread_cond_t job_cond;      /* an operation ended */
@@ -4178,6 +4179,28 @@ static int state_dir_make(const char *serial)
 		ltfsmsg(AFS0191E, lib.state_dir, errno);
 		return -1;
 	}
+
+	/*
+	 * The volumes of a library are mounted again and again: the copies of their indexes
+	 * go to the cache directory unless an option names another place, or asks for the
+	 * capture of the indexes, which does not go with the cache. The mount runs without
+	 * the cache when the directory cannot be made.
+	 */
+	if (lib.priv->index_cache_dir || lib.priv->capture_dir)
+		return 0;
+	if (asprintf(&lib.cache_dir, "%s/%s/cache", base, name) < 0) {
+		lib.cache_dir = NULL;
+		return 0;
+	}
+	errno = 0;
+	if (mkdir_p(lib.cache_dir, S_IRWXU | S_IRGRP | S_IXGRP) != 0 || access(lib.cache_dir, W_OK | X_OK) < 0) {
+		ltfsmsg(AFS0213W, lib.cache_dir, errno);
+		free(lib.cache_dir);
+		lib.cache_dir = NULL;
+		return 0;
+	}
+	lib.priv->index_cache_dir = lib.cache_dir;
+	ltfsmsg(AFS0212I, lib.cache_dir);
 	return 0;
 }
 
@@ -4394,6 +4417,11 @@ out_close:
 	free(fsname);
 	free(lib.state_dir);
 	lib.state_dir = NULL;
+	if (lib.cache_dir) {
+		priv->index_cache_dir = NULL;
+		free(lib.cache_dir);
+		lib.cache_dir = NULL;
+	}
 	changer_close(lib.ch);
 	lib.ch = NULL;
 out_messages:

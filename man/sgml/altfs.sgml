@@ -326,6 +326,13 @@
               cartridge with its read errors, the last error of each drive, and the drives and
               cartridges that a request took out of use (default: /var/lib/altfs/tapelib)
             </para>
+            <para>
+              The copies of the indexes of the volumes (see <option>-o index_cache_dir</option>)
+              are kept next to it, in <replaceable>dir</replaceable>/[serial of the
+              library]/cache, unless <option>-o index_cache_dir</option> names another directory
+              or <option>-o capture_index</option> is given. The mount of a tape library keeps
+              these copies without being asked.
+            </para>
           </listitem>
         </varlistentry>
       </variablelist>

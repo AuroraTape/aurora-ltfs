@@ -1653,6 +1653,63 @@ def test_drive_file_without_a_product_is_a_drive_of_the_default_product(library)
     _mounted(m, "AAA001L5")
 
 
+def _user_xattrs(path):
+    probe = path / "probe"
+    probe.write_text("")
+    try:
+        os.setxattr(probe, "user.altfs.probe", b"1")
+    except OSError:
+        return False
+    finally:
+        probe.unlink()
+    return True
+
+
+def test_indexes_of_the_volumes_are_cached_by_default(library, tmp_path):
+    """Without an option the copies of the indexes go to cache/ next to state/, and the next
+    mount of a volume that was not written since reads its index from there."""
+    if not _user_xattrs(tmp_path):
+        pytest.skip("the file system of the test directory has no user extended attributes")
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5"})
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+    copy = m.data / "FLIB0001" / "cache" / "AAA001.index.xml"
+    _formatted(m, "AAA001L5")
+    os.rename(tapes / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+    (m.mnt / "AAA001L5" / "a").write_text("a")
+    os.rename(drive / "AAA001L5", drive / "unmount")
+    assert _done(tapes / "AAA001L5", "unmount")["last_result"] == 0
+    assert copy.is_file() and "user.altfs.vcr" in os.listxattr(copy)
+
+    # The name in the copy alone is changed: the mount that shows it did not read the tape
+    text = copy.read_text()
+    assert text.count("<name>a</name>") == 1
+    with open(copy, "r+") as f:
+        f.write(text.replace("<name>a</name>", "<name>z</name>"))
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+    assert os.listdir(m.mnt / "AAA001L5") == ["z"]
+
+
+def test_index_cache_dir_and_capture_index_are_refused_together_at_the_start(tmp_path):
+    m = Mount(tmp_path)
+    r = m.mount(f"index_cache_dir={tmp_path / 'mine'}", f"capture_index={tmp_path / 'captured'}")
+    assert r.returncode != 0 and "AFS0162E" in r.stderr and not os.path.ismount(m.mnt)
+
+
+def test_no_default_index_cache_with_a_place_of_its_own_or_a_capture(library, tmp_path):
+    for opt in (f"index_cache_dir={tmp_path / 'mine'}", f"capture_index={tmp_path / 'captured'}"):
+        m = library(opts=VOLUMES + (opt,), cartridges={S0: "AAA001L5"})
+        _formatted(m, "AAA001L5")
+        os.rename(m.mnt / "tapes" / "AAA001L5", m.mnt / "drives" / "DRV001" / "mount")
+        _mounted(m, "AAA001L5")
+        assert not (m.data / "FLIB0001" / "cache").exists(), opt
+        m.umount()
+        shutil.rmtree(m.lib.dir.parent / "lib")
+        shutil.rmtree(m.data)
+        m.mnt.rmdir()
+
+
 def test_altfsctl_show_prints_the_texts_as_tables(library):
     """altfsctl show reads the keys the mount writes."""
     altfsctl = shutil.which("altfsctl")

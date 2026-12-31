@@ -39,10 +39,17 @@ apart by itself.
 | `-o drives=<serial>[:<serial>...]` | The drives of the library that the mount opens at its start. A drive that is not named starts under `excluded/drives/` and can be taken into use later |
 | `-o changer_backend=<name>` | The changer plugin. Without it, the default of `altfs.conf` is used |
 | `-o tapelib_data_dir=<dir>` | Where the mount keeps what it knows of the library. The default is `/var/lib/altfs/tapelib` |
-| `-o index_cache_dir=<dir>` | Keeps a copy of the latest index of each volume, as for a single drive |
+| `-o index_cache_dir=<dir>` | Another place for the copies of the indexes. See below |
 
 The other mount options, such as `-o sync_type` and `-o gid`, apply to every
 volume of the library.
+
+A library mount keeps a copy of the latest index of each volume on disk, in
+`<tapelib_data_dir>/<library serial>/cache`, and mounts a volume from the copy
+when the cartridge was not written since. `-o index_cache_dir` moves the
+copies, and with `-o capture_index` none are kept. The directory needs a file
+system with user extended attributes; without them every mount reads the index
+from the tape.
 
 The changer plugins are `sg` for a library attached to a Linux host, which
 has not been verified on hardware yet, and `file`, which emulates a library on
@@ -320,6 +327,7 @@ unit allows 11 minutes for that.
 | `<tapelib_data_dir>/<library serial>/state/<BARCODE>.cond` | What is known of a cartridge, including its read errors |
 | `<tapelib_data_dir>/<library serial>/state/<serial>.drive` | The last error of a drive |
 | `<tapelib_data_dir>/<library serial>/state/decisions.jsonl` | The drives and cartridges taken out of use or into use by a request |
+| `<tapelib_data_dir>/<library serial>/cache/` | The copies of the indexes. They can be deleted: the next mount reads the tape |
 
 Do not delete the `state` directory to clean up: the read errors and the
 decisions are not written anywhere else.

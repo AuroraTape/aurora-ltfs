@@ -186,6 +186,12 @@ Where the mount keeps what it knows of the library, under
 \fIdir\fR/[serial of the library]: the state of each
 cartridge with its read errors, the last error of each drive, and the drives and
 cartridges that a request took out of use (default: /var/lib/altfs/tapelib)
+
+The copies of the indexes of the volumes (see \fB-o index_cache_dir\fR)
+are kept next to it, in \fIdir\fR/[serial of the
+library]/cache, unless \fB-o index_cache_dir\fR names another directory
+or \fB-o capture_index\fR is given. The mount of a tape library keeps
+these copies without being asked.
 .SH "FUSE OPTIONS (MOUNT OPTIONS)"
 .TP
 \fB-o umask=\fIM\fB\fR
