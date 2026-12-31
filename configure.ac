@@ -99,6 +99,21 @@ AC_ARG_ENABLE([message-checker],
 AC_MSG_RESULT([$use_msg_check])
 
 dnl
+dnl Handle --enable-test-hooks (default:no)
+dnl
+AC_MSG_CHECKING([whether to compile in test hooks])
+AC_ARG_ENABLE([test-hooks],
+    [AS_HELP_STRING([--enable-test-hooks],[compile in test hooks such as fault injection (not for production builds)])],
+    [use_test_hooks=$enableval],
+    [use_test_hooks=no]
+)
+AC_MSG_RESULT([$use_test_hooks])
+if test "x${use_test_hooks}" = "xyes"
+then
+    AC_DEFINE([ENABLE_TEST_HOOKS], [1], [Define to 1 to compile in test hooks])
+fi
+
+dnl
 dnl Check for warning treatment
 dnl
 AC_MSG_CHECKING([enable warnings as errors])

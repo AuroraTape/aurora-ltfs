@@ -60,7 +60,38 @@ struct iosched_priv {
 	struct libltfs_plugin *plugin; /**< Reference to the plugin */
 	struct iosched_ops *ops;       /**< I/O scheduler operations */
 	void *backend_handle;          /**< Backend private data */
+#ifdef ENABLE_TEST_HOOKS
+	int truncate_fault;            /**< Error returned by iosched_truncate() when negative (test hook) */
+#endif
 };
+
+#ifdef ENABLE_TEST_HOOKS
+#define TEST_TRUNCATE_FAULT_ENV "ALTFS_TEST_IOSCHED_TRUNCATE_ERROR"
+
+/**
+ * Read the truncate fault-injection hook from the environment once at mount.
+ * The accepted form is a negative decimal integer that fits in int, e.g. "-5".
+ */
+static void iosched_init_test_hooks(struct iosched_priv *priv)
+{
+	const char *value = getenv(TEST_TRUNCATE_FAULT_ENV);
+	char *end;
+	long fault;
+
+	if (! value)
+		return;
+
+	errno = 0;
+	fault = strtol(value, &end, 10);
+	if (errno == 0 && end != value && *end == '\0' &&
+	    fault < 0 && fault >= INT_MIN) {
+		priv->truncate_fault = (int)fault;
+		ltfsmsg(ALP0132W, priv->truncate_fault);
+	} else {
+		ltfsmsg(ALP0133W, value);
+	}
+}
+#endif
 
 /**
  * Initialize the I/O scheduler.
@@ -100,6 +131,10 @@ int iosched_init(struct libltfs_plugin *plugin, struct ltfs_volume *vol)
 		free(priv);
 		return -1;
 	}
+
+#ifdef ENABLE_TEST_HOOKS
+	iosched_init_test_hooks(priv);
+#endif
 
 	vol->iosched_handle = priv;
 	return 0;
@@ -268,7 +303,6 @@ int iosched_flush(struct dentry *d, bool closeflag, struct ltfs_volume *vol)
 int iosched_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
 {
 	int ret;
-	const char *fault;
 	struct iosched_priv *priv = (struct iosched_priv *) vol ? vol->iosched_handle : NULL;
 
 	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
@@ -276,17 +310,15 @@ int iosched_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
 	CHECK_ARG_NULL(priv->ops, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(priv->ops->truncate, -LTFS_NULL_ARG);
 
+#ifdef ENABLE_TEST_HOOKS
 	/*
 	 * Fault injection for the test suite: a negative value makes truncate fail
 	 * with that error before the scheduler is called, without affecting the
-	 * rest of the volume.
+	 * rest of the volume. The value is read once in iosched_init().
 	 */
-	fault = getenv("ALTFS_TEST_IOSCHED_TRUNCATE_ERROR");
-	if (fault) {
-		ret = atoi(fault);
-		if (ret < 0)
-			return ret;
-	}
+	if (priv->truncate_fault < 0)
+		return priv->truncate_fault;
+#endif
 
 	ret = priv->ops->truncate(d, length, priv->backend_handle);
 	return ret;

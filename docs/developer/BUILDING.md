@@ -122,6 +122,8 @@ the ones used most:
   (default under `PREFIX/lib`). The packages use the system directories.
 - `--enable-debug`: debug build with extra debugging output.
 - `--enable-warning-as-error`: what the CI builds with on Linux.
+- `--enable-test-hooks`: compile in the fault-injection hooks the test suite
+  can use (not for production builds); see [Writing tests](TESTING.md).
 - `--enable-xml-null-encoding-as-utf8`: needed on Rocky Linux 10 and RHEL 10.
   Their libxml2 2.12.5 does not report the encoding of a document where the
   label and index parsers check it, and without the option every index is
