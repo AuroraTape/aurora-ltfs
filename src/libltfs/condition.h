@@ -93,8 +93,21 @@ struct ltfs_condition {
 	struct ltfs_timespec last_read_error;
 };
 
+/**
+ * The record of a drive: what went wrong in it, whatever cartridge it held. It is a file of
+ * its own, written by the process that holds the drive, so that an error that happens while
+ * a volume is served reaches whoever shows the drive.
+ */
+struct ltfs_drive_condition {
+	int      error;             /**< Error code of the last operation that failed because of the drive itself */
+	struct ltfs_timespec error_time;
+	unsigned read_errors;       /**< Reads in this drive that ended with a medium error */
+	struct ltfs_timespec last_read_error;
+};
+
 /* For the holder of the drive */
 int  ltfs_set_condition_file(const char *path, struct ltfs_volume *vol);
+int  ltfs_set_drive_condition_file(const char *path, struct ltfs_volume *vol);
 
 /* For the reader of a record */
 int  ltfs_condition_read(const char *path, struct ltfs_condition *cond);
@@ -102,6 +115,9 @@ const char *ltfs_condition_lock_name(int lock);
 const char *ltfs_condition_space_name(enum condition_space space);
 const char *ltfs_condition_write_protect_name(unsigned write_protect);
 int  ltfs_condition_print(char *buf, size_t size, const struct ltfs_condition *cond);
+bool ltfs_condition_is_device_error(int code);
+int  ltfs_drive_condition_read(const char *path, struct ltfs_drive_condition *cond);
+int  ltfs_drive_condition_write(const char *path, const struct ltfs_drive_condition *cond);
 
 /* Called by libaltfs where the values change */
 void condition_loaded(struct ltfs_volume *vol);
@@ -110,5 +126,6 @@ void condition_unmounted(int ret, struct ltfs_volume *vol);
 void condition_index_result(int ret, struct ltfs_volume *vol);
 void condition_space_check(struct ltfs_volume *vol);
 void condition_read_error(struct ltfs_volume *vol);
+void condition_device_error(int ret, struct ltfs_volume *vol);
 
 #endif /* __condition_h__ */

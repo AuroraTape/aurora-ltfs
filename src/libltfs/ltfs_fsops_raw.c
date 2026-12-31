@@ -238,6 +238,7 @@ out_unlock:
 		vol->reval = -LTFS_REVAL_FAILED;
 	else
 		condition_space_check(vol); /* the write may have reached an early warning */
+	condition_device_error(ret, vol);
 	tape_device_unlock(vol->device);
 	return ret;
 }
@@ -700,6 +701,8 @@ start:
 						 * record; a hardware error is of the drive */
 						if (IS_READ_PERM(-ret))
 							condition_read_error(vol);
+						else
+							condition_device_error(ret, vol);
 						goto out_unlock;
 					} else if ((size_t) nread < blockbytes) {
 						ltfsmsg(ALB0052E, (unsigned int)blockbytes, (unsigned int)nread);

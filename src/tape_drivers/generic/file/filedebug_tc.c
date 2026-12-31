@@ -642,6 +642,8 @@ static inline bool _exceeds_max_transfer(const struct filedebug_data *state, siz
 	return state->conf.max_transfer_bytes && count > state->conf.max_transfer_bytes;
 }
 
+static bool _drive_says(struct filedebug_data *state, const char *what, char *value, size_t size);
+
 int filedebug_read(void *device, char *buf, size_t count, struct tc_position *pos,
 	const bool unusual_size)
 {
@@ -651,6 +653,7 @@ int filedebug_read(void *device, char *buf, size_t count, struct tc_position *po
 	int ret;
 	ssize_t bytes_read;
 	int fd;
+	char says[8];
 
 	ltfsmsg(ATF0006D, (unsigned int)count, state->current_position.partition,
 		(unsigned long long)state->current_position.block,
@@ -669,6 +672,11 @@ int filedebug_read(void *device, char *buf, size_t count, struct tc_position *po
 		ret = -EDEV_MEDIUM_FORMAT_ERROR;
 		return ret;
 	}
+
+	/* ".<drive file>.readerror": every read fails, with the sense key that the file names:
+	 * 3 is of the medium, 4 of the drive */
+	if (_drive_says(state, "readerror", says, sizeof(says)))
+		return says[0] == '3' ? -EDEV_READ_PERM : -EDEV_HARDWARE_ERROR;
 
 	if (state->force_readperm) {
 		state->read_counter++;
@@ -1472,8 +1480,6 @@ static inline int _sanitize_tape(struct filedebug_data *state)
 }
 
 #define BARCODE_SIZE (36)
-
-static bool _drive_says(struct filedebug_data *state, const char *what, char *value, size_t size);
 
 int filedebug_load(void *device, struct tc_position *pos)
 {

@@ -200,7 +200,8 @@ def test_text_is_one_json_object_on_a_line_with_its_layers(library):
                      "changer": {"address": D1, "full": True, "tape": "AAA002L5", "accessible": True,
                                  "exception": None},
                      "device": {"observed": observed, "tape_alert": "0000000000000000",
-                                "cleaning_requested": False, "error": None, "error_time": None}}
+                                "cleaning_requested": False, "error": None, "error_time": None,
+                                "read_errors": 0, "last_read_error": None}}
     assert observed.endswith("Z")
 
     text = (m.mnt / "tape-library" / "status").read_text()
@@ -1072,6 +1073,75 @@ def test_drive_without_a_cleaning_cartridge_in_the_library_needs_cleaning(librar
     os.rename(tapes / "AAA001L5", drive / "AAA001L5")
     _done(tapes / "AAA001L5", "move")
     assert read_objects(drive / "status")[0]["device"]["cleaning_requested"] is False
+
+
+def test_error_of_the_drive_under_a_mounted_volume_reaches_the_drive(library, tmp_path):
+    cache = tmp_path / "cache"
+    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    _formatted(m, "AAA001L5")
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+    record = cache / "DRV001.drive"
+
+    def mount():
+        os.rename(tapes / "AAA001L5", drive / "mount")
+        assert _done(tapes / "AAA001L5", "mount")["last_result"] == 0
+
+    def unmount():
+        os.rename(drive / "AAA001L5", drive / "unmount")
+        assert _done(tapes / "AAA001L5", "unmount")["last_result"] == 0
+
+    # Data that is on the tape and in no cache of the volume
+    mount()
+    (m.mnt / "AAA001L5" / "f").write_bytes(b"x" * 600000)
+    unmount()
+    mount()
+    assert not record.exists()
+
+    # Sense key 3 is of the cartridge; the drive counts it and stays as it is. One read of
+    # the file can be more than one read of the tape.
+    _drive_says(m, 0, "readerror", "3")
+    with pytest.raises(OSError):
+        (m.mnt / "AAA001L5" / "f").read_bytes()
+    d = read_objects(drive / "status")[0]
+    assert (d["status"], d["device"]["error"]) == ("AVAILABLE", None)
+    count = d["device"]["read_errors"]
+    assert count >= 1 and d["device"]["last_read_error"]
+    assert read(tapes / "AAA001L5")[0]["media"]["read_errors"] == count
+
+    # Sense key 4 is of the drive: it is known while the volume is still served
+    _drive_says(m, 0, "readerror", "4")
+    with pytest.raises(OSError):
+        (m.mnt / "AAA001L5" / "f").read_bytes()
+    d = read_objects(drive / "status")[0]
+    assert (d["status"], d["severity"]) == ("DEVICE_ERROR", "ERROR")
+    assert d["device"]["error"] == 20400 and d["device"]["error_time"]
+    assert d["device"]["read_errors"] == count
+    assert read(tapes / "AAA001L5")[0]["media"]["read_errors"] == count
+    assert json.loads(record.read_text())["device"]["error"] == 20400
+    _drive_says(m, 0, "readerror", None)
+
+    # The volume goes on until it is unmounted; the cartridge goes back, and nothing comes in
+    unmount()
+    assert _status(drive / "status") == ("DEVICE_ERROR", "ERROR")
+    assert read(tapes / "AAA001L5")[0]["actions"] == ["return"]
+    with pytest.raises(OSError) as e:
+        os.rename(drive / "AAA001L5", drive / "mount")
+    assert e.value.errno == errno.EIO
+    os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+    assert _done(tapes / "AAA001L5", "return")["last_result"] == 0
+    with pytest.raises(OSError) as e:
+        os.rename(tapes / "AAA002L5", drive / "AAA002L5")
+    assert e.value.errno == errno.EIO
+
+    # Opened again by a request: the record of the drive begins anew
+    os.rename(drive, m.mnt / "excluded" / "drives" / "DRV001")
+    assert _wait(lambda: (m.mnt / "excluded" / "drives" / "DRV001").is_file())
+    assert not record.exists()
+    os.rename(m.mnt / "excluded" / "drives" / "DRV001", drive)
+    assert _wait(lambda: drive.is_dir())
+    assert _status(drive / "status") == ("AVAILABLE", "OK")
+    d = read_objects(drive / "status")[0]["device"]
+    assert (d["error"], d["read_errors"], d["last_read_error"]) == (None, 0, None)
 
 
 def test_drive_with_an_error_of_its_own_takes_no_cartridge_until_it_is_opened_again(library):

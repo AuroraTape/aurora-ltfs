@@ -440,6 +440,8 @@ void _ltfs_volume_free(bool force, struct ltfs_volume **volume)
 			free((*volume)->index_cache_dir);
 		free((*volume)->condition_path);
 		free((*volume)->condition);
+		free((*volume)->drive_condition_path);
+		free((*volume)->drive_condition);
 		destroy_mrsw(&(*volume)->lock);
 		ltfs_thread_mutex_destroy(&(*volume)->reval_lock);
 		ltfs_thread_cond_destroy(&(*volume)->reval_cond);

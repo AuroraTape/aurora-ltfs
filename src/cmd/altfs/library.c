@@ -233,16 +233,12 @@ struct drive {
 	uint64_t dev_alert;       /* TapeAlert flags, flag 1 in the lowest bit */
 	int dev_error;            /* device error code of an operation, until the drive is opened again */
 	struct ltfs_timespec dev_error_time;
+	unsigned dev_read_errors; /* reads in it that ended with a medium error */
+	struct ltfs_timespec dev_last_read_error;
 };
 
 /* TapeAlert flags 20 (clean now) and 21 (clean periodic): the drive asks for cleaning */
 #define ALERT_CLEAN  ((1ULL << 19) | (1ULL << 20))
-
-/* An error of the drive itself: sense key 4, or a drive that does not answer */
-static bool is_device_error(int code)
-{
-	return IS_HARDWARE_ERROR(code) || code == EDEV_TIMEOUT || code == EDEV_CONNECTION_LOST;
-}
 
 
 /*
@@ -284,6 +280,9 @@ static struct {
 };
 
 static void drive_observe(struct drive *d, int result);
+static void drives_records_read(void);
+static void drive_record_read(const char *serial);
+static bool drive_condition_path(const char *serial, char *path, size_t size);
 static void records_sweep(void);
 static int library_refresh(void);
 
@@ -613,6 +612,8 @@ static int tape_load(struct drive *d)
 	if (recorded) {
 		mkdir_p(lib.priv->index_cache_dir, S_IRWXU | S_IRGRP | S_IXGRP);
 		ltfs_set_condition_file(record, d->vol);
+		if (drive_condition_path(d->serial, record, sizeof(record)))
+			ltfs_set_drive_condition_file(record, d->vol);
 	}
 	ret = ltfs_load_tape(d->vol);
 	if (recorded) {
@@ -797,6 +798,8 @@ static void *child_main(void *arg)
 
 	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
 		;
+	/* The last word of the process on the drive */
+	drive_record_read(d->serial);
 
 	pthread_mutex_lock(&lib.lock);
 	d->child = 0;
@@ -843,10 +846,71 @@ static bool condition_path(const char *barcode, char *path, size_t size)
 	return (size_t) snprintf(path, size, "%s/%s.cond", lib.priv->index_cache_dir, barcode) < size;
 }
 
+/*
+ * The file of the record of a drive, in the directory of the records of the cartridges; the
+ * suffix keeps the two kinds apart.
+ */
+static bool drive_condition_path(const char *serial, char *path, size_t size)
+{
+	if (! lib.priv->index_cache_dir || ! serial[0])
+		return false;
+	return (size_t) snprintf(path, size, "%s/%s.drive", lib.priv->index_cache_dir, serial) < size;
+}
+
+/*
+ * Take over what the record of a drive says. The process that serves a volume writes it
+ * when the drive fails under it; this process reads it where it shows or checks the drive.
+ */
+static void drive_record_read(const char *serial)
+{
+	struct ltfs_drive_condition cond;
+	char path[PATH_MAX];
+	struct drive *d;
+
+	if (! drive_condition_path(serial, path, sizeof(path)) || ltfs_drive_condition_read(path, &cond) < 0)
+		return;
+	pthread_mutex_lock(&lib.lock);
+	d = drive_record(serial, false);
+	if (d) {
+		d->dev_error = cond.error;
+		d->dev_error_time = cond.error_time;
+		d->dev_read_errors = cond.read_errors;
+		d->dev_last_read_error = cond.last_read_error;
+	}
+	pthread_mutex_unlock(&lib.lock);
+}
+
+/* The same for every drive whose volume another process serves: only there does the
+ * record change without this process */
+static void drives_records_read(void)
+{
+	char (*serials)[sizeof(((struct drive *) NULL)->serial)] = NULL;
+	size_t n = 0, i;
+	struct drive *d;
+
+	if (! lib.priv->index_cache_dir)
+		return;
+	pthread_mutex_lock(&lib.lock);
+	for (d = lib.drives; d; d = d->next)
+		if (d->child)
+			n++;
+	if (n)
+		serials = calloc(n, sizeof(*serials));
+	for (d = lib.drives, i = 0; serials && d && i < n; d = d->next)
+		if (d->child)
+			strcpy(serials[i++], d->serial);
+	pthread_mutex_unlock(&lib.lock);
+
+	for (i = 0; serials && i < n; i++)
+		drive_record_read(serials[i]);
+	free(serials);
+}
+
 static void parent_forget_volume(struct ltfs_volume *vol)
 {
-	/* The record is written by the process that serves the volume from here on */
+	/* The records are written by the process that serves the volume from here on */
 	ltfs_set_condition_file(NULL, vol);
+	ltfs_set_drive_condition_file(NULL, vol);
 	if (kmi_initialized(vol))
 		kmi_destroy(vol);
 	if (vol->index)
@@ -1095,6 +1159,10 @@ static int tape_mount(struct drive *d)
 		}
 		mkdir_p(lib.priv->index_cache_dir, S_IRWXU | S_IRGRP | S_IXGRP);
 		ltfs_set_condition_file(record, d->vol);
+		/* What goes wrong in the drive while the volume is served reaches this process
+		 * through the record of the drive */
+		if (drive_condition_path(d->serial, record, sizeof(record)))
+			ltfs_set_drive_condition_file(record, d->vol);
 	}
 	d->vpriv.read_only = read_only;
 	/* The volume structure of the drive serves one cartridge after another */
@@ -1243,10 +1311,16 @@ static void job_done(struct drive *d, int ret)
  */
 static void drive_observe(struct drive *d, int result)
 {
+	struct ltfs_drive_condition cond;
 	struct ltfs_volume *vol;
+	char path[PATH_MAX];
 	uint64_t alert = 0;
 	enum job job;
-	bool ask, known;
+	bool ask, known, recorded, changed = false;
+
+	/* What the operation, or the volume that it ended, left in the record of the drive */
+	recorded = drive_condition_path(d->serial, path, sizeof(path));
+	drive_record_read(d->serial);
 
 	pthread_mutex_lock(&lib.lock);
 	job = d->job;
@@ -1265,15 +1339,31 @@ static void drive_observe(struct drive *d, int result)
 		/* Opened again, or given up: the place where somebody decides that it is well */
 		d->dev_error = 0;
 		memset(&d->dev_error_time, 0, sizeof(d->dev_error_time));
+		d->dev_read_errors = 0;
+		memset(&d->dev_last_read_error, 0, sizeof(d->dev_last_read_error));
 		if (job == JOB_EXCLUDE || result < 0) {
 			d->dev_alert = 0;
 			memset(&d->dev_observed, 0, sizeof(d->dev_observed));
 		}
-	} else if (result < 0 && is_device_error(-result)) {
+		if (recorded)
+			unlink(path);
+	} else if (result < 0 && ltfs_condition_is_device_error(-result)) {
 		d->dev_error = -result;
 		get_current_timespec(&d->dev_error_time);
+		changed = true;
 	}
+	cond.error = d->dev_error;
+	cond.error_time = d->dev_error_time;
+	cond.read_errors = d->dev_read_errors;
+	cond.last_read_error = d->dev_last_read_error;
 	pthread_mutex_unlock(&lib.lock);
+
+	/* Kept for the next life of the mount: the error stays until the drive is opened
+	 * again by a request, not by a restart */
+	if (changed && recorded) {
+		mkdir_p(lib.priv->index_cache_dir, S_IRWXU | S_IRGRP | S_IXGRP);
+		ltfs_drive_condition_write(path, &cond);
+	}
 }
 
 static void *job_main(void *arg)
@@ -1670,7 +1760,6 @@ static struct overall library_overall(const struct changer_inventory *inv)
 
 /*
  * A drive that was asked for and could not be opened is not EXCLUDED, which is a decision.
- * DEVICE_ERROR and NEED_CLEANING have no source yet: nothing reads the drive for them.
  */
 static bool is_cleaning(const struct changer_tape *tape);
 
@@ -1979,7 +2068,8 @@ static void text_drive(struct text *t, const struct changer_drive *d, const stru
 	json_exception(t, d->exception, d->asc, d->ascq);
 	json_close(t);
 
-	/* What the drive said of itself after the last operation of this process on it */
+	/* What the drive said of itself after the last operation of this process on it, and
+	 * what went wrong in it, here or under the process that served its volume */
 	json_open(t, "device");
 	json_time(t, "observed", &rec.dev_observed);
 	if (rec.dev_observed.tv_sec) {
@@ -1995,6 +2085,8 @@ static void text_drive(struct text *t, const struct changer_drive *d, const stru
 	else
 		json_null(t, "error");
 	json_time(t, "error_time", &rec.dev_error_time);
+	json_int(t, "read_errors", rec.dev_read_errors);
+	json_time(t, "last_read_error", &rec.dev_last_read_error);
 	json_close(t);
 
 	json_close(t);
@@ -2156,6 +2248,7 @@ static int make_text(const struct where *w, struct text *t)
 	if (changer_inventory(lib.ch, &inv) < 0)
 		return -EIO;
 	first_unlabeled = inv.n_tapes - inv.n_unlabeled;
+	drives_records_read();
 
 	switch (w->node) {
 		case NODE_LIBRARY_STATUS:
@@ -2441,6 +2534,7 @@ static int library_rename(const char *from, const char *to)
 		return node_exists(&f) ? -EACCES : -ENOENT;
 	/* An operation: the names are checked against what the changer says now */
 	ret = library_refresh();
+	drives_records_read();
 	if (! node_exists(&f))
 		return -ENOENT;
 

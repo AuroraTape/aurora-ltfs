@@ -60,6 +60,11 @@
 **                  known about the medium, the count of the read errors above all, stays
 **                  when the tape is formatted again.
 **
+**                  A drive has a record of its own, one object "device" in a file of the
+**                  same form: the error of an operation that failed because of the drive
+**                  itself (sense key 4, or a drive that does not answer), and the count of
+**                  the reads in it that ended with a medium error.
+**
 *************************************************************************************
 */
 
@@ -246,15 +251,12 @@ int ltfs_condition_print(char *buf, size_t size, const struct ltfs_condition *co
 	return (int) o.len;
 }
 
-static int condition_write(const char *path, const struct ltfs_condition *cond)
+static int text_write(const char *path, const char *text)
 {
-	char text[2048], *tmp = NULL;
-	int len, ret = 0;
+	char *tmp = NULL;
+	int ret = 0;
 	FILE *f;
 
-	len = ltfs_condition_print(text, sizeof(text), cond);
-	if (len >= (int) sizeof(text))
-		return -LTFS_SMALL_BUFFER;
 	if (asprintf(&tmp, "%s.tmp", path) < 0)
 		return -LTFS_NO_MEMORY;
 
@@ -274,6 +276,40 @@ static int condition_write(const char *path, const struct ltfs_condition *cond)
 	}
 	free(tmp);
 	return ret;
+}
+
+static int condition_write(const char *path, const struct ltfs_condition *cond)
+{
+	char text[2048];
+
+	if (ltfs_condition_print(text, sizeof(text), cond) >= (int) sizeof(text))
+		return -LTFS_SMALL_BUFFER;
+	return text_write(path, text);
+}
+
+/**
+ * Write the record of a drive.
+ * @return 0 on success or a negative value on error
+ */
+int ltfs_drive_condition_write(const char *path, const struct ltfs_drive_condition *cond)
+{
+	struct out o = { .observed = true };
+	char text[512];
+
+	CHECK_ARG_NULL(path, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(cond, -LTFS_NULL_ARG);
+
+	o.buf = text;
+	o.size = sizeof(text);
+	out_add(&o, "\"device\":{");
+	out_num(&o, "error", cond->error != 0, cond->error);
+	out_time(&o, "error_time", &cond->error_time);
+	out_num(&o, "read_errors", true, cond->read_errors);
+	out_time(&o, "last_read_error", &cond->last_read_error);
+	out_add(&o, "}");
+	if (o.len >= sizeof(text))
+		return -LTFS_SMALL_BUFFER;
+	return text_write(path, text);
 }
 
 /*
@@ -431,9 +467,113 @@ int ltfs_condition_read(const char *path, struct ltfs_condition *cond)
 	return 0;
 }
 
+/**
+ * Read the record of a drive.
+ * @param cond on return, the record; an empty one when there is no file
+ * @return 0, -LTFS_NO_DENTRY when there is no file, another negative value for a file that
+ *         cannot be read as a record
+ */
+int ltfs_drive_condition_read(const char *path, struct ltfs_drive_condition *cond)
+{
+	char text[1024];
+	const char *obj;
+	uint64_t n;
+	size_t len;
+	FILE *f;
+
+	CHECK_ARG_NULL(path, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(cond, -LTFS_NULL_ARG);
+
+	memset(cond, 0, sizeof(*cond));
+	f = fopen(path, "r");
+	if (! f)
+		return errno == ENOENT ? -LTFS_NO_DENTRY : -LTFS_CACHE_IO;
+	len = fread(text, 1, sizeof(text) - 1, f);
+	fclose(f);
+	text[len] = '\0';
+
+	if (! get_num(text, "schema", &n) || n != CONDITION_SCHEMA)
+		return -LTFS_UNSUPPORTED;
+	obj = value_of(text, "device");
+	if (! obj || *obj != '{')
+		return -LTFS_UNEXPECTED_VALUE;
+	if (get_num(obj, "error", &n))
+		cond->error = (int) n;
+	get_time(obj, "error_time", &cond->error_time);
+	if (get_num(obj, "read_errors", &n))
+		cond->read_errors = (unsigned) n;
+	get_time(obj, "last_read_error", &cond->last_read_error);
+	return 0;
+}
+
+/**
+ * Is the error one of the drive itself: sense key 4, or a drive that does not answer?
+ * @param code a positive error code
+ */
+bool ltfs_condition_is_device_error(int code)
+{
+	return IS_HARDWARE_ERROR(code) || code == EDEV_TIMEOUT || code == EDEV_CONNECTION_LOST;
+}
+
 /*
  * The holder of the drive
  */
+
+/**
+ * Name the record of the drive of the volume. What the file holds already is taken over.
+ * @param path the file, or NULL to write no record from here on
+ * @param vol LTFS volume
+ * @return 0 on success or a negative value on error
+ */
+int ltfs_set_drive_condition_file(const char *path, struct ltfs_volume *vol)
+{
+	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
+
+	free(vol->drive_condition_path);
+	vol->drive_condition_path = NULL;
+	free(vol->drive_condition);
+	vol->drive_condition = NULL;
+	if (! path)
+		return 0;
+
+	vol->drive_condition_path = strdup(path);
+	vol->drive_condition = calloc(1, sizeof(*vol->drive_condition));
+	if (! vol->drive_condition_path || ! vol->drive_condition) {
+		ltfsmsg(ALC0002E, __FUNCTION__);
+		free(vol->drive_condition_path);
+		vol->drive_condition_path = NULL;
+		free(vol->drive_condition);
+		vol->drive_condition = NULL;
+		return -LTFS_NO_MEMORY;
+	}
+	if (ltfs_drive_condition_read(path, vol->drive_condition) < 0)
+		memset(vol->drive_condition, 0, sizeof(*vol->drive_condition));
+	return 0;
+}
+
+static void drive_condition_flush(struct ltfs_volume *vol)
+{
+	int ret = ltfs_drive_condition_write(vol->drive_condition_path, vol->drive_condition);
+
+	if (ret < 0)
+		ltfsmsg(ALB0292W, vol->drive_condition_path, ret);
+}
+
+/**
+ * An operation on the drive ended. An error of the drive itself goes to the record of the
+ * drive; every other result leaves it as it is.
+ * @param ret the result of the operation
+ */
+void condition_device_error(int ret, struct ltfs_volume *vol)
+{
+	struct ltfs_drive_condition *d = vol->drive_condition;
+
+	if (! d || ret >= 0 || ! ltfs_condition_is_device_error(-ret))
+		return;
+	d->error = -ret;
+	get_current_timespec(&d->error_time);
+	drive_condition_flush(vol);
+}
 
 /**
  * Name the record of the cartridge that is, or is about to be, in the drive of the volume.
@@ -560,6 +700,7 @@ void condition_mounted(int ret, struct ltfs_volume *vol)
 	struct ltfs_condition *c = vol->condition;
 	struct ltfs_condition was;
 
+	condition_device_error(ret, vol);
 	if (! c)
 		return;
 
@@ -604,6 +745,7 @@ void condition_unmounted(int ret, struct ltfs_volume *vol)
 {
 	struct ltfs_condition *c = vol->condition;
 
+	condition_device_error(ret, vol);
 	if (! c || ! c->in_service)
 		return;
 	format_observe(vol);
@@ -622,6 +764,7 @@ void condition_index_result(int ret, struct ltfs_volume *vol)
 	struct ltfs_condition *c = vol->condition;
 	int lock = UNLOCKED_MAM;
 
+	condition_device_error(ret, vol);
 	if (! c || ! c->in_service)
 		return;
 
@@ -664,7 +807,15 @@ void condition_space_check(struct ltfs_volume *vol)
 void condition_read_error(struct ltfs_volume *vol)
 {
 	struct ltfs_condition *c = vol->condition;
+	struct ltfs_drive_condition *d = vol->drive_condition;
 
+	/* The drive it happened in keeps a count, too: many cartridges that fail in one
+	 * drive point at the drive */
+	if (d) {
+		d->read_errors++;
+		get_current_timespec(&d->last_read_error);
+		drive_condition_flush(vol);
+	}
 	if (! c)
 		return;
 	c->read_errors++;

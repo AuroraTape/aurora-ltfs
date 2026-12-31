@@ -415,6 +415,7 @@ enum volume_mount_type {
 #define VOL_ADV_LOCK_MASK   (0x03)
 
 struct ltfs_condition;
+struct ltfs_drive_condition;
 
 struct ltfs_volume {
 	/* acquire this lock for read before using the volume in any way. acquire it for write before
@@ -432,6 +433,8 @@ struct ltfs_volume {
 	                                    copy of the last index and the volume can be mounted from it */
 	char   *condition_path;        /**< File of the condition record of the cartridge (condition.c), NULL for none */
 	struct ltfs_condition *condition; /**< The record, as it was written last */
+	char   *drive_condition_path;  /**< File of the record of the drive (condition.c), NULL for none */
+	struct ltfs_drive_condition *drive_condition; /**< The record, as it was written last */
 
 	/* Opaque handles to higher-level structures */
 	void *iosched_handle;          /**< Handle to the I/O scheduler state */
