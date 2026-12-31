@@ -294,5 +294,6 @@ root:table {
 		AFS0195I:string { "Formatting cartridge %s in drive %s" }
 		AFS0196I:string { "Cartridge %s is formatted in drive %s: volume UUID %s" }
 		AFS0197E:string { "Cannot format cartridge %s in drive %s (%d)" }
+		AFS0198I:string { "Drive %s reads a cartridge like %s and does not write it: its volume is mounted read-only" }
 	}
 }

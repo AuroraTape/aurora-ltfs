@@ -1459,6 +1459,37 @@ def test_cartridge_in_a_drive_is_formatted_by_a_write(library):
     assert ask(tape="AAA001L5", force=True) == errno.EPERM
 
 
+def test_cartridge_that_the_drive_only_reads_is_mounted_read_only(library):
+    # A drive of generation 7 reads a cartridge of generation 5 and does not write it
+    m = library(drives="DRV001:DRV002", library_drives=("DRV001.ULTRIUM-TD7", "DRV002.ULTRIUM-TD5"),
+                opts=VOLUMES, cartridges={S0: "AAA001L5"})
+    _formatted(m, "AAA001L5")
+    tapes, vol = m.mnt / "tapes", m.mnt / "AAA001L5"
+
+    def cycle(serial):
+        drive = m.mnt / "drives" / serial
+        os.rename(tapes / "AAA001L5", drive / "mount")
+        mode = _mounted(m, "AAA001L5", serial)["mount_mode"]
+        try:
+            (vol / serial).write_text("x")
+            error = None
+        except OSError as e:
+            error = e.errno
+        os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+        _done(tapes / "AAA001L5", "return")
+        return mode, error
+
+    assert cycle("DRV001") == ("ro", errno.EROFS)
+    # The same cartridge in a drive of its own generation
+    assert cycle("DRV002") == ("rw", None)
+    # And it cannot be formatted where it cannot be written
+    drive = m.mnt / "drives" / "DRV001"
+    os.rename(tapes / "AAA001L5", drive / "AAA001L5")
+    _done(tapes / "AAA001L5", "move")
+    (drive / "format").write_text('{"tape":"AAA001L5","force":true}')
+    assert _done(tapes / "AAA001L5", "format")["last_result"] == 1194
+
+
 def _decisions(m):
     return [json.loads(line) for line in (m.state / "decisions.jsonl").read_text().splitlines()]
 

@@ -1216,6 +1216,7 @@ static int tape_mount(struct drive *d)
 	pthread_t thread;
 	char *path = NULL, record[PATH_MAX];
 	bool mounted = false, gone = false, read_only;
+	unsigned cart_type = 0, density = 0;
 	struct ltfs_condition cond;
 	int ret, i;
 	pid_t pid;
@@ -1277,6 +1278,13 @@ static int tape_mount(struct drive *d)
 		 * through the record of the drive */
 		if (drive_condition_path(d->serial, record, sizeof(record)))
 			ltfs_set_drive_condition_file(record, d->vol);
+	}
+	/* A cartridge of a kind and density that this drive reads and does not write: the
+	 * volume would end up read-only in any case, and here the texts say so too */
+	if (! read_only && tape_kind(d->job_tape, &cart_type, &density) &&
+		tape_is_mountable(d->vol->device, NULL, (unsigned char) cart_type, (unsigned char) density) == MEDIUM_READONLY) {
+		ltfsmsg(AFS0198I, d->serial, d->job_tape);
+		read_only = true;
 	}
 	d->vpriv.read_only = read_only;
 	/* The volume structure of the drive serves one cartridge after another */
