@@ -643,6 +643,7 @@ static bool tape_judge_again(const char *barcode, struct ltfs_volume *vol);
  */
 static int tape_load(struct drive *d)
 {
+	struct ltfs_condition cond;
 	char record[PATH_MAX];
 	bool recorded;
 	int ret, back;
@@ -657,6 +658,12 @@ static int tape_load(struct drive *d)
 	if (recorded) {
 		condition_loaded(d->vol);
 		parent_forget_volume(d->vol);
+		/* The cartridge says in its memory under which barcode it was formatted. Another
+		 * one than the changer reads is told and shown, and stops nothing: the label on
+		 * the outside may have been replaced. */
+		if (condition_path(d->job_tape, record, sizeof(record)) && ltfs_condition_read(record, &cond) == 0 &&
+			cond.media_observed.tv_sec && cond.mam_barcode[0] && strncmp(cond.mam_barcode, d->job_tape, 6))
+			ltfsmsg(AFS0201W, d->serial, d->job_tape, cond.mam_barcode);
 	}
 	if (tape_judge_again(d->job_tape, d->vol)) {
 		ltfs_release_medium(d->vol);
@@ -2531,6 +2538,10 @@ static void text_tape_judgments(struct text *t, const struct changer_tape *tape,
 	 * carries six characters. */
 	if (cond->format_observed.tv_sec && ! cond->mount_result && cond->label_barcode[0] && tape->barcode[0])
 		json_bool(t, "label_mismatch", strncmp(cond->label_barcode, tape->barcode, 6) != 0);
+	/* Before a mount has read the label: the barcode that the format left in the
+	 * cartridge memory, which every load reads */
+	else if (cond->media_observed.tv_sec && cond->mam_barcode[0] && tape->barcode[0])
+		json_bool(t, "label_mismatch", strncmp(cond->mam_barcode, tape->barcode, 6) != 0);
 	else
 		json_null(t, "label_mismatch");
 

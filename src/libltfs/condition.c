@@ -240,6 +240,7 @@ int ltfs_condition_print(char *buf, size_t size, const struct ltfs_condition *co
 	out_num(&o, "remaining_ip", cond->capacity_known, cond->remaining_ip);
 	snprintf(hex, sizeof(hex), "%016" PRIx64, cond->tape_alert);
 	out_str(&o, "tape_alert", hex);
+	out_str(&o, "mam_barcode", cond->mam_barcode);
 	/* The read errors are known without a look at the medium: none were counted */
 	o.observed = true;
 	out_num(&o, "read_errors", true, cond->read_errors);
@@ -460,6 +461,8 @@ int ltfs_condition_read(const char *path, struct ltfs_condition *cond)
 	get_num(obj, "remaining_ip", &cond->remaining_ip);
 	if (get_str(obj, "tape_alert", name, sizeof(name)))
 		cond->tape_alert = strtoull(name, NULL, 16);
+	if (! get_str(obj, "mam_barcode", cond->mam_barcode, sizeof(cond->mam_barcode)))
+		cond->mam_barcode[0] = '\0';
 	if (get_num(obj, "read_errors", &n))
 		cond->read_errors = (unsigned) n;
 	get_time(obj, "last_read_error", &cond->last_read_error);
@@ -631,6 +634,31 @@ static enum condition_space space_of(char partition, struct ltfs_volume *vol)
 
 /* What the tape backend says about the medium. The drive answers these from what it has
  * read at the load; the capacity is the one command that goes to the medium's log. */
+/*
+ * The barcode that the cartridge memory carries: the one the volume was formatted with.
+ * A cartridge that was never formatted has none, and a value that is no barcode counts as
+ * none. Read after every load, so that who shows the cartridge can tell before a mount
+ * whether it is the one its label on the outside says.
+ */
+static void mam_barcode_observe(struct ltfs_volume *vol, struct ltfs_condition *c)
+{
+	struct tape_attr attr;
+	size_t i, len;
+
+	c->mam_barcode[0] = '\0';
+	memset(&attr, 0, sizeof(attr));
+	if (tape_get_attribute_from_cm(vol->device, &attr, TC_MAM_BARCODE) < 0)
+		return;
+	len = strnlen(attr.barcode, TC_MAM_BARCODE_SIZE);
+	while (len && attr.barcode[len - 1] == ' ')
+		len--;
+	for (i = 0; i < len; i++)
+		if (! isalnum((unsigned char) attr.barcode[i]))
+			return;
+	memcpy(c->mam_barcode, attr.barcode, len);
+	c->mam_barcode[len] = '\0';
+}
+
 static void media_observe(struct ltfs_volume *vol, bool labeled)
 {
 	struct ltfs_condition *c = vol->condition;
@@ -651,6 +679,7 @@ static void media_observe(struct ltfs_volume *vol, bool labeled)
 		c->worm = worm;
 	if (tape_get_tape_alert(vol->device, &alert) == 0)
 		c->tape_alert |= alert;
+	mam_barcode_observe(vol, c);
 	/* Which partition is which is in the label, and that is read at the mount */
 	if (labeled && vol->label && vol->label->part_num2id[1] && tape_get_capacity(vol->device, &cap) == 0) {
 		ip_is_p1 = (vol->label->part_num2id[1] == vol->label->partid_ip);
@@ -735,6 +764,7 @@ void condition_mounted(int ret, struct ltfs_volume *vol)
 	c->total_ip = was.total_ip;
 	c->remaining_ip = was.remaining_ip;
 	c->tape_alert = was.tape_alert;
+	memcpy(c->mam_barcode, was.mam_barcode, sizeof(c->mam_barcode));
 	c->read_errors = was.read_errors;
 	c->last_read_error = was.last_read_error;
 

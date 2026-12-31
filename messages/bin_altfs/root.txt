@@ -297,5 +297,6 @@ root:table {
 		AFS0198I:string { "Drive %s reads a cartridge like %s and does not write it: its volume is mounted read-only" }
 		AFS0199I:string { "Cartridge %s took the place of cartridge %s in drive %s" }
 		AFS0200W:string { "Cannot put cartridge %s in the place of cartridge %s in drive %s (%d)" }
+		AFS0201W:string { "The cartridge in drive %s has the barcode %s on its label and %s in its memory: it was formatted under another barcode" }
 	}
 }

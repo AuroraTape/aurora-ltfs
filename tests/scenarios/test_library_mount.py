@@ -64,7 +64,8 @@ def _drive_says(m, index, what, value=""):
 FORMAT_KEYS = ("observed", "mount_result", "lock", "dp_space", "ip_space", "write_failed", "in_service",
                "unmount_result", "label_barcode", "volume_uuid", "generation", "valid_blocks")
 MEDIA_KEYS = ("observed", "cart_type", "density", "encrypted", "worm", "write_protect", "total_dp",
-              "remaining_dp", "total_ip", "remaining_ip", "tape_alert", "read_errors", "last_read_error")
+              "remaining_dp", "total_ip", "remaining_ip", "tape_alert", "mam_barcode", "read_errors",
+              "last_read_error")
 
 
 def read_objects(path):
@@ -1570,6 +1571,34 @@ def test_process_of_a_volume_holds_no_other_drive(library):
     for barcode, drive in (("AAA001L5", d1), ("AAA002L5", d2)):
         os.rename(drive / barcode, tapes / barcode)
         assert _done(tapes / barcode, "return")["where"] == "storage"
+
+
+def test_load_tells_under_which_barcode_the_cartridge_was_formatted(library):
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5", S2: "AAA003L5"})
+    _formatted(m, "AAA001L5")
+    # Formatted under another barcode than the one on its outside
+    format_tape(m.lib.cartridge_dir("AAA002L5"), serial="ZZZ999", label="other")
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+
+    def loaded(barcode):
+        os.rename(tapes / barcode, drive / barcode)
+        tape = _done(tapes / barcode, "move")
+        media = read_objects(tapes / barcode)[0]["media"]
+        os.rename(drive / barcode, tapes / barcode)
+        _done(tapes / barcode, "return")
+        return tape["label_mismatch"], media["mam_barcode"]
+
+    # Known from the load on, without a mount
+    assert read(tapes / "AAA001L5")[0]["label_mismatch"] is None
+    assert loaded("AAA001L5") == (False, "AAA001")
+    assert loaded("AAA002L5") == (True, "ZZZ999")
+    # A cartridge that was never formatted says nothing
+    assert loaded("AAA003L5") == (None, None)
+
+    # It is told and stops nothing
+    os.rename(tapes / "AAA002L5", drive / "mount")
+    tape = _mounted(m, "AAA002L5")
+    assert (tape["status"], tape["label_mismatch"]) == ("WRITABLE", True)
 
 
 def _decisions(m):

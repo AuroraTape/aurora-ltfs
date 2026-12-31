@@ -89,6 +89,8 @@ struct ltfs_condition {
 	bool     capacity_known;
 	uint64_t total_dp, remaining_dp, total_ip, remaining_ip;   /**< MiB, as the backend returns them */
 	uint64_t tape_alert;        /**< Every flag seen since the record began */
+	char     mam_barcode[TC_MAM_BARCODE_SIZE + 1];  /**< The barcode attribute of the cartridge memory
+	                                 (0x0806), which a format writes; "" when there is none */
 	unsigned read_errors;       /**< Reads that ended with a medium error. Never reset here. */
 	struct ltfs_timespec last_read_error;
 };
