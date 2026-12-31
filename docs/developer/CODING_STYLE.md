@@ -531,6 +531,25 @@ Example of a preamble:
 */
 ```
 
+#### Copyright markers
+
+The marker around the copyright notice records who holds copyright in the file. `replace_copyright.pl` reads the marker and writes the notice between `BEGIN` and `END`.
+
+| Marker | Copyright holders | Files |
+|:-------|:------------------|:------|
+| `OO_Copyright` | IBM | Files inherited from the original LTFS code whose changes since the fork stay within the threshold below |
+| `OA_Copyright` | IBM and the Aurora Tape Project contributors | Inherited files whose changes since the fork exceed the threshold |
+| `AA_Copyright` | The Aurora Tape Project contributors | Files created in this project |
+
+A new file starts with `AA_Copyright`. An inherited file starts with `OO_Copyright` and changes to `OA_Copyright` when the non-mechanical changes made to it since the fork (commit `eb48b79`) exceed about 15 lines in total. The figure follows the GNU maintainer guidelines, which treat a change of fewer than about 15 lines as not legally significant for copyright.
+
+  - Counted: new functions or logic, rewritten logic, and new comments.
+  - Not counted: bulk renames such as `ltfs` to `altfs` or the conversion of message IDs, reformatting, typo fixes, deletions, and code moved without change.
+
+Change the marker in the pull request that takes the total past the threshold, then regenerate the notice with `perl replace_copyright.pl <file>`. A file does not return from `OA_Copyright` to `OO_Copyright`, even if later changes remove Aurora code.
+
+The script keeps the IBM line as it finds it in the file. Its years are those of IBM's work, so do not update them.
+
 ### X.2. `sizeof()`
 
 Use variable name, not type name, if it is possible. Because the code is able to follow the change of variable type in the future.

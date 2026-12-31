@@ -1,9 +1,10 @@
 #
 #
-#  OO_Copyright_BEGIN
+#  OA_Copyright_BEGIN
 #
 #
 #  Copyright 2010, 2020 IBM Corp. All rights reserved.
+#  Copyright 2026,      Aurora Tape Project contributors. All rights reserved.
 #
 #  Redistribution and use in source and binary forms, with or without
 #   modification, are permitted provided that the following conditions
@@ -30,7 +31,7 @@
 #  POSSIBILITY OF SUCH DAMAGE.
 #
 #
-#  OO_Copyright_END
+#  OA_Copyright_END
 #
 
 ACLOCAL_AMFLAGS = -I m4
@@ -53,6 +54,8 @@ EXTRA_DIST = \
 	src/iosched/cache_manager.h \
 	src/kmi/key_format_ltfs.h \
 	src/libltfs/inc_journal.h \
+	src/libltfs/index_cache.h \
+	src/libltfs/ltfs_check.h \
 	src/libltfs/arch/freebsd/errno.h \
 	src/libltfs/arch/freebsd/freebsd_locking_old.h \
 	src/libltfs/arch/freebsd/xattr.h \

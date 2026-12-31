@@ -559,7 +559,7 @@ static void drive_condition_flush(struct ltfs_volume *vol)
 	int ret = ltfs_drive_condition_write(vol->drive_condition_path, vol->drive_condition);
 
 	if (ret < 0)
-		ltfsmsg(ALB0292W, vol->drive_condition_path, ret);
+		ltfsmsg(ALB0308W, vol->drive_condition_path, ret);
 }
 
 /**
@@ -621,7 +621,7 @@ static void condition_flush(struct ltfs_volume *vol)
 	int ret = condition_write(vol->condition_path, vol->condition);
 
 	if (ret < 0)
-		ltfsmsg(ALB0292W, vol->condition_path, ret);
+		ltfsmsg(ALB0308W, vol->condition_path, ret);
 }
 
 static enum condition_space space_of(char partition, struct ltfs_volume *vol)

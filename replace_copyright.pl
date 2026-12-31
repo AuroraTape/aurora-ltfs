@@ -1,12 +1,19 @@
 #!/usr/bin/perl
 
 # Copyright markers:
-#   OO_Copyright_BEGIN/END - IBM only (original, unmodified files)
-#   OA_Copyright_BEGIN/END - IBM + Aurora (modified original files)
+#   OO_Copyright_BEGIN/END - IBM only (original files, see below)
+#   OA_Copyright_BEGIN/END - IBM + Aurora (original files Aurora has modified)
 #   AA_Copyright_BEGIN/END - Aurora only (new files)
+#
+# An original file changes from OO to OA when the non-mechanical changes made to
+# it since the fork exceed about 15 lines in total. The rule is described in
+# docs/developer/CODING_STYLE.md ("Preamble").
+#
+# The IBM line of an OO or OA file is kept as it is found in the file: its years
+# are those of IBM's work and are not updated here.
 
-$COPYRIGHT_IBM    = "Copyright 2010, 2026 IBM Corp. All rights reserved.";
-$COPYRIGHT_AURORA = "Copyright 2026,      Aurora Tape Project contributors. All rights reserved.";
+$COPYRIGHT_IBM_DEFAULT = "Copyright 2010, 2020 IBM Corp. All rights reserved.";
+$COPYRIGHT_AURORA      = "Copyright 2026,      Aurora Tape Project contributors. All rights reserved.";
 
 @license_body = (
         "",
@@ -42,12 +49,13 @@ sub print_copyright
     *FILE   = $_[0];
     $prefix = $_[1];
     $mode   = $_[2];
+    $ibm    = $_[3];
 
     my @holders;
     if ($mode eq "OO") {
-        @holders = ($COPYRIGHT_IBM);
+        @holders = ($ibm);
     } elsif ($mode eq "OA") {
-        @holders = ($COPYRIGHT_IBM, $COPYRIGHT_AURORA);
+        @holders = ($ibm, $COPYRIGHT_AURORA);
     } elsif ($mode eq "AA") {
         @holders = ($COPYRIGHT_AURORA);
     }
@@ -75,23 +83,25 @@ open(NEW, ">$ARGV[0]") || die "Cannot open $ARGV[0]";
 
 while (<ORG>) {
     if ($in_copyright == 0) {
-        if ($_ =~ /^(\s*\S+\s*)(OO|OA|AA)_Copyright_BEGIN/) {
+        if ($_ =~ /^(\s*\S+\s*)(OO|OA|AA)_Copyright_BEGIN/ || $_ =~ /^()(OO|OA|AA)_Copyright_BEGIN/) {
             $in_copyright = 1;
             $prefix = $1;
             $mode = $2;
+            $ibm = "";
             print "Start copyright section ($mode): $ARGV[0]\n";
             print "Prefix = \"$prefix\"\n";
             print NEW $_;
-            print_copyright(*NEW, $prefix, $mode);
-        } elsif ($_ =~ /^(OO|OA|AA)_Copyright_BEGIN/) {
-            $in_copyright = 1;
-            $mode = $1;
-            print "Start copyright section ($mode): $ARGV[0]\n";
-            print NEW $_;
-            print_copyright(*NEW, "", $mode);
+            next;
         }
     } else {
-        if ($_ =~ /^(\s*\S+\s*)(OO|OA|AA)_Copyright_END/ || $_ =~ /^(OO|OA|AA)_Copyright_END/) {
+        if ($_ =~ /(Copyright\s.*\bIBM Corp\..*?)\s*$/) {
+            $ibm = $1;
+        } elsif ($_ =~ /^(\s*\S+\s*)(OO|OA|AA)_Copyright_END/ || $_ =~ /^(OO|OA|AA)_Copyright_END/) {
+            if ($ibm eq "" && $mode ne "AA") {
+                print "No IBM copyright line found, using the default: $ARGV[0]\n";
+                $ibm = $COPYRIGHT_IBM_DEFAULT;
+            }
+            print_copyright(*NEW, $prefix, $mode, $ibm);
             $in_copyright = 0;
             print "End copyright section: $ARGV[0]\n";
         }

@@ -1,9 +1,10 @@
 ;;
 ;;
-;;  OO_Copyright_BEGIN
+;;  OA_Copyright_BEGIN
 ;;
 ;;
 ;;  Copyright 2010, 2021 IBM Corp. All rights reserved.
+;;  Copyright 2026,      Aurora Tape Project contributors. All rights reserved.
 ;;
 ;;  Redistribution and use in source and binary forms, with or without
 ;;   modification, are permitted provided that the following conditions
@@ -30,7 +31,7 @@
 ;;  POSSIBILITY OF SUCH DAMAGE.
 ;;
 ;;
-;;  OO_Copyright_END
+;;  OA_Copyright_END
 ;;
 
 dnl
@@ -196,6 +197,23 @@ AC_ARG_ENABLE([xml_indent],
 AC_MSG_RESULT([$xml_indent])
 
 dnl
+dnl Handle --enable-xml-null-encoding-as-utf8 (default:no)
+dnl libxml2 2.12.5 (RHEL 10) does not report the encoding of a document at its
+dnl root element, where the label and index parsers check it (#351)
+dnl
+AC_MSG_CHECKING([whether to take an XML encoding that libxml2 does not report as UTF-8])
+AC_ARG_ENABLE([xml_null_encoding_as_utf8],
+    [AS_HELP_STRING([--enable-xml-null-encoding-as-utf8],[Take the encoding of a label or index as UTF-8 when libxml2 does not report it (needed with libxml2 2.12.5, RHEL 10)])],
+    [xml_null_encoding_as_utf8=$enableval],
+    [xml_null_encoding_as_utf8=no]
+)
+AC_MSG_RESULT([$xml_null_encoding_as_utf8])
+if test "x${xml_null_encoding_as_utf8}" = "xyes"
+then
+    AC_DEFINE([XML_NULL_ENCODING_AS_UTF8], [1], [Define to 1 to take an XML encoding that libxml2 does not report as UTF-8])
+fi
+
+dnl
 dnl Handle extra compile flags for tape driver
 dnl
 if test "x${buggy_ifs}" = "xyes"
@@ -255,11 +273,8 @@ AC_ARG_VAR([DEFAULT_CHANGER], [default medium changer plugin, e.g. file])
 dnl
 dnl Check for pkg-config
 dnl
+PKG_PROG_PKG_CONFIG
 if test -z "$PKG_CONFIG"
-then
-    AC_PATH_PROG(PKG_CONFIG, pkg-config, [no])
-fi
-if test "x${PKG_CONFIG}" = "xno"
 then
     AC_MSG_ERROR([pkg-config was not found])
 fi
@@ -293,6 +308,15 @@ dnl Check for FUSE, libuuid, and libxml2
 dnl
 PKG_CHECK_MODULES([FUSE_MODULE], [fuse >= 2.6.0])
 PKG_CHECK_MODULES([LIBXML2_MODULE], [libxml-2.0 >= 2.6.16])
+dnl libxml2 2.12.5 is known to hide the encoding at the root element, 2.12.10 to
+dnl report it (#351); the releases in between were not tried
+if test "x${xml_null_encoding_as_utf8}" != "xyes" && \
+   $PKG_CONFIG --atleast-version=2.12.0 libxml-2.0 && \
+   ! $PKG_CONFIG --atleast-version=2.12.10 libxml-2.0
+then
+    libxml2_version=`$PKG_CONFIG --modversion libxml-2.0`
+    AC_MSG_WARN([libxml2 ${libxml2_version} may not report the encoding of a label or index where it is checked: if no index can be read (ALX0025E), configure with --enable-xml-null-encoding-as-utf8])
+fi
 
 if test "x${host_mac}" = "xyes"
 then

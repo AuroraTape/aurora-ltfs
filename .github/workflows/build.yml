@@ -51,7 +51,8 @@ jobs:
             container: rockylinux/rockylinux:10
             id: rocky10
             pkg: dnf
-            configure_extra: ""
+            # libxml2 2.12.5 does not report the encoding at the root element (#351)
+            configure_extra: "--enable-xml-null-encoding-as-utf8"
             install: true
             experimental: true
           # Compile-only validation that every ltfsmsg(...) call site agrees

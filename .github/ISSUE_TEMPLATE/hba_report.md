@@ -1,7 +1,7 @@
 ---
 name: HBA report
 about: Report an HBA that is working in a specific environment
-labels: HBA Report
+labels: "[09] Community report"
 title: "HBA report: [HBA vendor/model]"
 
 ---

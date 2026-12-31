@@ -71,19 +71,19 @@ root:table {
 		ACK0030I:string { "Name pattern   : %s" }
 		ACK0031I:string { "Policy update  : %s" }
 		//Unused 16042E:string { "Cannot traverse indexes: callback function failed (%d)" }
-		ACK0032D:string { "Erasing history from (%c, %llu)" }
-		ACK0033D:string { "Rolling back %s: (%c, %llu)" }
-		ACK0034D:string { "Erase history: spacing to end of index" }
-		ACK0035E:string { "Cannot erase history: failed to space forward 1 file mark (%d)" }
-		ACK0036D:string { "Erase history: spacing back and writing a file mark" }
-		ACK0037E:string { "Cannot erase history: failed to space back 1 file mark (%d)" }
-		ACK0038E:string { "Cannot erase history: failed to write a file mark (%d)" }
-		ACK0039E:string { "Cannot roll back the data partition: failed to erase history (%d)" }
-		ACK0040E:string { "Cannot roll back the data partition: failed to write an index (%d)" }
+		//unused ACK0032D:string { "Erasing history from (%c, %llu)" }
+		//unused ACK0033D:string { "Rolling back %s: (%c, %llu)" }
+		//unused ACK0034D:string { "Erase history: spacing to end of index" }
+		//unused ACK0035E:string { "Cannot erase history: failed to space forward 1 file mark (%d)" }
+		//unused ACK0036D:string { "Erase history: spacing back and writing a file mark" }
+		//unused ACK0037E:string { "Cannot erase history: failed to space back 1 file mark (%d)" }
+		//unused ACK0038E:string { "Cannot erase history: failed to write a file mark (%d)" }
+		//unused ACK0039E:string { "Cannot roll back the data partition: failed to erase history (%d)" }
+		//unused ACK0040E:string { "Cannot roll back the data partition: failed to write an index (%d)" }
 		ACK0041E:string { "Cannot roll back: the medium is read-only" }
 		ACK0042I:string { "Rolling back from the index partition" }
-		ACK0043E:string { "Cannot roll back the index partition: failed to erase history (%d)" }
-		ACK0044E:string { "Cannot roll back the index partition: failed to write an index (%d)" }
+		//unused ACK0043E:string { "Cannot roll back the index partition: failed to erase history (%d)" }
+		//unused ACK0044E:string { "Cannot roll back the index partition: failed to write an index (%d)" }
 		ACK0045E:string { "Cannot roll back: invalid partition ID %c" }
 		ACK0046I:string { "Rolling back from the data partition" }
 		ACK0047I:string { "Specified rollback point is the current index. The volume is consistent. No operation is required" }
@@ -98,7 +98,7 @@ root:table {
 		ACK0056E:string { "Cannot list rollback points: failed to traverse the data partition (%d)" }
 		ACK0057E:string { "Cannot roll back: failed to save index partition append position (%d)" }
 		ACK0058E:string { "Cannot check volume (%d)" }
-		ACK0059D:string { "Latest index generation is %d (%c, %llu)" }
+		//unused ACK0059D:string { "Latest index generation is %d (%c, %llu)" }
 		ACK0060I:string { "Saving latest index to data partition to save history" }
 		ACK0061I:string { "List indexes in forward direction strategy" }
 		ACK0062I:string { "List indexes in backward direction strategy" }
@@ -129,10 +129,10 @@ root:table {
 		ACK0086E:string { "This operation is not allowed on this medium (%s)" }
 		ACK0087E:string { "The --salvage-rollback-points option was specified against a normal cartridge" }
 		ACK0088I:string { "The recovery process is skipped because of a locked cartridge (%d)" }
-		ACK0089W:string { "Cannot rename %s to %s (%d)" }
-		ACK0090W:string { "Cannot access directory %s, disabled index capture mode (%d)" }
-		ACK0091I:string { "Index will be captured in %s" }
-		ACK0092I:string { "Index will not be captured" }
+		//unused ACK0089W:string { "Cannot rename %s to %s (%d)" }
+		//unused ACK0090W:string { "Cannot access directory %s, disabled index capture mode (%d)" }
+		//unused ACK0091I:string { "Index will be captured in %s" }
+		//unused ACK0092I:string { "Index will not be captured" }
 
 		// Help messages
 		ACK0093I:string { "Usage: %s [options] filesys" }

@@ -1,9 +1,10 @@
 /*
 **
-**  OO_Copyright_BEGIN
+**  OA_Copyright_BEGIN
 **
 **
 **  Copyright 2010, 2020 IBM Corp. All rights reserved.
+**  Copyright 2026,      Aurora Tape Project contributors. All rights reserved.
 **
 **  Redistribution and use in source and binary forms, with or without
 **   modification, are permitted provided that the following conditions
@@ -30,7 +31,7 @@
 **  POSSIBILITY OF SUCH DAMAGE.
 **
 **
-**  OO_Copyright_END
+**  OA_Copyright_END
 */
 
 /*************************************************************************************

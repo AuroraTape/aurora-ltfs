@@ -1,9 +1,10 @@
 /*
 **
-**  OO_Copyright_BEGIN
+**  OA_Copyright_BEGIN
 **
 **
 **  Copyright 2010, 2022 IBM Corp. All rights reserved.
+**  Copyright 2026,      Aurora Tape Project contributors. All rights reserved.
 **
 **  Redistribution and use in source and binary forms, with or without
 **   modification, are permitted provided that the following conditions
@@ -30,7 +31,7 @@
 **  POSSIBILITY OF SUCH DAMAGE.
 **
 **
-**  OO_Copyright_END
+**  OA_Copyright_END
 **
 *************************************************************************************
 **
@@ -1418,10 +1419,11 @@ int ltfs_fsops_readdir(struct dentry *d, void *buf, ltfs_dir_filler filler, void
 	if (ret < 0)
 		return ret;
 
-	acquireread_mrsw(&d->contents_lock);
 	if (dcache_initialized(vol)) {
 		int i;
 		char **namelist = NULL;
+
+		acquireread_mrsw(&d->contents_lock);
 		ret = dcache_readdir(d, false, (void ***) &namelist, vol);
 		if (ret == 0 && namelist) {
 			for (i=0; namelist[i]; ++i) {
@@ -1433,17 +1435,25 @@ int ltfs_fsops_readdir(struct dentry *d, void *buf, ltfs_dir_filler filler, void
 				free(namelist[i]);
 			free(namelist);
 		}
+		releaseread_mrsw(&d->contents_lock);
 	} else {
-		if (HASH_COUNT(d->child_list) != 0) {
+		/*
+		 * HASH_SORT() rewrites the links of the shared child list, so the
+		 * sort must hold the contents_lock for writing. Downgrade to a read
+		 * lock before walking the list and calling the filler.
+		 */
+		acquirewrite_mrsw(&d->contents_lock);
+		if (HASH_COUNT(d->child_list) != 0)
 			HASH_SORT(d->child_list, fs_hash_sort_by_uid);
-			HASH_ITER(hh, d->child_list, entry, tmp) {
-				ret = filler(buf, entry->d->platform_safe_name, filler_priv);
-				if (ret < 0)
-					break;
-			}
+		writetoread_mrsw(&d->contents_lock);
+
+		HASH_ITER(hh, d->child_list, entry, tmp) {
+			ret = filler(buf, entry->d->platform_safe_name, filler_priv);
+			if (ret < 0)
+				break;
 		}
+		releaseread_mrsw(&d->contents_lock);
 	}
-	releaseread_mrsw(&d->contents_lock);
 
 	/* Update access time */
 	if (ret == 0) {

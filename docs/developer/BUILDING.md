@@ -122,6 +122,15 @@ the ones used most:
   (default under `PREFIX/lib`). The packages use the system directories.
 - `--enable-debug`: debug build with extra debugging output.
 - `--enable-warning-as-error`: what the CI builds with on Linux.
+- `--enable-xml-null-encoding-as-utf8`: needed on Rocky Linux 10 and RHEL 10.
+  Their libxml2 2.12.5 does not report the encoding of a document where the
+  label and index parsers check it, and without the option every index is
+  rejected (`ALX0025E XML parser: unsupported encoding '(null)'`). With the
+  option, an encoding that libxml2 does not report is taken as UTF-8, so a
+  document that declares another encoding is no longer rejected there.
+  `configure` prints a warning when it finds a libxml2 from 2.12.0 to 2.12.9
+  and the option is not given (2.12.10 reports the encoding again). Leave the
+  option off elsewhere. The rpm packages for EL10 are built with it.
 
 Notes:
 
