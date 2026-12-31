@@ -55,6 +55,7 @@ EXTRA_DIST = \
 	src/kmi/key_format_ltfs.h \
 	src/libltfs/inc_journal.h \
 	src/libltfs/index_cache.h \
+	src/libltfs/ltfs_check.h \
 	src/libltfs/arch/freebsd/errno.h \
 	src/libltfs/arch/freebsd/freebsd_locking_old.h \
 	src/libltfs/arch/freebsd/xattr.h \
