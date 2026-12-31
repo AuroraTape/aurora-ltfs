@@ -151,7 +151,7 @@ def test_tree(library):
     # tapes/ always has every cartridge the mount uses, wherever it is
     assert ls("tapes") == ["AAA001L5", "AAA002L5", "AAA003L5", "list"]
     assert ls("drives") == ["DRV001", "list"]
-    assert ls("drives/DRV001") == ["AAA002L5", "check", "format", "rollback", "status"]
+    assert ls("drives/DRV001") == ["AAA002L5", "check", "format", "rollback", "rollback-points", "status"]
     assert ls("ie-slot") == ["AAA003L5"]
     assert ls("excluded") == ["drives", "tapes"]
     assert ls("excluded/tapes") == ["list", "unlabeled0"]
@@ -363,7 +363,7 @@ def test_drive_is_used_and_excluded_with_mv(library):
     assert status["last_job"] == "use" and status["last_result"] == 0 and status["last_finished"]
     assert status["devname"] == str(m.lib.drive_files[1])
     # The cartridge that was in the drive is where it was, and shows in the drive now
-    assert sorted(os.listdir(used / "DRV002")) == ["AAA002L5", "check", "format", "rollback", "status"]
+    assert sorted(os.listdir(used / "DRV002")) == ["AAA002L5", "check", "format", "rollback", "rollback-points", "status"]
     assert m.lib.content(D2) == "AAA002L5"
 
     assert _mv(used / "DRV002", str(excluded) + "/").returncode == 0
@@ -448,7 +448,7 @@ def test_cartridge_is_moved_into_a_drive_and_back_with_mv(library):
     tape = _done(tapes / "AAA002L5", "move")
     assert tape["last_result"] == 0 and tape["last_drive"] == "DRV001"
     assert tape["where"] == "drive" and tape["drive"] == "DRV001" and tape["home"] == S2
-    assert sorted(os.listdir(drive)) == ["AAA002L5", "check", "format", "rollback", "status"]
+    assert sorted(os.listdir(drive)) == ["AAA002L5", "check", "format", "rollback", "rollback-points", "status"]
     # tapes/ is the list of the cartridges, not a place: the name stays
     assert sorted(os.listdir(tapes)) == ["AAA001L5", "AAA002L5", "list"]
     assert read(drive / "AAA002L5") == [tape]
@@ -460,7 +460,7 @@ def test_cartridge_is_moved_into_a_drive_and_back_with_mv(library):
     assert _mv(drive / "AAA002L5", str(tapes) + "/").returncode == 0
     tape = _done(tapes / "AAA002L5", "return")
     assert tape["last_result"] == 0 and tape["where"] == "storage" and tape["address"] == S2
-    assert sorted(os.listdir(drive)) == ["check", "format", "rollback", "status"]
+    assert sorted(os.listdir(drive)) == ["check", "format", "rollback", "rollback-points", "status"]
     assert m.lib.content(D1) is None and m.lib.content(S2) == "AAA002L5"
 
     os.rename(tapes / "AAA001L5", drive / "AAA001L5")
@@ -528,7 +528,7 @@ def test_move_that_fails_is_told_by_the_cartridge_and_the_drive(library):
     assert int(tape["last_result"]) > 0 and tape["where"] == "storage"
     status = read(drive / "status")[0]
     assert status["last_job"] == "move" and status["last_result"] == tape["last_result"]
-    assert sorted(os.listdir(drive)) == ["check", "format", "rollback", "status"] and m.lib.content(S0) == "AAA001L5"
+    assert sorted(os.listdir(drive)) == ["check", "format", "rollback", "rollback-points", "status"] and m.lib.content(S0) == "AAA001L5"
 
     os.rename(tapes / "AAA001L5", drive / "AAA001L5")
     assert _wait(lambda: read(tapes / "AAA001L5")[0]["where"] == "drive")
@@ -566,7 +566,7 @@ def test_volume_is_mounted_and_unmounted_with_mv(library):
     assert sorted(os.listdir(m.mnt)) == ["AAA001L5", "drives", "excluded", "ie-slot", "tape-library", "tapes"]
     assert m.lib.content(D1) == "AAA001L5"
     # The target of the rename was a word, not a name: nothing is called mount
-    assert sorted(os.listdir(drive)) == ["AAA001L5", "check", "format", "rollback", "status"] and not (drive / "mount").exists()
+    assert sorted(os.listdir(drive)) == ["AAA001L5", "check", "format", "rollback", "rollback-points", "status"] and not (drive / "mount").exists()
     status = read(drive / "status")[0]
     assert status["volume"] == "mounted" and int(status["volume_pid"]) in m.pids()[1:]
     assert len(m.pids()) == 2
@@ -1519,7 +1519,7 @@ def test_cartridge_takes_the_place_of_the_one_in_a_drive(library):
     old = _done(tapes / "AAA001L5", "exchange")
     assert (new["last_result"], new["where"], new["volume"]) == (0, "drive", None)
     assert (old["where"], old["address"]) == ("storage", S0)
-    assert sorted(os.listdir(drive)) == ["AAA002L5", "check", "format", "rollback", "status"]
+    assert sorted(os.listdir(drive)) == ["AAA002L5", "check", "format", "rollback", "rollback-points", "status"]
     assert read_objects(tapes / "AAA002L5")[0]["media"]["observed"]
 
     # The one in the drive is mounted: so is the one that comes
@@ -1699,13 +1699,16 @@ def test_volume_in_a_drive_is_checked_and_rolled_back_by_a_write(library):
         assert _done(tapes / "AAA001L5", "unmount")["last_result"] == 0
         return found
 
-    assert sorted(os.listdir(drive)) == ["check", "format", "rollback", "status"]
+    assert sorted(os.listdir(drive)) == ["check", "format", "rollback", "rollback-points", "status"]
     for name in ("check", "rollback"):
         assert stat.S_IMODE(os.stat(drive / name).st_mode) == 0o200
         with pytest.raises(OSError) as e:
             (drive / name).read_text()
         assert e.value.errno == errno.EACCES
     assert read(drive / "status")[0]["check"] is None
+    # Nothing was listed yet
+    assert stat.S_IMODE(os.stat(drive / "rollback-points").st_mode) == 0o400
+    assert (drive / "rollback-points").read_text() == ""
 
     # Only the cartridge in the drive, by its name
     assert ask("check", tape="AAA001L5") == errno.ENOENT
@@ -1718,7 +1721,9 @@ def test_volume_in_a_drive_is_checked_and_rolled_back_by_a_write(library):
                  '{"deep_recovery":true}', '{"tape":"AAA001L5"} more'):
         assert ask("check", text) == errno.EINVAL, text
     for text in ('{"tape":"AAA001L5"}', '{"tape":"AAA001L5","generation":0}',
-                 '{"tape":"AAA001L5","generation":"2"}', '{"tape":"AAA001L5","generation":2,"deep_recovery":true}'):
+                 '{"tape":"AAA001L5","generation":"2"}', '{"tape":"AAA001L5","generation":2,"deep_recovery":true}',
+                 '{"tape":"AAA001L5","list":true,"generation":2}', '{"tape":"AAA001L5","list":true,"dry_run":true}',
+                 '{"tape":"AAA001L5","list":1}'):
         assert ask("rollback", text) == errno.EINVAL, text
 
     # A volume that is in order: nothing is written, and it stays in the drive, not mounted
@@ -1750,6 +1755,22 @@ def test_volume_in_a_drive_is_checked_and_rolled_back_by_a_write(library):
     assert ask("check", tape="AAA001L5") == errno.EBUSY
     os.rename(drive / "AAA001L5", drive / "unmount")
     _done(tapes / "AAA001L5", "unmount")
+
+    # The indexes to go back to: the list reads the tape, and its result is a text of the drive
+    (drive / "rollback").write_text('{"tape":"AAA001L5","list":true}')
+    tape = _done(tapes / "AAA001L5", "list")
+    assert (tape["last_result"], tape["volume"], len(m.pids())) == (0, None, 1)
+    check = tape["check"]
+    head, *points = read_objects(drive / "rollback-points")
+    assert head == {"schema": 1, "tape": "AAA001L5", "drive": "DRV001", "result": 0, "points": len(points)}
+    assert (check["operation"], check["result"], check["verdict"], check["points"]) == (
+        "list", 0, "consistent", len(points))
+    generations = [p["generation"] for p in points]
+    assert {first, middle} < set(generations) and max(generations) == check["generation_after"]
+    for p in points:
+        assert sorted(p) == ["block", "commit_message", "generation", "partition", "time"]
+        assert p["partition"] in ("a", "b") and p["block"] > 0 and p["time"].endswith("Z")
+    assert remount() == ["a", "b"]
 
     # A dry run finds the index and writes nothing
     (drive / "rollback").write_text(json.dumps({"tape": "AAA001L5", "generation": middle, "dry_run": True}))
@@ -1911,7 +1932,7 @@ def test_cartridge_the_drive_says_it_cannot_handle_goes_back_and_stays_excluded(
     (tape,) = read(excluded / "AAA001L5")
     assert (tape["last_job"], tape["last_result"]) == ("mount", LTFS_UNSUPPORTED_MEDIUM)
     # No drive of this mount can handle it: it is not left in one
-    assert tape["where"] == "storage" and sorted(os.listdir(drive)) == ["check", "format", "rollback", "status"]
+    assert tape["where"] == "storage" and sorted(os.listdir(drive)) == ["check", "format", "rollback", "rollback-points", "status"]
     assert (tape["status"], tape["excluded_reasons"]) == ("EXCLUDED", ["unsupported"])
     assert (tape["format_id"], tape["format_id_source"], tape["actions"]) == ("L8", "drive", [])
     assert not (tapes / "AAA001L5").exists()
@@ -1973,7 +1994,7 @@ def test_drive_loads_the_cartridge_after_the_move_and_says_what_it_is(library, t
     (tape,) = read(excluded / "AAA002L5")
     assert (tape["last_job"], tape["last_result"], tape["where"]) == ("move", LTFS_UNSUPPORTED_MEDIUM, "storage")
     assert (tape["format_id"], tape["format_id_source"], tape["actions"]) == ("L8", "drive", [])
-    assert sorted(os.listdir(drive)) == ["check", "format", "rollback", "status"]
+    assert sorted(os.listdir(drive)) == ["check", "format", "rollback", "rollback-points", "status"]
 
 
 def test_records_of_a_cartridge_are_forgotten_when_it_leaves_the_library(library, tmp_path):

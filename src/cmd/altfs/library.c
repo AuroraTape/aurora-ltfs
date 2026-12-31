@@ -121,6 +121,7 @@
 #define FORMAT    "format"      /* drives/<serial>/format: a write formats the cartridge in the drive */
 #define CHECK     "check"       /* drives/<serial>/check: a write checks its volume, and repairs it */
 #define ROLLBACK  "rollback"    /* drives/<serial>/rollback: a write takes its volume back to an index */
+#define POINTS    "rollback-points" /* drives/<serial>/rollback-points: the indexes that the last list found */
 #define REFRESH   "refresh"     /* tape-library/refresh: the target of the rename that reads the library again */
 
 /* Seconds the file system of a volume is waited for after the fork */
@@ -151,6 +152,7 @@ enum node {
 	NODE_DRIVE_FORMAT,      /* drives/<serial>/format: written, not read */
 	NODE_DRIVE_CHECK,       /* drives/<serial>/check: written, not read */
 	NODE_DRIVE_ROLLBACK,    /* drives/<serial>/rollback: written, not read */
+	NODE_DRIVE_POINTS,      /* drives/<serial>/rollback-points */
 	NODE_DRIVE_TAPE,        /* drives/<serial>/<BARCODE> */
 	NODE_IE_TAPE,           /* ie-slot/<BARCODE> */
 	NODE_EXCLUDED_TAPES_LIST,   /* excluded/tapes/list */
@@ -191,6 +193,7 @@ struct check_opts {
 	unsigned int generation;  /* rollback: the index generation to go back to */
 	bool erase_history;       /* rollback: drop the indexes after it */
 	bool dry_run;             /* rollback: find the index and write nothing */
+	bool list;                /* rollback: list the indexes to go back to, and change nothing */
 };
 
 /* The operations on a drive */
@@ -205,6 +208,7 @@ enum job {
 	JOB_FORMAT,     /* format the cartridge in the drive; it stays there, not mounted */
 	JOB_CHECK,      /* check the volume of the cartridge in the drive, and repair it */
 	JOB_ROLLBACK,   /* take the volume of the cartridge in the drive back to an earlier index */
+	JOB_LIST,       /* list the indexes that the volume of the cartridge in the drive can go back to */
 	JOB_EXCHANGE,   /* the cartridge in the drive goes back and another one takes its place */
 	JOB_SERVE,      /* not started by a request: the child that served a volume ended on its own */
 };
@@ -239,6 +243,7 @@ static const char *job_name(enum job job)
 		case JOB_FORMAT:  return "format";
 		case JOB_CHECK:   return "check";
 		case JOB_ROLLBACK: return "rollback";
+		case JOB_LIST:     return "list";
 		case JOB_EXCHANGE: return "exchange";
 		case JOB_SERVE:   return "serve";
 		default:          return "";
@@ -282,8 +287,10 @@ struct drive {
 		struct ltfs_check_result result;   /* without its lists */
 		bool has_point;
 		unsigned int point_generation;
+		unsigned int n_points;
 		struct ltfs_timespec finished;
 	} checked;
+	char *points;   /* the text of rollback-points: what the last list found */
 
 	/* A request (a rename) said whether the drive is used. It is kept, and stands over
 	 * -o drives in every later life of the mount. */
@@ -553,6 +560,7 @@ static bool drive_snapshot(const char *serial, struct drive *out, char *devname,
 	out->next = NULL;
 	out->devname = NULL;
 	out->vol = NULL;
+	out->points = NULL;
 	return d != NULL;
 }
 
@@ -1697,7 +1705,10 @@ out:
  */
 static int volume_check(struct drive *d)
 {
-	bool rollback = d->job == JOB_ROLLBACK;
+	bool rollback = d->job == JOB_ROLLBACK, list = d->job == JOB_LIST;
+	struct text points;
+	struct ltfs_index_info *point;
+	unsigned int n_points = 0;
 	struct ltfs_check_opts opts;
 	struct ltfs_check_result result;
 	struct ltfs_volume *vol = NULL;
@@ -1714,8 +1725,12 @@ static int volume_check(struct drive *d)
 	opts.generation = d->check.generation;
 	opts.erase_history = d->check.erase_history;
 	opts.dry_run = d->check.dry_run;
+	opts.traverse_mode = TRAVERSE_BACKWARD;
+	memset(&points, 0, sizeof(points));
 
-	if (rollback)
+	if (list)
+		ltfsmsg(AFS0209I, d->job_tape, d->serial);
+	else if (rollback)
 		ltfsmsg(AFS0206I, d->job_tape, d->serial, opts.generation);
 	else
 		ltfsmsg(AFS0203I, d->job_tape, d->serial);
@@ -1733,7 +1748,10 @@ static int volume_check(struct drive *d)
 	if (ret < 0)
 		goto out;
 
-	if (rollback) {
+	if (list) {
+		/* The volume is mounted in memory to walk its indexes and is given up as it is */
+		ret = ltfs_list_rollback_points(&opts, &result, vol);
+	} else if (rollback) {
 		ret = ltfs_rollback(&opts, &result, vol);
 		/* The rollback leaves the volume mounted when it went anywhere: nothing is
 		 * changed since, and the unmount writes no index */
@@ -1744,8 +1762,45 @@ static int volume_check(struct drive *d)
 	}
 
 out:
+	for (point = result.points; point; point = point->next)
+		n_points++;
+	if (list) {
+		/* The text of rollback-points: what was asked and how it ended, then an index a line */
+		json_open(&points, NULL);
+		json_int(&points, "schema", TEXT_SCHEMA);
+		json_str(&points, "tape", d->job_tape);
+		json_str(&points, "drive", d->serial);
+		json_int(&points, "result", ret < 0 ? -ret : 0);
+		json_int(&points, "points", n_points);
+		json_close(&points);
+		text_add(&points, "\n");
+		for (point = result.points; point; point = point->next) {
+			char partition[2] = { point->selfptr.partition, '\0' };
+
+			json_open(&points, NULL);
+			if (point->generation == (unsigned int) -1)
+				json_null(&points, "generation");
+			else
+				json_int(&points, "generation", point->generation);
+			json_time(&points, "time", &point->mod_time);
+			json_str(&points, "partition", partition);
+			json_int(&points, "block", point->selfptr.block);
+			json_str(&points, "commit_message", point->commit_message);
+			json_close(&points);
+			text_add(&points, "\n");
+		}
+		if (points.failed) {
+			free(points.buf);
+			points.buf = NULL;
+			if (ret == 0)
+				ret = -LTFS_NO_MEMORY;
+		}
+	}
+
 	if (ret < 0)
-		ltfsmsg(rollback ? AFS0208E : AFS0205E, d->job_tape, d->serial, ret);
+		ltfsmsg(list ? AFS0211E : rollback ? AFS0208E : AFS0205E, d->job_tape, d->serial, ret);
+	else if (list)
+		ltfsmsg(AFS0210I, d->job_tape, d->serial, n_points);
 	else if (rollback)
 		ltfsmsg(AFS0207I, d->job_tape, d->serial, result.generation_after);
 	else
@@ -1762,6 +1817,11 @@ out:
 	d->checked.result = result;
 	d->checked.result.point = NULL;
 	d->checked.result.points = NULL;
+	d->checked.n_points = n_points;
+	if (list) {
+		free(d->points);
+		d->points = points.buf;
+	}
 	get_current_timespec(&d->checked.finished);
 	pthread_mutex_unlock(&lib.lock);
 
@@ -1871,7 +1931,8 @@ static void *job_main(void *arg)
 		case JOB_UNMOUNT: ret = tape_unmount(d); break;
 		case JOB_FORMAT:  ret = volume_format(d); break;
 		case JOB_CHECK:
-		case JOB_ROLLBACK: ret = volume_check(d); break;
+		case JOB_ROLLBACK:
+		case JOB_LIST:     ret = volume_check(d); break;
 		case JOB_EXCHANGE: ret = tape_exchange(d); break;
 		default:          ret = -LTFS_UNSUPPORTED; break;
 	}
@@ -1927,9 +1988,9 @@ static int job_check(const struct drive *d, enum job job, const char *tape)
 	if (job == JOB_EXCHANGE && d->volume != VOL_NONE && d->volume != VOL_MOUNTED)
 		return -EBUSY;
 	/* The cartridge is in the drive and not mounted, and the drive is sound */
-	if ((job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK) && d->volume != VOL_NONE)
+	if ((job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK || job == JOB_LIST) && d->volume != VOL_NONE)
 		return -EBUSY;
-	if ((job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK) && d->dev_error)
+	if ((job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK || job == JOB_LIST) && d->dev_error)
 		return -EIO;
 	/* One operation at a time on a cartridge, too */
 	for (other = lib.drives; tape && other; other = other->next)
@@ -2075,6 +2136,8 @@ static void resolve(const char *path, struct where *w)
 				w->node = NODE_DRIVE_CHECK;
 			else if (! strcmp(c[2], ROLLBACK))
 				w->node = NODE_DRIVE_ROLLBACK;
+			else if (! strcmp(c[2], POINTS))
+				w->node = NODE_DRIVE_POINTS;
 			else if (strlen(c[2]) < sizeof(w->tape)) {
 				w->node = NODE_DRIVE_TAPE;
 				strcpy(w->tape, c[2]);
@@ -2191,6 +2254,7 @@ static bool node_exists(const struct where *w)
 		case NODE_DRIVE_FORMAT:
 		case NODE_DRIVE_CHECK:
 		case NODE_DRIVE_ROLLBACK:
+		case NODE_DRIVE_POINTS:
 			return drive_is_used(w->drive) && changer_find_drive(lib.ch, w->drive, &drive) == 0;
 		case NODE_DRIVE_TAPE:
 			return drive_is_used(w->drive) && changer_find_drive(lib.ch, w->drive, &drive) == 0 &&
@@ -2695,7 +2759,10 @@ static void text_checked(struct text *t, const struct drive *d)
 	json_str(t, "verdict", r->verdict == LTFS_CHECK_CONSISTENT ? "consistent"
 			 : r->verdict == LTFS_CHECK_CORRECTED ? "corrected" : "failed");
 	json_str(t, "stage", check_stage_name(r->stage));
-	if (d->checked.job == JOB_ROLLBACK) {
+	if (d->checked.job == JOB_LIST) {
+		/* The indexes themselves are in rollback-points of the drive */
+		json_int(t, "points", d->checked.n_points);
+	} else if (d->checked.job == JOB_ROLLBACK) {
 		json_int(t, "generation", d->checked.opts.generation);
 		json_bool(t, "erase_history", d->checked.opts.erase_history);
 		json_bool(t, "dry_run", d->checked.opts.dry_run);
@@ -2890,6 +2957,7 @@ static void text_tape(struct text *t, const char *name, const struct changer_tap
 static int make_text_once(const struct where *w, struct text *t)
 {
 	struct changer_inventory inv;
+	struct drive *d;
 	size_t i, first_unlabeled;
 	char name[32];
 	bool found = false;
@@ -2929,6 +2997,15 @@ static int make_text_once(const struct where *w, struct text *t)
 					drive_is_used(inv.drives[i].serial) == (w->node == NODE_DRIVES_LIST))
 					text_drive(t, &inv.drives[i], &inv);
 			found = true;
+			break;
+		case NODE_DRIVE_POINTS:
+			/* Empty until a list has run on the drive */
+			pthread_mutex_lock(&lib.lock);
+			d = drive_record(w->drive, false);
+			if (d && d->points)
+				text_add(t, "%s", d->points);
+			found = d != NULL;
+			pthread_mutex_unlock(&lib.lock);
 			break;
 		case NODE_DRIVE_STATUS:
 		case NODE_EXCLUDED_DRIVE:
@@ -3131,6 +3208,7 @@ static int library_readdir(const char *path, void *buf, fuse_fill_dir_t filler, 
 			filler(buf, FORMAT, NULL, 0);
 			filler(buf, CHECK, NULL, 0);
 			filler(buf, ROLLBACK, NULL, 0);
+			filler(buf, POINTS, NULL, 0);
 			for (i = 0; i < inv.n_drives; i++)
 				if (! strcmp(inv.drives[i].serial, w.drive) && inv.drives[i].full && inv.drives[i].barcode[0])
 					filler(buf, inv.drives[i].barcode, NULL, 0);
@@ -3488,7 +3566,8 @@ static int check_parse(const char *p, bool rollback, char *tape, size_t tape_siz
 		} else {
 			if (rollback)
 				target = ! strcmp(key, "erase_history") ? &o->erase_history
-					: ! strcmp(key, "dry_run") ? &o->dry_run : NULL;
+					: ! strcmp(key, "dry_run") ? &o->dry_run
+					: ! strcmp(key, "list") ? &o->list : NULL;
 			else
 				target = ! strcmp(key, "deep_recovery") ? &o->deep_recovery
 					: ! strcmp(key, "full_recovery") ? &o->full_recovery : NULL;
@@ -3508,7 +3587,12 @@ static int check_parse(const char *p, bool rollback, char *tape, size_t tape_siz
 			return -EINVAL;
 	}
 	p = request_space(p + 1);
-	return *p || ! tape[0] || (rollback && ! o->generation) ? -EINVAL : 0;
+	if (*p || ! tape[0])
+		return -EINVAL;
+	/* A list goes nowhere: it takes no generation and none of the ways to go there */
+	if (o->list)
+		return o->generation || o->erase_history || o->dry_run ? -EINVAL : 0;
+	return rollback && ! o->generation ? -EINVAL : 0;
 }
 
 /*
@@ -3565,7 +3649,7 @@ static int check_request(const char *serial, bool rollback, const char *text)
 		d->check = opts;
 	pthread_mutex_unlock(&lib.lock);
 	if (ret == 0)
-		ret = job_start(serial, rollback ? JOB_ROLLBACK : JOB_CHECK, barcode);
+		ret = job_start(serial, opts.list ? JOB_LIST : rollback ? JOB_ROLLBACK : JOB_CHECK, barcode);
 	pthread_mutex_unlock(&request_lock);
 	return ret;
 }
@@ -4105,6 +4189,7 @@ static void close_drives(void)
 		lib.drives = d->next;
 		drive_close(d);
 		free(d->devname);
+		free(d->points);
 		free(d);
 	}
 	while (lib.tapes_out) {

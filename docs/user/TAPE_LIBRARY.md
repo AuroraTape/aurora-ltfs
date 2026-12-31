@@ -66,6 +66,7 @@ drives/<serial>/<BARCODE> the cartridge in that drive: tapes/<BARCODE> again
 drives/<serial>/format    takes a request to format the cartridge in the drive
 drives/<serial>/check     takes a request to check its volume
 drives/<serial>/rollback  takes a request to roll its volume back
+drives/<serial>/rollback-points  the indexes that the last list found
 ie-slot/<BARCODE>         the cartridges in the import/export station
 excluded/tapes/           cartridges the mount does not use
 excluded/drives/          drives the mount does not use
@@ -263,11 +264,28 @@ way. They do what [altfsck(8)](reference/altfsck.md) does for a single drive.
 | `rollback` | `tape`, `generation` | The cartridge and the index generation to go back to. Both required |
 | | `erase_history` | Drop the indexes after that generation |
 | | `dry_run` | Find the index and write nothing |
+| | `list` | List the indexes the volume can go back to, and change nothing. Takes `tape` only |
 
 `altfs.check` in the text of the cartridge and of the drive tells what the last
 of these operations found: `result`, `verdict` (`consistent`, `corrected` or
 `failed`), `stage` (where it stopped), and the index generation before and
 after. It is kept until the mount ends.
+
+To see which generations a volume can go back to, ask for the list and read
+`rollback-points` of the drive when the operation has ended:
+
+```
+# echo '{"tape":"AAA001L5","list":true}' > drives/DRV001/rollback
+# cat drives/DRV001/rollback-points
+{"schema":1,"tape":"AAA001L5","drive":"DRV001","result":0,"points":3}
+{"generation":4,"time":"2026-12-31T09:12:44Z","partition":"a","block":5,"commit_message":null}
+...
+```
+
+The first line tells what was listed and how it ended, and each line after it
+is one index. The list reads both partitions of the tape, which takes time on
+a volume with many indexes. The file is empty until a list has run on the
+drive.
 
 ## Running it as a service
 

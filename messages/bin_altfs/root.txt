@@ -305,5 +305,8 @@ root:table {
 		AFS0206I:string { "Rolling back the volume of cartridge %s in drive %s to index generation %u" }
 		AFS0207I:string { "The rollback of cartridge %s in drive %s ended: index generation %u" }
 		AFS0208E:string { "Cannot roll back the volume of cartridge %s in drive %s (%d)" }
+		AFS0209I:string { "Listing the indexes that the volume of cartridge %s in drive %s can go back to" }
+		AFS0210I:string { "The list of cartridge %s in drive %s ended: %u indexes" }
+		AFS0211E:string { "Cannot list the indexes of the volume of cartridge %s in drive %s (%d)" }
 	}
 }
