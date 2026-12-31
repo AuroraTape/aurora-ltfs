@@ -118,6 +118,9 @@ const char *filedebug_default_device = "/tmp/ltfs/tape";
 /**
  * Emulator-specific data structures, used in lieu of a file descriptor
  */
+/* The product of a drive whose file name does not give one */
+#define DEFAULT_PRODUCT_ID "ULTRIUM-TD5"
+
 struct filedebug_data {
 	int      fd;                           /**< File descriptor to contain the pointer to directory where blocks reside */
 	char     *dirbase;                     /**< Base directory for searcing directoty from the pointer */
@@ -385,7 +388,7 @@ int filedebug_open(const char *name, void **handle)
 	struct stat d;
 	char *tmp = NULL;
 	char *cur, *p;
-	char *pid = NULL, *ser = NULL;
+	char *ser = NULL;
 	int ret;
 	char *devname = NULL;
 
@@ -413,7 +416,7 @@ int filedebug_open(const char *name, void **handle)
 			free(state);
 			return -EDEV_NO_MEMORY;
 		}
-		state->product_id = "ULTRIUM-TD5";
+		state->product_id = DEFAULT_PRODUCT_ID;
 	} else {
 		devs = filedebug_get_device_list(NULL, 0);
 		if (devs) {
@@ -462,8 +465,6 @@ int filedebug_open(const char *name, void **handle)
 		cur = (char*)devname;
 		cur += strlen(devname) - 1;
 		for (i = 0; i < (int)strlen(devname); i++) {
-			if (*cur == '.')
-				pid = cur + 1;
 			if (*cur == '_') {
 				ser = cur + 1;
 				break;
@@ -471,7 +472,9 @@ int filedebug_open(const char *name, void **handle)
 			cur --;
 		}
 
-		if (pid && ser) {
+		/* A name without a product (Drive_<serial>) is a drive of the default product */
+		state->product_id = DEFAULT_PRODUCT_ID;
+		if (ser && ! strchr(ser, '/')) {
 			ret = asprintf(&state->serial_number, "%s", ser);
 			if (ret < 0) {
 				ltfsmsg(ALC0002E, "filedebug_open: serial & pid");
@@ -2795,6 +2798,9 @@ int filedebug_get_device_list(struct tc_drive_info *buf, int count)
 				return -ENOMEM;
 			}
 
+			/* Each name on its own: a name without a product is of the default product */
+			pid = DEFAULT_PRODUCT_ID;
+			ser = "";
 			for (i = strlen(tmp) - 1; i > 0; --i) {
 				if (tmp[i] == '.') {
 					tmp[i] = '\0';

@@ -1644,6 +1644,15 @@ def test_root_reports_the_sum_of_the_capacities_that_a_drive_has_told(library):
     assert st.f_bavail == one["remaining_dp"] + three["remaining_dp"]
 
 
+def test_drive_file_without_a_product_is_a_drive_of_the_default_product(library):
+    """A file drive named Drive_<serial>, with no product, made altfs die when it was opened."""
+    m = library(drives="DRV001", opts=VOLUMES, library_drives=("DRV001",), cartridges={S0: "AAA001L5"})
+    assert read_objects(m.mnt / "drives" / "DRV001" / "status")[0]["status"] == "AVAILABLE"
+    _formatted(m, "AAA001L5")
+    assert _mv(m.mnt / "tapes" / "AAA001L5", m.mnt / "drives" / "DRV001" / "mount").returncode == 0
+    _mounted(m, "AAA001L5")
+
+
 def test_altfsctl_show_prints_the_texts_as_tables(library):
     """altfsctl show reads the keys the mount writes."""
     altfsctl = shutil.which("altfsctl")
