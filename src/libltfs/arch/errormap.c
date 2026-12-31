@@ -363,6 +363,8 @@ static struct error_map fuse_error_list[] = {
 	{ LTFS_IE_NOT_ACCESSIBLE,        "AEI6013E", EACCES},
 	{ LTFS_CHANGER_NOT_READY,        "AEI6014E", EAGAIN},
 	{ LTFS_TAPE_IN_DRIVE,            "AEI6015E", EBUSY},
+	{ LTFS_VOLUME_BUSY,              "AEI6016E", EBUSY},
+	{ LTFS_VOLUME_SERVER_ENDED,      "AEI6017E", EIO},
 	{ EDEV_NO_SENSE,                 "AED0000E", EIO},
 	{ EDEV_OVERRUN,                  "AED0002E", EIO},
 	{ EDEV_UNDERRUN,                 "AED0003E", ENODATA},

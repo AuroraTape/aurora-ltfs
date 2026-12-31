@@ -7,6 +7,9 @@ taking it down again. The reference for the commands is
 [altfsctl(8)](reference/altfsctl.md); the mount options are in
 [altfs(8)](reference/altfs.md).
 
+A tape library runs under the same unit, set up with `altfsctl add-library`.
+[Mounting a tape library](TAPE_LIBRARY.md) covers what differs.
+
 ## When to use the service
 
 A mount started from a login shell belongs to the login session. At shutdown,

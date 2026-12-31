@@ -324,5 +324,7 @@ root:table {
 		AEI6013E:string { "The import/export station cannot be used" }
 		AEI6014E:string { "The medium changer is not ready (door or magazine open)" }
 		AEI6015E:string { "The cartridge is in another drive" }
+		AEI6016E:string { "The volume is in use: a file is open or a process is inside" }
+		AEI6017E:string { "The process that served the volume ended on its own" }
 	}
 }

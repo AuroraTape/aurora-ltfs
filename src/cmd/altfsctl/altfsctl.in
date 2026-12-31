@@ -35,15 +35,18 @@
 #
 """Set up LTFS mounts as system services (altfs@<serial>.service).
 
-Each instance runs altfs as the "altfs" user. This command checks the
-environment that needs, keeps the per-instance settings in
+Each instance runs altfs as the "altfs" user, on a tape drive or on the
+medium changer of a tape library. This command checks the environment
+that needs, keeps the per-instance settings in
 <sysconfdir>/altfs/<serial>.conf and enables / disables the instances.
-Starting and stopping stay with systemctl. See altfsctl(8).
+Starting and stopping stay with systemctl. "show" prints the texts of a
+tape library mount as tables. See altfsctl(8).
 """
 
 import argparse
 import glob
 import grp
+import json
 import os
 import pwd
 import re
@@ -63,6 +66,9 @@ CONFDIR = _TEST.get("ALTFSCTL_CONFDIR", os.path.join(SYSCONFDIR, "altfs"))
 FUSE_CONF = _TEST.get("ALTFSCTL_FUSE_CONF", "/etc/fuse.conf")
 SYSTEMCTL = _TEST.get("ALTFSCTL_SYSTEMCTL", "systemctl")
 SERVICE_USER = _TEST.get("ALTFSCTL_USER", "altfs")
+# Where a tape library mount keeps what it knows of the library, below
+# "tapelib" (the default of altfs -o tapelib_data_dir)
+STATEDIR = _TEST.get("ALTFSCTL_STATEDIR", "/var/lib/altfs")
 TAPE_GROUP = _TEST.get("ALTFSCTL_TAPE_GROUP", "tape")
 ALLOW_NONROOT = bool(_TEST)
 
@@ -162,12 +168,15 @@ def replace_file(path, text):
         raise
 
 
-def write_conf(serial, mountpoint, options, device):
+def write_conf(serial, mountpoint, options, device, kind=None):
     lines = ["# altfs@%s.service, written by altfsctl. See altfsctl(8)." % serial,
              "MOUNTPOINT=" + quote(mountpoint),
              "OPTIONS=" + quote(" ".join(options))]
     if device:
         lines.append("DEVICE=" + quote(device))
+    if kind:
+        # Read by altfsctl only: altfs tells a changer from a drive by itself
+        lines.append("KIND=" + quote(kind))
     os.makedirs(CONFDIR, mode=0o755, exist_ok=True)
     replace_file(conf_path(serial), "\n".join(lines) + "\n")
 
@@ -247,7 +256,7 @@ def check_device(report, node, tape_gid):
                     "rules of the distribution")
 
 
-def run_checks(serial=None, device=None, fix_fuse=False):
+def run_checks(serial=None, device=None, fix_fuse=False, drives=()):
     report = Report()
 
     if fuse_conf_allows_other():
@@ -294,6 +303,17 @@ def run_checks(serial=None, device=None, fix_fuse=False):
             report.fail("drive %s is not listed by \"altfs -o device_list\"" % serial,
                         "is it connected and switched on? (run the check as root)")
 
+    # Drives of a tape library: the mount goes on without a drive it cannot
+    # open and leaves it out of use, so a missing one is not a failure
+    for drive in drives:
+        node = find_drive(drive)
+        if node:
+            report.ok("drive %s is %s" % (drive, node))
+            check_device(report, node, tape_gid)
+        else:
+            report.note("drive %s is not listed by \"altfs -o device_list\": the mount "
+                        "leaves it out of use until it can be opened" % drive)
+
     if not os.path.isdir("/run/systemd/system"):
         report.note("systemd is not running on this system: the instances cannot start")
 
@@ -325,7 +345,51 @@ def parse_gid(value):
         raise Failure("group %s does not exist" % value)
 
 
+def common_options(args):
+    options = []
+    if args.gid is not None:
+        options += ["-o", "gid=%d" % parse_gid(args.gid)]
+    if args.umask is not None:
+        if not re.fullmatch(r"[0-7]{1,4}", args.umask):
+            raise Failure("--umask takes an octal mode such as 007")
+        options += ["-o", "umask=" + args.umask]
+    for opt in args.option or []:
+        if any(c.isspace() for c in opt):
+            raise Failure("an option must not contain white space: %r" % opt)
+        options += ["-o", opt]
+    return options
+
+
 def cmd_add(args):
+    options = []
+    if not args.no_wait_medium:
+        options += ["-o", "wait_medium"]
+    return set_up(args, options)
+
+
+def cmd_add_library(args):
+    drives = []
+    if args.drives:
+        drives = [d for d in re.split(r"[,:]", args.drives) if d]
+        for drive in drives:
+            if not SERIAL_RE.fullmatch(drive):
+                raise Failure("%r is not a drive serial" % drive)
+    options = ["-o", "drives=" + ":".join(drives)] if drives else []
+    return set_up(args, options, kind="library", drives=drives)
+
+
+def make_library_state_dir(pw):
+    """The directory a tape library mount keeps its records in, for the service user."""
+    path = os.path.join(STATEDIR, "tapelib")
+    os.makedirs(STATEDIR, mode=0o755, exist_ok=True)
+    if not os.path.isdir(path):
+        os.mkdir(path, 0o755)
+    if os.stat(path).st_uid != pw.pw_uid:
+        os.chown(path, pw.pw_uid, pw.pw_gid)
+    return path
+
+
+def set_up(args, options, kind=None, drives=()):
     require_root()
     check_serial(args.serial)
     mountpoint = os.path.normpath(args.mountpoint)
@@ -337,22 +401,18 @@ def cmd_add(args):
         raise Failure("%s is already set up (%s); use --force to replace the settings"
                       % (args.serial, conf_path(args.serial)))
 
-    options = []
-    if not args.no_wait_medium:
-        options += ["-o", "wait_medium"]
-    if args.gid is not None:
-        options += ["-o", "gid=%d" % parse_gid(args.gid)]
-    if args.umask is not None:
-        if not re.fullmatch(r"[0-7]{1,4}", args.umask):
-            raise Failure("--umask takes an octal mode such as 007")
-        options += ["-o", "umask=" + args.umask]
-    for opt in args.option or []:
-        if any(c.isspace() for c in opt):
-            raise Failure("an option must not contain white space: %r" % opt)
-        options += ["-o", opt]
+    options = options + common_options(args)
 
     fix = args.fix_fuse_conf and not fuse_conf_allows_other()
-    report = run_checks(args.serial, args.device, fix_fuse=fix)
+    if kind == "library":
+        # No list of changers to look the serial up in: only a device that
+        # was named is checked
+        report = run_checks(None, args.device, fix_fuse=fix, drives=drives)
+        if not args.device:
+            report.note("the medium changer %s is not looked up: altfs finds it when "
+                        "the instance starts" % args.serial)
+    else:
+        report = run_checks(args.serial, args.device, fix_fuse=fix)
     if report.failed:
         raise Failure("nothing was changed: fix the items above and run again")
 
@@ -379,7 +439,10 @@ def cmd_add(args):
     if fix:
         fix_fuse_conf()
 
-    write_conf(args.serial, mountpoint, options, args.device)
+    if kind == "library":
+        print("%s: records of the library are kept below it" % make_library_state_dir(pw))
+
+    write_conf(args.serial, mountpoint, options, args.device, kind)
     print("%s: written" % conf_path(args.serial))
     if args.enable:
         systemctl("enable", unit(args.serial))
@@ -428,23 +491,111 @@ def cmd_list(args):
         serial = os.path.basename(path)[:-len(".conf")]
         if not SERIAL_RE.fullmatch(serial):
             continue
-        mountpoint = read_conf(serial).get("MOUNTPOINT", "")
-        rows.append((serial, unit_state(serial, "is-enabled"),
-                     unit_state(serial, "is-active"), mountpoint))
+        conf = read_conf(serial)
+        rows.append((serial, conf.get("KIND", "drive"), unit_state(serial, "is-enabled"),
+                     unit_state(serial, "is-active"), conf.get("MOUNTPOINT", "")))
     if not rows:
         print("No instances are set up (%s)" % CONFDIR)
         return 0
-    header = ("SERIAL", "ENABLED", "ACTIVE", "MOUNTPOINT")
-    widths = [max(len(r[i]) for r in rows + [header]) for i in range(3)]
-    for r in [header] + rows:
-        print("  ".join(r[i].ljust(widths[i]) for i in range(3)) + "  " + r[3])
+    header = ("SERIAL", "KIND", "ENABLED", "ACTIVE", "MOUNTPOINT")
+    print_table(header, rows)
+    return 0
+
+
+def print_table(header, rows):
+    """Columns padded to their widest cell; the last one is left as it is."""
+    last = len(header) - 1
+    widths = [max(len(r[i]) for r in list(rows) + [header]) for i in range(last)]
+    for r in [header] + list(rows):
+        print(("  ".join(r[i].ljust(widths[i]) for i in range(last)) + "  " + r[last]).rstrip())
+
+
+# --- the texts of a tape library mount --------------------------------------
+
+def read_objects(path):
+    """The JSON objects of a text of the mount, one per line."""
+    objects = []
+    try:
+        with open(path) as f:
+            for line in f:
+                if line.strip():
+                    objects.append(json.loads(line))
+    except FileNotFoundError:
+        raise Failure("%s does not exist: is a tape library mounted there?" % path)
+    except ValueError as e:
+        raise Failure("%s: %s" % (path, e))
+    return objects
+
+
+def cell(value):
+    if value is None or value == "":
+        return "-"
+    if value is True:
+        return "yes"
+    if value is False:
+        return "no"
+    return str(value)
+
+
+def gib(mib):
+    return "-" if mib is None else "%.1f" % (mib / 1024.0)
+
+
+def cmd_show(args):
+    root = args.library
+    if not os.path.isdir(root):
+        check_serial(root)
+        root = read_conf(root).get("MOUNTPOINT", "")
+    status = read_objects(os.path.join(root, "tape-library", "status"))
+    if len(status) != 1:
+        raise Failure("%s: not the status of a tape library" % root)
+    lib = status[0]
+    changer = lib.get("changer", {})
+    own = lib.get("altfs", {})
+
+    print("Library %s: %s (%s)" % (cell(lib.get("serial")), cell(lib.get("status")),
+                                   cell(lib.get("severity"))))
+    print("  %s %s %s" % (cell(changer.get("vendor")), cell(changer.get("model")),
+                          cell(changer.get("product_rev"))))
+    print("  cartridges %s, unlabeled %s, drives %s, free slots %s, free I/E slots %s"
+          % tuple(cell(changer.get(k)) for k in
+                  ("tapes", "unlabeled", "drives", "storage_free", "ie_free")))
+    print("  volumes %s, operations in progress %s, inventory of %s"
+          % (cell(own.get("volumes")), cell(own.get("jobs")),
+             cell(changer.get("inventory_time"))))
+
+    rows = []
+    for name in ("drives", os.path.join("excluded", "drives")):
+        for d in read_objects(os.path.join(root, name, "list")):
+            a, c = d.get("altfs", {}), d.get("changer", {})
+            last = "-"
+            if a.get("last_job"):
+                last = "%s %s: %s" % (a["last_job"], cell(a.get("last_tape")),
+                                      cell(a.get("last_result")))
+            rows.append((cell(d.get("serial")), cell(d.get("status")), cell(c.get("tape")),
+                         cell(a.get("volume")), cell(a.get("job")), last))
+    print()
+    print_table(("DRIVE", "STATUS", "CARTRIDGE", "VOLUME", "OPERATION", "LAST OPERATION"), rows)
+
+    rows = []
+    for name in ("tapes", os.path.join("excluded", "tapes")):
+        for t in read_objects(os.path.join(root, name, "list")):
+            a, c, m = t.get("altfs", {}), t.get("changer", {}), t.get("media", {})
+            where = cell(c.get("drive")) if c.get("drive") else \
+                "%s %s" % (cell(c.get("where")), cell(c.get("address")))
+            rows.append((cell(t.get("name")), cell(t.get("status")), where,
+                         cell(a.get("mount_mode")), gib(m.get("total_dp")),
+                         gib(m.get("remaining_dp")), cell(m.get("read_errors"))))
+    print()
+    print_table(("CARTRIDGE", "STATUS", "WHERE", "MOUNT", "GiB", "FREE GiB", "READ ERRORS"), rows)
     return 0
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="altfsctl",
-        description="Set up LTFS mounts as system services (altfs@<serial>.service). "
+        description="Set up LTFS mounts of tape drives and tape libraries as system "
+                    "services (altfs@<serial>.service). "
                     "Start and stop them with systemctl.")
     sub = parser.add_subparsers(dest="command", metavar="command")
     sub.required = True
@@ -471,6 +622,26 @@ def main(argv=None):
     p.add_argument("--enable", action="store_true", help="also start it at boot")
     p.add_argument("--force", action="store_true", help="replace existing settings")
     p.set_defaults(func=cmd_add)
+
+    p = sub.add_parser("add-library", help="set up the mount of a tape library")
+    p.add_argument("serial", help="serial of the medium changer; the instance name")
+    p.add_argument("mountpoint", help="absolute path; created and given to the altfs user")
+    p.add_argument("--device", help="device to open instead of the serial")
+    p.add_argument("--drives", metavar="SERIAL[,SERIAL...]",
+                   help="drives of the library the mount uses from its start")
+    p.add_argument("--gid", help="group that owns the files on the volumes (name or number)")
+    p.add_argument("--umask", help="permission bits removed from files and directories, octal")
+    p.add_argument("-o", "--option", action="append", metavar="OPTION",
+                   help="further altfs option, without the -o (repeatable)")
+    p.add_argument("--fix-fuse-conf", action="store_true",
+                   help="add user_allow_other to /etc/fuse.conf if it is missing")
+    p.add_argument("--enable", action="store_true", help="also start it at boot")
+    p.add_argument("--force", action="store_true", help="replace existing settings")
+    p.set_defaults(func=cmd_add_library)
+
+    p = sub.add_parser("show", help="show the state of a mounted tape library")
+    p.add_argument("library", help="serial of a library that is set up, or a mount point")
+    p.set_defaults(func=cmd_show)
 
     p = sub.add_parser("remove", help="remove the settings of a stopped instance")
     p.add_argument("serial")

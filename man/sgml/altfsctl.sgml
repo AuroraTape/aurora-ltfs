@@ -41,6 +41,28 @@
       </cmdsynopsis>
       <cmdsynopsis>
         <command>&dhcommand;</command>
+        <arg choice="plain">add-library</arg>
+        <arg><option>--device <replaceable>DEVICE</replaceable></option></arg>
+        <arg><option>--drives <replaceable>SERIAL</replaceable>[,<replaceable>SERIAL</replaceable>...]</option></arg>
+        <arg><option>--gid <replaceable>GROUP</replaceable></option></arg>
+        <arg><option>--umask <replaceable>MASK</replaceable></option></arg>
+        <arg rep="repeat"><option>-o <replaceable>OPTION</replaceable></option></arg>
+        <arg><option>--fix-fuse-conf</option></arg>
+        <arg><option>--enable</option></arg>
+        <arg><option>--force</option></arg>
+        <arg choice="plain"><replaceable>SERIAL</replaceable></arg>
+        <arg choice="plain"><replaceable>MOUNTPOINT</replaceable></arg>
+      </cmdsynopsis>
+      <cmdsynopsis>
+        <command>&dhcommand;</command>
+        <arg choice="plain">show</arg>
+        <group choice="req">
+          <arg choice="plain"><replaceable>SERIAL</replaceable></arg>
+          <arg choice="plain"><replaceable>MOUNTPOINT</replaceable></arg>
+        </group>
+      </cmdsynopsis>
+      <cmdsynopsis>
+        <command>&dhcommand;</command>
         <group choice="req">
           <arg choice="plain">remove</arg>
           <arg choice="plain">enable</arg>
@@ -57,10 +79,12 @@
     <refsect1>
       <title>DESCRIPTION</title>
       <para>
-        <command>&dhcommand;</command> sets up the mount of a tape drive as a system
+        <command>&dhcommand;</command> sets up the mount of a tape drive, or of a tape
+        library, as a system
         service: an instance <filename>altfs@<replaceable>SERIAL</replaceable>.service</filename>
         of the unit template <filename>altfs@.service</filename>, named after the serial
-        number of the drive (see <command>altfs -o device_list</command>), which does not
+        number of the drive (see <command>altfs -o device_list</command>) or of the medium
+        changer of the library, which does not
         change across reboots unlike <filename>/dev/sg<replaceable>N</replaceable></filename>.
       </para>
       <para>
@@ -110,6 +134,36 @@
           </listitem>
         </varlistentry>
         <varlistentry>
+          <term><option>add-library</option> <replaceable>SERIAL</replaceable> <replaceable>MOUNTPOINT</replaceable></term>
+          <listitem>
+            <para>
+              Sets up the mount of a tape library, as <command>add</command> does for a drive.
+              <replaceable>SERIAL</replaceable> is the serial number of the medium changer; the
+              instance uses the same unit template, because <command>altfs</command> tells a
+              medium changer from a drive by itself. The drives of <option>--drives</option> are
+              checked like the drive of <command>add</command>, but one that is not listed by
+              <command>altfs -o device_list</command> only gets a note: the mount goes on
+              without a drive it cannot open. The medium changer itself is checked only when
+              <option>--device</option> names it. The instance does not wait for a cartridge.
+              The command also creates <filename>/var/lib/altfs/tapelib</filename>, where the
+              mount keeps what it knows of the library, for the user <literal>altfs</literal>.
+            </para>
+          </listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>show</option> <replaceable>SERIAL</replaceable> | <replaceable>MOUNTPOINT</replaceable></term>
+          <listitem>
+            <para>
+              Prints the state of a mounted tape library as tables: the library, its drives and
+              its cartridges, those the mount does not use included. It reads the files
+              <filename>tape-library/status</filename>, <filename>drives/list</filename> and
+              <filename>tapes/list</filename> of the mount, which only root and the user of the
+              mount can read. <replaceable>SERIAL</replaceable> is a library that is set up;
+              a directory is taken as the mount point.
+            </para>
+          </listitem>
+        </varlistentry>
+        <varlistentry>
           <term><option>remove</option> <replaceable>SERIAL</replaceable></term>
           <listitem>
             <para>
@@ -132,7 +186,7 @@
         <varlistentry>
           <term><option>list</option></term>
           <listitem>
-            <para>Lists the instances that are set up, whether they are enabled and active, and their mount points.</para>
+            <para>Lists the instances that are set up, whether each is a drive or a library, whether they are enabled and active, and their mount points.</para>
           </listitem>
         </varlistentry>
       </variablelist>
@@ -148,6 +202,17 @@
               The device the instance opens (<option>-o devname=</option> of
               <command>altfs</command>), instead of looking the drive up by
               <replaceable>SERIAL</replaceable>.
+            </para>
+          </listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>--drives <replaceable>SERIAL</replaceable>[,<replaceable>SERIAL</replaceable>...]</option></term>
+          <listitem>
+            <para>
+              For <command>add-library</command>: the drives of the library that the mount
+              opens at its start (<option>-o drives</option> of <command>altfs</command>).
+              Without it the mount starts with no drive, and drives are taken into use by
+              renaming them in the mount.
             </para>
           </listitem>
         </varlistentry>
@@ -259,7 +324,8 @@
               Settings of an instance, read by the unit:
               <literal>MOUNTPOINT=</literal>, <literal>OPTIONS=</literal> (further
               <command>altfs</command> options) and, with <option>--device</option>,
-              <literal>DEVICE=</literal>.
+              <literal>DEVICE=</literal>. <literal>KIND=library</literal> marks the instance of
+              a tape library for <command>list</command>.
             </para>
           </listitem>
         </varlistentry>
@@ -288,6 +354,10 @@
       <para>Mount it on /mnt/ltfs at boot, readable and writable for the group tapeusers only, and start it now:</para>
       <blockquote><para># altfsctl add --gid tapeusers --umask 007 --enable 10WT019481 /mnt/ltfs</para></blockquote>
       <blockquote><para># systemctl start altfs@10WT019481.service</para></blockquote>
+      <para>Mount the tape library of the medium changer 78A1234 with two of its drives, and show its state:</para>
+      <blockquote><para># altfsctl add-library --drives 10WT019481,10WT019482 --enable 78A1234 /mnt/lib</para></blockquote>
+      <blockquote><para># systemctl start altfs@78A1234.service</para></blockquote>
+      <blockquote><para># altfsctl show 78A1234</para></blockquote>
       <para>Unmount and stop, then remove the setup:</para>
       <blockquote><para># systemctl stop altfs@10WT019481.service</para></blockquote>
       <blockquote><para># altfsctl remove 10WT019481</para></blockquote>

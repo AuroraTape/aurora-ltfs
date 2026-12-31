@@ -1,9 +1,10 @@
 /*
 **
-**  OO_Copyright_BEGIN
+**  OA_Copyright_BEGIN
 **
 **
 **  Copyright 2010, 2022 IBM Corp. All rights reserved.
+**  Copyright 2026,      Aurora Tape Project contributors. All rights reserved.
 **
 **  Redistribution and use in source and binary forms, with or without
 **   modification, are permitted provided that the following conditions
@@ -30,7 +31,7 @@
 **  POSSIBILITY OF SUCH DAMAGE.
 **
 **
-**  OO_Copyright_END
+**  OA_Copyright_END
 **
 *************************************************************************************
 **
@@ -63,6 +64,7 @@ extern "C" {
 #endif
 
 #ifdef mingw_PLATFORM
+#include <signal.h>
 #include "libltfs/arch/win/win_util.h"
 #endif
 
@@ -104,6 +106,9 @@ struct ltfs_fuse_data {
 	const char *iosched_backend_name; /**< Name or path to the I/O scheduler backend library */
 	const char *dcache_backend_name;  /**< Name or path to the dentry cache library */
 	const char *kmi_backend_name;     /**< Name or path to the key manager interface backend library */
+	const char *changer_backend_name; /**< Name or path to the medium changer backend library */
+	const char *drives;               /**< Drives a library mount uses, serial numbers apart by ':' (-o drives) */
+	const char *tapelib_data_dir;     /**< Where a library mount keeps what it knows of each library (-o tapelib_data_dir) */
 
 	const char *config_file;       /**< Path to ltfs.conf */
 	const char *work_directory;    /**< The directory where LTFS will put its temporary files */
@@ -143,6 +148,13 @@ struct ltfs_fuse_data {
 	char *str_append_only_mode;    /**< option sting of scsi_append_only_mode */
 	int append_only_mode;          /**< Use append-only mode */
 
+	/* A volume of a library mount: set up in the parent, served by a child */
+	bool in_library;               /**< single_drive_setup() / single_drive_serve() run in a library parent / child */
+	bool device_opened;            /**< The device of 'data' is open (a library parent keeps it over the mounts) */
+	int setup_error;               /**< libaltfs error code of the last failed single_drive_setup(), 0 if unknown */
+	struct fuse *fuse;             /**< In a library child: the FUSE instance, from the mount to the unmount */
+	volatile sig_atomic_t stop_asked; /**< In a library child: a signal asked for the end */
+
 	ltfs_mutex_t file_table_lock; /**< Controls access to 'open_files' */
 	struct file_info *file_table;    /**< Hash table of open file handles */
 };
@@ -150,6 +162,10 @@ struct ltfs_fuse_data {
 #ifdef __cplusplus
 }
 #endif
+
+int single_drive_setup(struct fuse_args *args, struct ltfs_fuse_data *priv);
+int single_drive_serve(struct fuse_args *args, struct ltfs_fuse_data *priv);
+int mkdir_p(const char *path, mode_t mode);
 
 /**
  * This structure holds information about individual file handles.
@@ -214,5 +230,11 @@ struct file_info {
  * Actually used in libltfs for handling periodic sync
 #define REQ_SYNC        fffe
 */
+
+/* What a library mount knows of a library is kept under <this>/<serial>/state; cache is next to it */
+#define TAPELIB_DEFAULT_DATA_DIR "/var/lib/altfs/tapelib"
+
+int library_probe(struct ltfs_fuse_data *priv);
+int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv);
 
 #endif /* __ltfs_fuse_h__ */

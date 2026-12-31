@@ -1340,6 +1340,14 @@ void * ltfs_fuse_mount(struct fuse_conn_info *conn)
 
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_MOUNT), 0, 0);
 
+	if (priv->in_library) {
+		/* The signal handler of a library child ends this loop. A signal that came
+		 * before there was a loop is answered now. */
+		priv->fuse = fuse_get_context()->fuse;
+		if (priv->stop_asked)
+			fuse_exit(priv->fuse);
+	}
+
 	if (priv->devname && (priv->device_closed || priv->pid_orig != getpid())) {
 		/*
 		 * Reopen device when it was closed before fuse_main() (macOS
@@ -1436,6 +1444,9 @@ void ltfs_fuse_umount(void *userdata)
 	struct ltfs_fuse_data *priv = userdata;
 
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_UNMOUNT), 0, 0);
+
+	/* Nothing to end any more: a signal from here on has no effect (library child) */
+	priv->fuse = NULL;
 
 	if (periodic_sync_thread_initialized(priv->data))
 		periodic_sync_thread_destroy(priv->data);

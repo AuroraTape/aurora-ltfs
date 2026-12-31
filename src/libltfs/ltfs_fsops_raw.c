@@ -58,6 +58,7 @@
 #include "arch/time_internal.h"
 #include "tape.h"
 #include "dcache.h"
+#include "condition.h"
 
 int ltfs_fsraw_open(const char *path, bool open_write, struct dentry **d, struct ltfs_volume *vol)
 {
@@ -235,6 +236,9 @@ out_unlock:
 		tape_start_fence(vol->device);
 	else if (IS_UNEXPECTED_MOVE(ret))
 		vol->reval = -LTFS_REVAL_FAILED;
+	else
+		condition_space_check(vol); /* the write may have reached an early warning */
+	condition_device_error(ret, vol);
 	tape_device_unlock(vol->device);
 	return ret;
 }
@@ -693,6 +697,12 @@ start:
 					if (nread < 0) {
 						ret = nread;
 						ltfsmsg(ALB0051E, ret);
+						/* A medium error (sense key 3) is of the cartridge and goes to its
+						 * record; a hardware error is of the drive */
+						if (IS_READ_PERM(-ret))
+							condition_read_error(vol);
+						else
+							condition_device_error(ret, vol);
 						goto out_unlock;
 					} else if ((size_t) nread < blockbytes) {
 						ltfsmsg(ALB0052E, (unsigned int)blockbytes, (unsigned int)nread);

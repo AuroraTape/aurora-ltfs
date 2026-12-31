@@ -345,5 +345,6 @@ root:table {
 		ALB0305W:string { "Cannot access directory %s, disabled index capture mode (%d)" }
 		ALB0306I:string { "Index will be captured in %s" }
 		ALB0307I:string { "Index will not be captured" }
+		ALB0308W:string { "Cannot write the condition record of the cartridge to %s (%d)" }
 	}
 }

@@ -260,5 +260,55 @@ root:table {
 		AFS0161D:string { "Refused to write \'%s\': the file is read-only" }
 		AFS0162E:string { "The index_cache_dir option cannot be used with the capture_index option" }
 		AFS0163I:string { "    -o index_cache_dir=<dir>  Keep a copy of the latest index in the directory and mount from it when the tape was not written since" }
+		AFS0164E:string { "Cannot load the medium changer backend \'%s\' (%d)" }
+		AFS0165E:string { "\'%s\' is a tape drive for the tape backend and a medium changer for the medium changer backend. Give the device by a name that only one of them knows" }
+		AFS0166E:string { "Cannot open the medium changer \'%s\' (%d)" }
+		AFS0167I:string { "Mounting the library of the medium changer %s %s (serial number %s): %zu drives, %zu cartridges" }
+		AFS0168I:string { "                              A medium changer mounts its tape library instead of one tape" }
+		AFS0169E:string { "Cannot parse the options of the medium changer backend (%d)" }
+		AFS0170I:string { "Cartridge %s is not in the library any more: what was recorded about it is forgotten" }
+		AFS0171I:string { "    -o changer_backend=<name> Medium changer backend to use (default: the one of the configuration file)" }
+		AFS0172I:string { "    -o drives=<serial>[:<serial>...]  Drives of the tape library that this mount uses (default: none)" }
+		AFS0173I:string { "Drive %s is used by this mount (device %s)" }
+		AFS0174W:string { "Cannot use the drive %s (%d). It stays excluded" }
+		AFS0175I:string { "Drive %s is no longer used by this mount" }
+		AFS0176W:string { "Drive %s is named in -o drives, but the library has no such drive" }
+		AFS0177E:string { "Cannot start a thread for the operation \'%s\' on the drive %s (%d)" }
+		AFS0178I:string { "Cartridge %s is in the drive %s" }
+		AFS0179W:string { "Cannot move the cartridge %s to the drive %s (%d)" }
+		AFS0180I:string { "Cartridge %s is back in storage from the drive %s" }
+		AFS0181W:string { "Cannot return the cartridge %s from the drive %s (%d)" }
+		AFS0182I:string { "The volume of the cartridge %s is mounted on %s (drive %s)" }
+		AFS0183W:string { "Cannot mount the volume of the cartridge %s in the drive %s (%d)" }
+		AFS0184I:string { "The volume of the cartridge %s is unmounted (drive %s)" }
+		AFS0185W:string { "Cannot unmount the volume of the cartridge %s in the drive %s (%d)" }
+		AFS0186W:string { "The process %d that served the volume of the cartridge %s in the drive %s ended on its own (wait status 0x%x)" }
+		AFS0187E:string { "-o drives names the drives of a tape library, and \'%s\' is not a medium changer" }
+		AFS0188I:string { "A read of the cartridge %s failed before (%u times): its volume is mounted read-only" }
+		AFS0189W:string { "No drive that this mount uses can handle the cartridge %s, by what its %s says: it is excluded" }
+		AFS0190I:string { "    -o tapelib_data_dir=<dir>  Where the mount of a tape library keeps what it knows of the library, under <dir>/<serial of the library> (default: %s)" }
+		AFS0191E:string { "Cannot make the directory '%s' for what is known of the library (%d): name another one with -o tapelib_data_dir" }
+		AFS0192I:string { "Drive %s is named in -o drives but was taken out of use by a request: it stays out of use" }
+		AFS0193W:string { "Cannot write the decisions about drives and cartridges to '%s' (%d): they do not outlive this mount" }
+		AFS0194I:string { "Cartridge %s is %s by a request" }
+		AFS0195I:string { "Formatting cartridge %s in drive %s" }
+		AFS0196I:string { "Cartridge %s is formatted in drive %s: volume UUID %s" }
+		AFS0197E:string { "Cannot format cartridge %s in drive %s (%d)" }
+		AFS0198I:string { "Drive %s reads a cartridge like %s and does not write it: its volume is mounted read-only" }
+		AFS0199I:string { "Cartridge %s took the place of cartridge %s in drive %s" }
+		AFS0200W:string { "Cannot put cartridge %s in the place of cartridge %s in drive %s (%d)" }
+		AFS0201W:string { "The cartridge in drive %s has the barcode %s on its label and %s in its memory: it was formatted under another barcode" }
+		AFS0202E:string { "Cartridge %s was formatted in drive %s, and its new volume cannot be read back (%d)" }
+		AFS0203I:string { "Checking the volume of cartridge %s in drive %s" }
+		AFS0204I:string { "The volume of cartridge %s in drive %s is checked: %s, index generation %u" }
+		AFS0205E:string { "Cannot check the volume of cartridge %s in drive %s (%d)" }
+		AFS0206I:string { "Rolling back the volume of cartridge %s in drive %s to index generation %u" }
+		AFS0207I:string { "The rollback of cartridge %s in drive %s ended: index generation %u" }
+		AFS0208E:string { "Cannot roll back the volume of cartridge %s in drive %s (%d)" }
+		AFS0209I:string { "Listing the indexes that the volume of cartridge %s in drive %s can go back to" }
+		AFS0210I:string { "The list of cartridge %s in drive %s ended: %u indexes" }
+		AFS0211E:string { "Cannot list the indexes of the volume of cartridge %s in drive %s (%d)" }
+		AFS0212I:string { "The indexes of the volumes of the library are cached in '%s'" }
+		AFS0213W:string { "Cannot make the directory '%s' for the index cache (%d): the volumes are mounted without it" }
 	}
 }

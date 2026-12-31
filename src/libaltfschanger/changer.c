@@ -145,7 +145,9 @@ static bool _is_not_ready(int ret)
 
 static bool _is_ua(int ret)
 {
-	return ret < 0 && IS_UNIT_ATTENTION(-ret);
+	/* A power-on reset that the backend found out by itself is outside of the range of
+	 * sense key 6 and says the same as the unit attention */
+	return ret < 0 && (IS_UNIT_ATTENTION(-ret) || ret == -EDEV_REAL_POWER_ON_RESET);
 }
 
 /* A move whose outcome is unknown: the command may or may not have run */
@@ -722,24 +724,8 @@ static int _after_ua(struct changer *ch, int ret, int depth)
 			ch->stale = false;
 			ltfs_thread_mutex_unlock(&ch->cache_lock);
 			return 0;
-		case EDEV_IE_ACCESSED: {
-			struct changer_element *el = NULL;
-			size_t n = 0, i;
-			scope = "import/export elements";
-			ltfsmsg(ACL0007W, -ret, ch->devname, scope);
-			r = _get_elements(ch, CHANGER_ELEMENT_IMPORT_EXPORT, 0, 0, &el, &n, depth + 1);
-			if (r < 0)
-				return r;
-			ltfs_thread_mutex_lock(&ch->cache_lock);
-			for (i = 0; i < n && r == 0; i++)
-				r = _apply_element(ch, &el[i]);
-			if (r == 0)
-				ch->stale = false;
-			ltfs_thread_mutex_unlock(&ch->cache_lock);
-			free(el);
-			return r;
-		}
 		case EDEV_POR_OR_BUS_RESET:
+		case EDEV_REAL_POWER_ON_RESET:
 		case EDEV_CONFIGURE_CHANGED:
 		case EDEV_TIME_STAMP_CHANGED:
 			scope = "device information and every element";
@@ -755,6 +741,12 @@ static int _after_ua(struct changer *ch, int ret, int depth)
 			}
 			return _rescan(ch, false, depth + 1);
 		default:
+			/*
+			 * A cartridge was put in or taken out (EDEV_MEDIUM_MAY_BE_CHANGED,
+			 * EDEV_IE_ACCESSED, EDEV_DOOR_CLOSED) or something unknown happened: the
+			 * whole library is read again. Which elements such a condition stands for
+			 * differs from one device to the next.
+			 */
 			scope = "every element";
 			ltfsmsg(ACL0007W, -ret, ch->devname, scope);
 			return _rescan(ch, false, depth + 1);
@@ -1107,17 +1099,37 @@ stale:
 	return r < 0 ? r : -LTFS_INVENTORY_STALE;
 }
 
-/* The changer must be answering before an operation starts */
-static int _require_ready(struct changer *ch)
+/*
+ * The one place where the tables are brought in line with the device. Every operation
+ * starts here, and nothing else does it: no thread watches the changer, and a caller that
+ * reads the tables gets them as they were committed last.
+ *
+ * TEST UNIT READY is sent first. The device tells of what was done to it from outside (a
+ * cartridge put in or taken out at the panel) with a unit attention on the next command,
+ * once. Asking for it here, before the checks of the operation, means the tables are read
+ * again first and the operation works on what is there.
+ *
+ * wait: give a device that is not ready the time of opts.ready_wait to come back
+ */
+static int _refresh_inventory(struct changer *ch, bool wait)
 {
 	int ret;
 
-	if (ch->ready && !ch->stale)
-		return 0;
-	ret = _wait_ready(ch, ch->opts.ready_wait, 0);
+	if (wait) {
+		ret = _wait_ready(ch, ch->opts.ready_wait, 0);
+	} else {
+		ret = ch->backend->test_unit_ready(ch->backend_data);
+		if (_is_ua(ret)) {
+			ret = _after_ua(ch, ret, 0);
+		} else if (_is_not_ready(ret)) {
+			_set_ready(ch, false, -ret, true);
+			ret = -LTFS_CHANGER_NOT_READY;
+		}
+	}
 	if (ret < 0)
 		return ret;
-	return _rescan(ch, false, 0);
+	/* It came back without telling: nothing in the tables can be relied on */
+	return (!ch->ready || ch->stale) ? _rescan(ch, false, 0) : 0;
 }
 
 /* A barcode that is not in the tables may be on the picker: wait, re-read, look again */
@@ -1341,6 +1353,13 @@ void changer_close(struct changer *ch)
 	free(ch);
 }
 
+void changer_close_raw(struct changer *ch)
+{
+	/* No lock: the threads that held one are not in this process */
+	if (ch && ch->backend && ch->backend->close_raw && ch->backend_data)
+		ch->backend->close_raw(ch->backend_data);
+}
+
 void *changer_backend_handle(struct changer *ch)
 {
 	return ch ? ch->backend_data : NULL;
@@ -1468,21 +1487,20 @@ int changer_wait_ready(struct changer *ch, unsigned seconds)
 	return ret;
 }
 
-int changer_check_attention(struct changer *ch)
+void changer_inventory_time(struct changer *ch, struct ltfs_timespec *when)
+{
+	ltfs_thread_mutex_lock(&ch->cache_lock);
+	*when = ch->inventory_time;
+	ltfs_thread_mutex_unlock(&ch->cache_lock);
+}
+
+int changer_refresh_inventory(struct changer *ch)
 {
 	int ret;
 
 	CHECK_ARG_NULL(ch, -LTFS_NULL_ARG);
 	ltfs_thread_mutex_lock(&ch->cmd_lock);
-	ret = ch->backend->test_unit_ready(ch->backend_data);
-	if (_is_ua(ret))
-		ret = _after_ua(ch, ret, 0);
-	else if (_is_not_ready(ret)) {
-		_set_ready(ch, false, -ret, true);
-		ret = -LTFS_CHANGER_NOT_READY;
-	} else if (ret == 0 && (!ch->ready || ch->stale)) {
-		ret = _rescan(ch, false, 0);	/* it came back without telling us */
-	}
+	ret = _refresh_inventory(ch, false);
 	ltfs_thread_mutex_unlock(&ch->cmd_lock);
 	return ret;
 }
@@ -1516,7 +1534,7 @@ static int _load_once(struct changer *ch, const char *barcode, const char *seria
 	struct changer_drive d;
 	int ret;
 
-	ret = _require_ready(ch);
+	ret = _refresh_inventory(ch, true);
 	if (ret < 0)
 		return ret;
 	ret = _lookup_drive(ch, serial, &d);
@@ -1587,7 +1605,7 @@ static int _return_once(struct changer *ch, const char *serial)
 	uint16_t dest;
 	int ret;
 
-	ret = _require_ready(ch);
+	ret = _refresh_inventory(ch, true);
 	if (ret < 0)
 		return ret;
 	ret = _lookup_drive(ch, serial, &d);
@@ -1628,7 +1646,7 @@ static int _swap_once(struct changer *ch, const char *barcode, const char *seria
 	uint16_t dest2;
 	int ret;
 
-	ret = _require_ready(ch);
+	ret = _refresh_inventory(ch, true);
 	if (ret < 0)
 		return ret;
 	ret = _lookup_drive(ch, serial, &d);
@@ -1730,7 +1748,7 @@ static int _export_once(struct changer *ch, const char *barcode)
 	bool any_usable = false;
 	int ret;
 
-	ret = _require_ready(ch);
+	ret = _refresh_inventory(ch, true);
 	if (ret < 0)
 		return ret;
 	ret = _lookup_tape(ch, barcode, &t);
@@ -1787,7 +1805,7 @@ static int _import_once(struct changer *ch, const char *barcode)
 	uint16_t dest;
 	int ret;
 
-	ret = _require_ready(ch);
+	ret = _refresh_inventory(ch, true);
 	if (ret < 0)
 		return ret;
 	ret = _lookup_tape(ch, barcode, &t);

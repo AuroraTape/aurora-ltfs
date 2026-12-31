@@ -27,6 +27,8 @@ Show help information
 **-o devname=** *name*  
 Tape device name. On Linux, *name* is like '/dev/IBMtape0', on OSX, *name* is like '0'(default: )
 
+When *name* is the medium changer of a tape library, the library is mounted instead of one drive. See TAPE LIBRARY OPTIONS.
+
 **-o work_directory=** *dir*  
 LTFS work directory (default: )
 
@@ -101,6 +103,21 @@ Specify symbolic link type (default: posix)
 >
 > **live**  
 > LTFS replaces mount point path by current mount point
+
+## TAPE LIBRARY OPTIONS (MOUNT OPTIONS)
+
+With the medium changer of a tape library in **-o devname**, the mount point shows the cartridges and the drives of the library as files: *tapes/*, *drives/*, *ie-slot/*, *excluded/* and *tape-library/status*. A read returns the state of a cartridge or a drive as JSON. A rename moves a cartridge into a drive or back, mounts or unmounts its volume, or takes a drive or a cartridge out of use. A mounted volume is the directory named after its barcode in the mount point. No cartridge is moved and no volume is mounted unless an operation asks for it. The other mount options apply to every volume. A tape library is mounted on Linux only. A user who is not root has to add **-o allow_other**.
+
+**-o drives=** *serial* **\[:** *serial* **...\]**  
+The drives of the library that the mount opens at its start, by serial number. A drive that cannot be opened does not stop the mount. A drive that is not named is listed under *excluded/drives/* and can be taken into use later. A request to use or not to use a drive is kept and stands over this option at the next mount.
+
+**-o changer_backend=** *name*  
+The medium changer plugin (default: the default changer plugin of the configuration file)
+
+**-o tapelib_data_dir=** *dir*  
+Where the mount keeps what it knows of the library, under *dir*/\[serial of the library\]: the state of each cartridge with its read errors, the last error of each drive, and the drives and cartridges that a request took out of use (default: /var/lib/altfs/tapelib)
+
+The copies of the indexes of the volumes (see **-o index_cache_dir**) are kept next to it, in *dir*/\[serial of the library\]/cache, unless **-o index_cache_dir** names another directory or **-o capture_index** is given. The mount of a tape library keeps these copies without being asked.
 
 ## FUSE OPTIONS (MOUNT OPTIONS)
 
