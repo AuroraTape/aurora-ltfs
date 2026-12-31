@@ -744,7 +744,7 @@ int main(int argc, char **argv)
 	ltfs_set_log_level(log_level);
 	ltfs_set_syslog_level(syslog_level);
 
-	/* Starting ltfsindextool */
+	/* Starting altfsindextool */
 	ltfsmsg(AIX0001I, PACKAGE_NAME, PACKAGE_VERSION, log_level);
 
 	/* Show command line arguments */

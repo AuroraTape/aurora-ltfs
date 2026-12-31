@@ -36,7 +36,7 @@ def _catalog_lines():
 
 def test_catalogs_use_current_command_names():
     entries = _catalog_lines()
-    old_command = re.compile(r"\b(mkltfs|ltfsck|ltfsindextool)\b")
+    old_command = re.compile(r"\b(mkltfs|ltfsck|ltfsindextool|ltfs)\b")
     stale = {mid: old_command.findall(line)
              for mid, line in entries.items() if old_command.search(line)}
     assert stale == {}, stale
@@ -45,6 +45,7 @@ def test_catalogs_use_current_command_names():
     assert "Starting altfsck," in entries["ACK0001I"]
     assert "Starting altfsindextool," in entries["AIX0001I"]
 
+    # ACK0072E is intentionally not listed: it tells users to run altfs (checked below).
     for mid in ("ALB0047E", "ALB0108E", "ALB0147E", "ALB0238E",
                 "ALB0253E", "ALX0001E", "ACK0065E", "ACK0071E"):
         assert "altfsck" in entries[mid], (mid, entries[mid])

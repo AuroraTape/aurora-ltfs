@@ -290,7 +290,7 @@ root:table {
 		ALB0250E:string { "Cannot read LTFS label: max transfer length is shorter than max LTFS label length (%d)" }
 		ALB0251I:string { "Starting a long wipe operation. This can take over 3 hours" }
 		ALB0252E:string { "Failed to wipe the medium (%d)" }
-		ALB0253E:string { "Use the altfsck command with the --salvage-rollback-points option and select the latest index from the list\n           Then use the altfs command with the -o rollback_mount=<gen> and -o force_mount_no_eod options by specifying the generation" }
+		ALB0253E:string { "Use the altfsck command with the --salvage-rollback-points option and select the latest index from the list\n           Then use the altfs command with -o rollback_mount=<gen> and -o force_mount_no_eod, where <gen> is the generation of that index" }
 		ALB0254I:string { "Encountered the last data on the tape (%d). The last read index generation is %d" }
 		ALB0255E:string { "Failed to initialize file system component (%d)" }
 		ALB0256I:string { "Writing index of %s to %c (Reason: %s, %lld files) %s" }
