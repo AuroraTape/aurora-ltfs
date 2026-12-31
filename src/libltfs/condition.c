@@ -684,6 +684,22 @@ static void format_observe(struct ltfs_volume *vol)
  * The drive has loaded the cartridge, or has tried to: what it says of the medium is
  * recorded. What is known about the format on it stays as it was.
  */
+/*
+ * The cartridge was formatted: what was known of its volume was of the volume before, and
+ * the next mount is the first look at the new one. What is known of the cartridge stays.
+ */
+void condition_formatted(struct ltfs_volume *vol)
+{
+	struct ltfs_condition *c = vol->condition;
+
+	if (! c)
+		return;
+	memset(&c->format_observed, 0, sizeof(c->format_observed));
+	c->in_service = false;
+	media_observe(vol, false);
+	condition_flush(vol);
+}
+
 void condition_loaded(struct ltfs_volume *vol)
 {
 	if (! vol->condition)

@@ -108,6 +108,7 @@
 #include "libltfs/plugin.h"
 #include "libltfs/config_file.h"
 #include "libltfs/condition.h"
+#include "libltfs/index_criteria.h"
 #include "libaltfschanger/changer.h"
 
 #define UNLABELED "unlabeled"
@@ -116,6 +117,7 @@
 #define STATUS    "status"
 #define MOUNT     "mount"       /* drives/<serial>/mount: the target of the rename that mounts */
 #define UNMOUNT   "unmount"
+#define FORMAT    "format"      /* drives/<serial>/format: a write formats the cartridge in the drive */
 #define REFRESH   "refresh"     /* tape-library/refresh: the target of the rename that reads the library again */
 
 /* Seconds the file system of a volume is waited for after the fork */
@@ -143,6 +145,7 @@ enum node {
 	NODE_TAPE,              /* tapes/<BARCODE> */
 	NODE_DRIVES_LIST,       /* drives/list */
 	NODE_DRIVE_STATUS,      /* drives/<serial>/status */
+	NODE_DRIVE_FORMAT,      /* drives/<serial>/format: written, not read */
 	NODE_DRIVE_TAPE,        /* drives/<serial>/<BARCODE> */
 	NODE_IE_TAPE,           /* ie-slot/<BARCODE> */
 	NODE_EXCLUDED_TAPES_LIST,   /* excluded/tapes/list */
@@ -162,6 +165,17 @@ struct where {
 	char tape[CHANGER_VOLTAG_MAX + 16];     /* <BARCODE> or unlabeled<n> of the path, if it has one */
 };
 
+/* What a request to format says, named as the options of mkaltfs are */
+struct format_opts {
+	char volume_name[256];    /* "" for none */
+	char rules[512];          /* data placement rules, "" for none */
+	unsigned long blocksize;  /* 0: the default, or what the drive can take when that is less */
+	int density;              /* 0: what the drive writes by default */
+	bool force;               /* also over a volume that is there */
+	bool no_compression;
+	bool keep_capacity;
+};
+
 /* The operations on a drive */
 enum job {
 	JOB_NONE,
@@ -171,6 +185,7 @@ enum job {
 	JOB_RETURN,     /* unload the cartridge and move it back to storage */
 	JOB_MOUNT,      /* mount the volume of the cartridge, after moving it into the drive */
 	JOB_UNMOUNT,    /* unmount the volume; the cartridge stays in the drive */
+	JOB_FORMAT,     /* format the cartridge in the drive; it stays there, not mounted */
 	JOB_SERVE,      /* not started by a request: the child that served a volume ended on its own */
 };
 
@@ -201,6 +216,7 @@ static const char *job_name(enum job job)
 		case JOB_RETURN:  return "return";
 		case JOB_MOUNT:   return "mount";
 		case JOB_UNMOUNT: return "unmount";
+		case JOB_FORMAT:  return "format";
 		case JOB_SERVE:   return "serve";
 		default:          return "";
 	}
@@ -227,6 +243,8 @@ struct drive {
 	int child_status;         /* wait status of the last child */
 	struct ltfs_fuse_data vpriv;  /* the options of the mount, for the volumes of this drive */
 	bool vpriv_ready;
+
+	struct format_opts format;   /* of the format that runs or is about to */
 
 	/* A request (a rename) said whether the drive is used. It is kept, and stands over
 	 * -o drives in every later life of the mount. */
@@ -280,6 +298,7 @@ static struct {
 	struct tape_out *tapes_out;   /* under lock */
 	char *state_dir;              /* what is known of this library and must not be lost */
 	unsigned jobs;                /* operations that run now, under lock */
+	unsigned job_changes;         /* counts the starts and the ends of operations, under lock */
 	pthread_cond_t job_cond;      /* an operation ended */
 	unsigned children;            /* processes that serve a volume, under lock */
 	pthread_cond_t child_cond;    /* one of them ended */
@@ -305,6 +324,7 @@ struct text {
 	char *buf;
 	size_t len, size;
 	bool failed;
+	bool request;   /* the handle of a file that takes requests: buf is the serial of its drive */
 };
 
 static void text_add(struct text *t, const char *fmt, ...)
@@ -823,6 +843,7 @@ static void *child_main(void *arg)
 		d->job = JOB_SERVE;
 		strcpy(d->job_tape, d->vol_tape);
 		lib.jobs++;
+		lib.job_changes++;
 		if (asprintf(&path, "%s/%s", lib.mountpoint, d->vol_tape) < 0)
 			path = NULL;
 	}
@@ -1380,6 +1401,126 @@ static int tape_unmount(struct drive *d)
 	return ret;
 }
 
+/* As mkaltfs lays a volume out */
+#define FORMAT_INDEX_PART_ID  'a'
+#define FORMAT_DATA_PART_ID   'b'
+#define FORMAT_INDEX_PART_NUM 0
+#define FORMAT_DATA_PART_NUM  1
+
+/*
+ * Format the cartridge that is loaded in the drive, as mkaltfs does with its defaults. This
+ * process holds the drive: no volume is mounted. The volume of the drive is left as it is
+ * for the next mount, and the format works on one of its own with the same device. The
+ * label gets the first six characters of the barcode. A cartridge that carries a volume is
+ * formatted only when the request says force. The cartridge stays in the drive after it.
+ */
+static int volume_format(struct drive *d)
+{
+	struct ltfs_volume *vol = NULL, *probe = NULL;
+	const struct format_opts *o = &d->format;
+	unsigned long blocksize = LTFS_DEFAULT_BLOCKSIZE, fit;
+	unsigned int max_blksize = 0;
+	char record[PATH_MAX], volser[7];
+	bool is_worm = false;
+	int ret;
+
+	ltfsmsg(AFS0195I, d->job_tape, d->serial);
+	ret = ltfs_volume_alloc("altfs", &vol);
+	if (ret < 0)
+		goto out;
+	vol->device = d->vol->device;
+	vol->kmi_handle = d->vol->kmi_handle;
+	if (condition_path(d->job_tape, record, sizeof(record)))
+		ltfs_set_condition_file(record, vol);
+
+	snprintf(volser, sizeof(volser), "%.6s", d->job_tape);
+	ret = ltfs_set_volume_name(o->volume_name[0] ? o->volume_name : NULL, vol);
+	if (ret == 0)
+		ret = ltfs_reset_capacity(! o->keep_capacity, vol);
+	if (ret == 0)
+		ret = ltfs_set_barcode(strlen(volser) == 6 ? volser : NULL, vol);
+	if (ret < 0)
+		goto out;
+	ltfs_set_compression(! o->no_compression, vol);
+
+	vol->append_only_mode = false;
+	vol->set_pew = false;
+	ret = ltfs_setup_device(vol);
+	if (ret < 0)
+		goto out;
+	/* Without a size in the request, no block that the drive or the path to it cannot take
+	 * in one command. A size in the request that is too large is refused by the format. */
+	if (o->blocksize) {
+		blocksize = o->blocksize;
+	} else if (tape_get_max_blocksize(vol->device, &max_blksize) == 0 && max_blksize < blocksize) {
+		for (fit = LTFS_MIN_BLOCKSIZE; fit * 2 <= max_blksize; fit *= 2)
+			;
+		blocksize = fit;
+	}
+	ret = ltfs_set_blocksize(blocksize, vol);
+	if (ret < 0)
+		goto out;
+	ltfs_set_partition_map(FORMAT_DATA_PART_ID, FORMAT_INDEX_PART_ID,
+						   FORMAT_DATA_PART_NUM, FORMAT_INDEX_PART_NUM, vol);
+
+	if (! o->force) {
+		ret = ltfs_volume_alloc("altfs", &probe);
+		if (ret < 0)
+			goto out;
+		probe->device = vol->device;
+		probe->kmi_handle = vol->kmi_handle;
+		ret = ltfs_start_mount(true, probe);
+		probe->device = NULL;
+		probe->kmi_handle = NULL;
+		ltfs_volume_free(&probe);
+		/* Anything but "no volume here" keeps the cartridge as it is */
+		if (ret != -LTFS_NOT_PARTITIONED && ret != -LTFS_LABEL_INVALID && ret != -LTFS_LABEL_MISMATCH) {
+			if (ret == 0)
+				ret = -LTFS_FORMATTED;
+			goto out;
+		}
+	} else {
+		ret = tape_load_tape(vol->device, vol->kmi_handle, false);
+		if (ret < 0)
+			goto out;
+	}
+
+	ret = tape_get_worm_status(vol->device, &is_worm);
+	if (ret == 0)
+		ret = index_criteria_set_allow_update(! is_worm, vol);
+	/* A WORM cartridge takes no rules, as with mkaltfs */
+	if (ret == 0 && o->rules[0])
+		ret = is_worm ? -LTFS_POLICY_IMMUTABLE : ltfs_override_policy(o->rules, true, vol);
+	/* The density is for the cartridges that take more than one; the drive is asked
+	 * whether it writes this one on this cartridge */
+	if (ret == 0)
+		ret = ltfs_format_tape(vol, o->density, false);
+	if (ret < 0)
+		goto out;
+
+	vol->t_attr = calloc(1, sizeof(struct tape_attr));
+	if (vol->t_attr) {
+		set_tape_attribute(vol, vol->t_attr);
+		tape_format_attribute_to_cm(vol->device, vol->t_attr);
+	}
+	ltfsmsg(AFS0196I, d->job_tape, d->serial, ltfs_get_volume_uuid(vol));
+	/* What was known of the volume before is void */
+	condition_formatted(vol);
+	/* The format can change the density, and with it the drives that handle the cartridge */
+	tape_judge_again(d->job_tape, d->vol);
+
+out:
+	if (ret < 0)
+		ltfsmsg(AFS0197E, d->job_tape, d->serial, ret);
+	if (vol) {
+		ltfs_set_condition_file(NULL, vol);
+		vol->device = NULL;
+		vol->kmi_handle = NULL;
+		ltfs_volume_free(&vol);
+	}
+	return ret;
+}
+
 static void job_done(struct drive *d, int ret)
 {
 	pthread_mutex_lock(&lib.lock);
@@ -1387,12 +1528,7 @@ static void job_done(struct drive *d, int ret)
 		d->used = d->job == JOB_USE;
 		tape_judge_all();
 	}
-	/* What was asked for is kept: a drive that could not be opened is tried again by the
-	 * next life of the mount. A drive that could not be closed is still in use. */
-	if (d->job == JOB_USE || (d->job == JOB_EXCLUDE && ret == 0)) {
-		d->decided = true;
-		d->wanted = d->job == JOB_USE;
-	}
+
 	strcpy(d->last_tape, d->job_tape);
 	d->job_tape[0] = '\0';
 	d->last_job = d->job;
@@ -1400,6 +1536,7 @@ static void job_done(struct drive *d, int ret)
 	get_current_timespec(&d->last_finished);
 	d->job = JOB_NONE;
 	lib.jobs--;
+	lib.job_changes++;
 	pthread_cond_broadcast(&lib.job_cond);
 	pthread_mutex_unlock(&lib.lock);
 }
@@ -1476,12 +1613,21 @@ static void *job_main(void *arg)
 		case JOB_RETURN:  ret = tape_return(d); break;
 		case JOB_MOUNT:   ret = tape_mount(d); break;
 		case JOB_UNMOUNT: ret = tape_unmount(d); break;
+		case JOB_FORMAT:  ret = volume_format(d); break;
 		default:          ret = -LTFS_UNSUPPORTED; break;
 	}
 	drive_observe(d, ret);
-	job_done(d, ret);
-	if (job == JOB_USE || job == JOB_EXCLUDE)
+	/* What was asked for is kept, before the operation shows as ended: a drive that could
+	 * not be opened is tried again by the next life of the mount. A drive that could not
+	 * be closed is still in use. */
+	if (job == JOB_USE || (job == JOB_EXCLUDE && ret == 0)) {
+		pthread_mutex_lock(&lib.lock);
+		d->decided = true;
+		d->wanted = job == JOB_USE;
+		pthread_mutex_unlock(&lib.lock);
 		decisions_save();
+	}
+	job_done(d, ret);
 	/* The operation may have read the whole library again */
 	records_sweep();
 	return NULL;
@@ -1516,6 +1662,11 @@ static int job_check(const struct drive *d, enum job job, const char *tape)
 		return -EINVAL;
 	if (job == JOB_MOVE && d->volume != VOL_NONE)
 		return -EBUSY;
+	/* The cartridge is in the drive and not mounted, and the drive is sound */
+	if (job == JOB_FORMAT && d->volume != VOL_NONE)
+		return -EBUSY;
+	if (job == JOB_FORMAT && d->dev_error)
+		return -EIO;
 	/* One operation at a time on a cartridge, too */
 	for (other = lib.drives; tape && other; other = other->next)
 		if (other->job && ! strcmp(other->job_tape, tape))
@@ -1554,6 +1705,7 @@ static int job_start(const char *serial, enum job job, const char *tape)
 		pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 		d->job = job;
 		lib.jobs++;
+		lib.job_changes++;
 		/* <BARCODE> is in the root from now on: the mount needs the directory */
 		if (job == JOB_MOUNT) {
 			d->volume = VOL_MOUNTING;
@@ -1653,6 +1805,8 @@ static void resolve(const char *path, struct where *w)
 				w->node = NODE_DRIVE_DIR;
 			else if (! strcmp(c[2], STATUS))
 				w->node = NODE_DRIVE_STATUS;
+			else if (! strcmp(c[2], FORMAT))
+				w->node = NODE_DRIVE_FORMAT;
 			else if (strlen(c[2]) < sizeof(w->tape)) {
 				w->node = NODE_DRIVE_TAPE;
 				strcpy(w->tape, c[2]);
@@ -1766,6 +1920,7 @@ static bool node_exists(const struct where *w)
 				: ret == 0 && ! tape_is_excluded(&tape);
 		case NODE_DRIVE_DIR:
 		case NODE_DRIVE_STATUS:
+		case NODE_DRIVE_FORMAT:
 			return drive_is_used(w->drive) && changer_find_drive(lib.ch, w->drive, &drive) == 0;
 		case NODE_DRIVE_TAPE:
 			return drive_is_used(w->drive) && changer_find_drive(lib.ch, w->drive, &drive) == 0 &&
@@ -2032,20 +2187,22 @@ static int check_into_drive(const struct changer_tape *tape, const struct change
 static void text_drive_actions(struct text *t, const struct changer_drive *d, const struct drive *rec,
 							   const struct changer_inventory *inv)
 {
-	const char *names[3];
+	const char *names[4];
 
 	names[0] = job_possible(d->serial, JOB_USE, NULL) ? "use" : NULL;
 	names[1] = job_possible(d->serial, JOB_EXCLUDE, NULL) ? "exclude" : NULL;
 	/* It can take a cartridge */
 	names[2] = rec->used && ! d->full && library_can_move(inv) == 0 &&
 		job_possible(d->serial, JOB_MOVE, NULL) ? "load" : NULL;
-	json_names(t, "actions", names, 3);
+	/* The cartridge in it can be formatted; the text of the cartridge says whether it may */
+	names[3] = d->full && d->barcode[0] && job_possible(d->serial, JOB_FORMAT, d->barcode) ? "format" : NULL;
+	json_names(t, "actions", names, 4);
 }
 
 static void text_tape_actions(struct text *t, const struct changer_tape *tape,
-							  const struct changer_inventory *inv)
+							  const struct changer_inventory *inv, const struct ltfs_condition *cond)
 {
-	const char *names[6] = { NULL, NULL, NULL, NULL, NULL, NULL };
+	const char *names[7] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 	int can_move = library_can_move(inv);
 	bool excluded = tape_is_excluded(tape), by_drive = false, busy;
 	const struct changer_drive *d;
@@ -2069,6 +2226,10 @@ static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 				names[2] = "unmount";
 			if (can_move == 0 && job_possible(d->serial, JOB_RETURN, tape->barcode))
 				names[3] = "return";
+			/* Not a cartridge with a read error: it is copied away, not used again */
+			if (! (cond->media_observed.tv_sec && cond->read_errors) &&
+				job_possible(d->serial, JOB_FORMAT, tape->barcode))
+				names[6] = "format";
 		}
 	}
 	/* Taken back into use: what a request left out, and what the barcode alone did */
@@ -2084,7 +2245,7 @@ static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 	if (! excluded && ! busy && tape->where != CHANGER_ELEMENT_DATA_TRANSFER &&
 		tape->state != CHANGER_TAPE_DUPLICATE)
 		names[5] = "exclude";
-	json_names(t, "actions", names, 6);
+	json_names(t, "actions", names, 7);
 }
 
 static void text_library(struct text *t, const struct changer_inventory *inv)
@@ -2319,7 +2480,7 @@ static void text_tape(struct text *t, const char *name, const struct changer_tap
 	json_str(t, "mount_mode", volume == VOL_NONE ? NULL : read_only ? "ro" : "rw");
 	text_tape_job(t, tape->barcode);
 	text_tape_judgments(t, tape, &cond, unsupported);
-	text_tape_actions(t, tape, inv);
+	text_tape_actions(t, tape, inv, &cond);
 	json_close(t);
 
 	json_open(t, "changer");
@@ -2349,7 +2510,7 @@ static void text_tape(struct text *t, const char *name, const struct changer_tap
  * Make the text of a file from one snapshot of the tables.
  * @return 0, -ENOENT when the object is gone, or another negative errno
  */
-static int make_text(const struct where *w, struct text *t)
+static int make_text_once(const struct where *w, struct text *t)
 {
 	struct changer_inventory inv;
 	size_t i, first_unlabeled;
@@ -2438,6 +2599,31 @@ static int make_text(const struct where *w, struct text *t)
 	return t->failed ? -ENOMEM : 0;
 }
 
+/*
+ * A text is of one moment. It is made from the tables of the changer and from the state
+ * of the operations, which are read one after the other: when an operation started or
+ * ended in between, the text would say that the operation is over and show the cartridge
+ * where it was before. Such a text is made again.
+ */
+static int make_text(const struct where *w, struct text *t)
+{
+	unsigned before, after, tries = 0;
+	int ret;
+
+	do {
+		pthread_mutex_lock(&lib.lock);
+		before = lib.job_changes;
+		pthread_mutex_unlock(&lib.lock);
+		t->len = 0;
+		t->failed = false;
+		ret = make_text_once(w, t);
+		pthread_mutex_lock(&lib.lock);
+		after = lib.job_changes;
+		pthread_mutex_unlock(&lib.lock);
+	} while (before != after && ++tries < 8);
+	return ret;
+}
+
 /* Reads are for root and for the user who mounted the library */
 static bool caller_is_admin(void)
 {
@@ -2469,7 +2655,7 @@ static int library_getattr(const char *path, struct stat *st)
 		 * A cartridge is the target of a rename: mv asks before it replaces a file that
 		 * its user cannot write, so these carry the write bit. Nothing can be written. */
 		st->st_mode = S_IFREG |
-			(w.node == NODE_TAPE || w.node == NODE_DRIVE_TAPE || w.node == NODE_IE_TAPE ||
+			(w.node == NODE_DRIVE_FORMAT ? 0200 : w.node == NODE_TAPE || w.node == NODE_DRIVE_TAPE || w.node == NODE_IE_TAPE ||
 			 w.node == NODE_EXCLUDED_TAPE ? 0600 : 0400);
 		st->st_nlink = 1;
 	}
@@ -2565,6 +2751,7 @@ static int library_readdir(const char *path, void *buf, fuse_fill_dir_t filler, 
 			break;
 		case NODE_DRIVE_DIR:
 			filler(buf, STATUS, NULL, 0);
+			filler(buf, FORMAT, NULL, 0);
 			for (i = 0; i < inv.n_drives; i++)
 				if (! strcmp(inv.drives[i].serial, w.drive) && inv.drives[i].full && inv.drives[i].barcode[0])
 					filler(buf, inv.drives[i].barcode, NULL, 0);
@@ -2592,7 +2779,25 @@ static int library_open(const char *path, struct fuse_file_info *fi)
 		return -EISDIR;
 	if (! caller_is_admin())
 		return -EACCES;
-	/* No operation is taken yet */
+	/* The one file that is written: each write is a request, and there is nothing to read */
+	if (w.node == NODE_DRIVE_FORMAT) {
+		if (! node_exists(&w))
+			return -ENOENT;
+		if ((fi->flags & O_ACCMODE) == O_RDONLY)
+			return -EACCES;
+		/* The path may be gone from a write: the handle says which drive */
+		t = calloc(1, sizeof(*t));
+		if (t)
+			t->buf = strdup(w.drive);
+		if (! t || ! t->buf) {
+			free(t);
+			return -ENOMEM;
+		}
+		t->request = true;
+		fi->fh = (uint64_t) (uintptr_t) t;
+		fi->direct_io = 1;
+		return 0;
+	}
 	if ((fi->flags & O_ACCMODE) != O_RDONLY)
 		return -EPERM;
 
@@ -2687,6 +2892,210 @@ static int library_rename(const char *from, const char *to)
 	return -EPERM;
 }
 
+/* The densities that a request can name: of the cartridges that take more than one */
+static int density_of_name(const char *name)
+{
+	static const struct { const char *name; int code; } densities[] = {
+		{ "J4", TC_DC_JAG4 }, { "J5", TC_DC_JAG5 }, { "J5A", TC_DC_JAG5A },
+		{ "J6", TC_DC_JAG6 }, { "J7", TC_DC_JAG7 },
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(densities) / sizeof(densities[0]); i++)
+		if (! strcmp(name, densities[i].name))
+			return densities[i].code;
+	return -1;
+}
+
+static const char *request_space(const char *p)
+{
+	while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+		p++;
+	return p;
+}
+
+/* A JSON string at p. @return the place after it, NULL when it is none or does not fit */
+static const char *request_string(const char *p, char *out, size_t size)
+{
+	size_t n = 0;
+
+	if (*p++ != '"')
+		return NULL;
+	while (*p && *p != '"') {
+		char c = *p++;
+
+		if ((unsigned char) c < 0x20)
+			return NULL;
+		if (c == '\\') {
+			switch (*p++) {
+				case '"':  c = '"'; break;
+				case '\\': c = '\\'; break;
+				case '/':  c = '/'; break;
+				case 'n':  c = '\n'; break;
+				case 't':  c = '\t'; break;
+				default:   return NULL;
+			}
+		}
+		if (n + 1 >= size)
+			return NULL;
+		out[n++] = c;
+	}
+	if (*p != '"')
+		return NULL;
+	out[n] = '\0';
+	return p + 1;
+}
+
+/*
+ * A request is one JSON object with members that are strings, numbers or true and false:
+ *     {"tape":"<BARCODE>","volume_name":"...","force":true}
+ * A member that is not known is an error: nothing is formatted on a guess.
+ * @return 0 or -EINVAL
+ */
+static int format_parse(const char *p, char *tape, size_t tape_size, struct format_opts *o)
+{
+	char key[32], word[16];
+	bool flag, *target;
+	char *end;
+
+	memset(o, 0, sizeof(*o));
+	tape[0] = '\0';
+	p = request_space(p);
+	if (*p++ != '{')
+		return -EINVAL;
+	p = request_space(p);
+	while (*p != '}') {
+		p = request_string(p, key, sizeof(key));
+		if (! p)
+			return -EINVAL;
+		p = request_space(p);
+		if (*p++ != ':')
+			return -EINVAL;
+		p = request_space(p);
+
+		if (! strcmp(key, "tape")) {
+			p = request_string(p, tape, tape_size);
+		} else if (! strcmp(key, "volume_name")) {
+			p = request_string(p, o->volume_name, sizeof(o->volume_name));
+		} else if (! strcmp(key, "rules")) {
+			p = request_string(p, o->rules, sizeof(o->rules));
+		} else if (! strcmp(key, "density")) {
+			p = request_string(p, word, sizeof(word));
+			if (p && (o->density = density_of_name(word)) < 0)
+				return -EINVAL;
+		} else if (! strcmp(key, "blocksize")) {
+			if (*p < '0' || *p > '9')
+				return -EINVAL;
+			o->blocksize = strtoul(p, &end, 10);
+			if (! o->blocksize)
+				return -EINVAL;
+			p = end;
+		} else {
+			target = ! strcmp(key, "force") ? &o->force
+				: ! strcmp(key, "no_compression") ? &o->no_compression
+				: ! strcmp(key, "keep_capacity") ? &o->keep_capacity : NULL;
+			if (! target)
+				return -EINVAL;
+			flag = ! strncmp(p, "true", 4);
+			if (! flag && strncmp(p, "false", 5))
+				return -EINVAL;
+			*target = flag;
+			p += flag ? 4 : 5;
+		}
+		if (! p)
+			return -EINVAL;
+
+		p = request_space(p);
+		if (*p == ',')
+			p = request_space(p + 1);
+		else if (*p != '}')
+			return -EINVAL;
+	}
+	p = request_space(p + 1);
+	return *p || ! tape[0] ? -EINVAL : 0;
+}
+
+/*
+ * drives/<serial>/format: one write is one request, a JSON object,
+ *     {"tape":"<BARCODE>"[,"volume_name":"..."][,"force":true]...}
+ * "tape" says which cartridge is meant: the one in the drive, or the request is refused.
+ * The write returns when the request is accepted; the texts of the drive and of the
+ * cartridge tell how the format went.
+ */
+static int format_request(const char *serial, const char *text)
+{
+	static pthread_mutex_t request_lock = PTHREAD_MUTEX_INITIALIZER;
+	char barcode[CHANGER_VOLTAG_MAX + 1], record[PATH_MAX];
+	struct ltfs_condition cond;
+	struct changer_drive drive;
+	struct format_opts opts;
+	struct drive *d;
+	int ret;
+
+	ret = format_parse(text, barcode, sizeof(barcode), &opts);
+	if (ret < 0)
+		return ret;
+
+	/* An operation: checked against what the changer says now */
+	library_refresh();
+	drives_records_read();
+	if (! drive_is_used(serial) || changer_find_drive(lib.ch, serial, &drive) < 0)
+		return -ENOENT;
+	if (! drive.full || ! drive.barcode[0] || strcmp(drive.barcode, barcode))
+		return -ENOENT;
+	/* A read of this cartridge failed once: its data is copied away while it can be read,
+	 * and the cartridge is not used again until it has left the library */
+	if (condition_path(barcode, record, sizeof(record)) && ltfs_condition_read(record, &cond) == 0 &&
+		cond.media_observed.tv_sec && cond.read_errors)
+		return -EPERM;
+
+	pthread_mutex_lock(&request_lock);
+	pthread_mutex_lock(&lib.lock);
+	d = drive_record(serial, false);
+	ret = ! d ? -ENOENT : d->job ? -EBUSY : 0;
+	if (ret == 0)
+		d->format = opts;
+	pthread_mutex_unlock(&lib.lock);
+	if (ret == 0)
+		ret = job_start(serial, JOB_FORMAT, barcode);
+	pthread_mutex_unlock(&request_lock);
+	return ret;
+}
+
+static int library_write(const char *path, const char *buf, size_t size, off_t offset, struct fuse_file_info *fi)
+{
+	struct text *t = (struct text *) (uintptr_t) fi->fh;
+	char text[512];
+	int ret;
+	(void) path;
+	(void) offset;
+
+	if (! t || ! t->request)
+		return -EPERM;
+	if (! caller_is_admin())
+		return -EACCES;
+	if (size >= sizeof(text))
+		return -EINVAL;
+	memcpy(text, buf, size);
+	text[size] = '\0';
+	ret = format_request(t->buf, text);
+	return ret < 0 ? ret : (int) size;
+}
+
+static int refuse(const char *path);
+
+/* The shell truncates the file that it writes a request to */
+static int library_truncate(const char *path, off_t size)
+{
+	struct where w;
+	(void) size;
+
+	resolve(path, &w);
+	if (w.node == NODE_DRIVE_FORMAT && node_exists(&w))
+		return caller_is_admin() ? 0 : -EACCES;
+	return refuse(path);
+}
+
 /* Nothing is made here. Inside the directory of a volume the answer is the one every
  * access gets while no file system is mounted on it. */
 static int refuse(const char *path)
@@ -2715,7 +3124,7 @@ static int library_read(const char *path, char *buf, size_t size, off_t offset, 
 	struct text *t = (struct text *) (uintptr_t) fi->fh;
 	(void) path;
 
-	if (! t || offset < 0 || (size_t) offset >= t->len)
+	if (! t || t->request || offset < 0 || (size_t) offset >= t->len)
 		return 0;
 	if (size > t->len - (size_t) offset)
 		size = t->len - (size_t) offset;
@@ -2905,6 +3314,8 @@ static struct fuse_operations library_ops = {
 	.mkdir   = library_mkdir,
 	.rename  = library_rename,
 	.read    = library_read,
+	.write   = library_write,
+	.truncate = library_truncate,
 	.release = library_release,
 	.statfs  = library_statfs,
 	/* A rename that is an operation replaces the name of a cartridge. A file that is open
@@ -2923,7 +3334,7 @@ static void decisions_save(void)
 {
 	static pthread_mutex_t save_lock = PTHREAD_MUTEX_INITIALIZER;
 	char path[PATH_MAX], tmp[PATH_MAX];
-	struct text t = { NULL, 0, 0, false };
+	struct text t = { NULL, 0, 0, false, false };
 	struct tape_out *o;
 	struct drive *d;
 	int fd, err = 0;

@@ -121,6 +121,7 @@ int  ltfs_drive_condition_write(const char *path, const struct ltfs_drive_condit
 
 /* Called by libaltfs where the values change */
 void condition_loaded(struct ltfs_volume *vol);
+void condition_formatted(struct ltfs_volume *vol);
 void condition_mounted(int ret, struct ltfs_volume *vol);
 void condition_unmounted(int ret, struct ltfs_volume *vol);
 void condition_index_result(int ret, struct ltfs_volume *vol);
