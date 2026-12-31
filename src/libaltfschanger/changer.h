@@ -171,6 +171,12 @@ int changer_element_at(struct changer *ch, uint16_t address, struct changer_elem
 /** First empty, accessible storage element at or after near (wrapping around), just read */
 int changer_free_slot(struct changer *ch, uint16_t near, uint16_t *address);
 
+/**
+ * In a process forked from the one that owns the changer: drop the descriptors of the
+ * device without a command to it. Nothing else of ch is to be used in this process.
+ */
+void changer_close_raw(struct changer *ch);
+
 /** Move the cartridge into the drive. 0 when it is already there. */
 int changer_load(struct changer *ch, const char *barcode, const char *serial);
 

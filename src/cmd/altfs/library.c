@@ -789,6 +789,22 @@ static void child_stop(int sig)
 }
 
 /* The child: this thread alone, the mounted volume and the open drive */
+/*
+ * The child serves one volume in one drive. The other drives and the changer belong to
+ * the parent: their descriptors go here, without a command to any device, so that the
+ * parent is the one process that holds them. The lock was taken before the fork: the
+ * list of the drives is whole.
+ */
+static void child_close_devices(const struct ltfs_fuse_data *vpriv)
+{
+	struct drive *d;
+
+	for (d = lib.drives; d; d = d->next)
+		if (&d->vpriv != vpriv && d->vol && d->vol->device)
+			tape_device_close_raw(d->vol->device);
+	changer_close_raw(lib.ch);
+}
+
 static void child_serve(struct fuse_args *vargs, struct ltfs_fuse_data *vpriv)
 {
 	struct sigaction sa;
@@ -808,6 +824,7 @@ static void child_serve(struct fuse_args *vargs, struct ltfs_fuse_data *vpriv)
 	pthread_sigmask(SIG_SETMASK, &none, NULL);
 
 	child_close_fuse();
+	child_close_devices(vpriv);
 	/* The drive is open in this process too: the mount has nothing to open again */
 	vpriv->pid_orig = getpid();
 	ret = single_drive_serve(vargs, vpriv);
@@ -1323,16 +1340,20 @@ static int tape_mount(struct drive *d)
 	}
 	tape_judge_again(d->job_tape, d->vol);
 
+	/* The child sees the list of the drives as it is under the lock */
+	pthread_mutex_lock(&lib.lock);
 	pid = fork();
 	if (pid < 0) {
+		pthread_mutex_unlock(&lib.lock);
 		ret = -LTFS_FORK_ERROR;
 		parent_forget_volume(d->vol);
 		goto out;
 	}
-	if (pid == 0)
+	if (pid == 0) {
+		pthread_mutex_unlock(&lib.lock);
 		child_serve(&vargs, &d->vpriv);
+	}
 
-	pthread_mutex_lock(&lib.lock);
 	d->child = pid;
 	lib.children++;
 	pthread_attr_init(&attr);

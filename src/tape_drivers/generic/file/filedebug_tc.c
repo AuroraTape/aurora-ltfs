@@ -567,7 +567,15 @@ int filedebug_open(const char *name, void **handle)
 
 int filedebug_reopen(const char *name, void *device)
 {
-	/* Do nothing */
+	struct filedebug_data *state = (struct filedebug_data *) device;
+	struct stat st;
+
+	/* A drive that is a file: the descriptor that filedebug_close_raw() gave up */
+	if (state->fd < 0 && name && stat(name, &st) == 0 && S_ISREG(st.st_mode)) {
+		state->fd = open(name, O_RDWR | O_BINARY);
+		if (state->fd < 0)
+			return -EDEV_DEVICE_UNOPENABLE;
+	}
 	return 0;
 }
 
@@ -600,6 +608,13 @@ int filedebug_close(void *device)
 
 int filedebug_close_raw(void *device)
 {
+	struct filedebug_data *state = (struct filedebug_data *) device;
+
+	/* As a real drive: the descriptor goes and nothing is done to the drive */
+	if (state->fd > 0) {
+		close(state->fd);
+		state->fd = -1;
+	}
 	return 0;
 }
 

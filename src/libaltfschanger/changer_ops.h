@@ -203,6 +203,13 @@ struct changer_ops {
 
 	/** Parse plugin specific options (a struct fuse_args *). */
 	int (*parse_opts)(void *handle, void *opt_args);
+
+	/**
+	 * Give up the descriptors of the device in this process and send it nothing: for a
+	 * process that was forked from the one that talks to the changer. The handle is of no
+	 * use afterwards. May be NULL in a plugin that holds no descriptor.
+	 */
+	void (*close_raw)(void *handle);
 };
 
 /** Every plugin exports these two. */

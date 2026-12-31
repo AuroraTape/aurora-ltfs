@@ -1353,6 +1353,13 @@ void changer_close(struct changer *ch)
 	free(ch);
 }
 
+void changer_close_raw(struct changer *ch)
+{
+	/* No lock: the threads that held one are not in this process */
+	if (ch && ch->backend && ch->backend->close_raw && ch->backend_data)
+		ch->backend->close_raw(ch->backend_data);
+}
+
 void *changer_backend_handle(struct changer *ch)
 {
 	return ch ? ch->backend_data : NULL;

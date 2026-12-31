@@ -1540,6 +1540,38 @@ def test_cartridge_takes_the_place_of_the_one_in_a_drive(library):
     assert read(tapes / "AAA001L5")[0]["where"] == "storage"
 
 
+def test_process_of_a_volume_holds_no_other_drive(library):
+    m = library(drives="DRV001:DRV002", opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    _formatted(m, "AAA001L5", "AAA002L5")
+    tapes, d1, d2 = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "drives" / "DRV002"
+
+    def held(pid):
+        out = set()
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                out.add(os.readlink(f"/proc/{pid}/fd/{fd}"))
+            except OSError:
+                pass
+        return {str(f) for f in m.lib.drive_files} & out
+
+    os.rename(tapes / "AAA001L5", d1 / "mount")
+    _mounted(m, "AAA001L5", "DRV001")
+    parent, child = m.pids()
+    # The parent holds every drive that the mount uses; the child the one of its volume
+    assert held(parent) == {str(m.lib.drive_files[0]), str(m.lib.drive_files[1])}
+    assert held(child) == {str(m.lib.drive_files[0])}
+
+    # The other drive works as before, in the parent and in a child of its own
+    os.rename(tapes / "AAA002L5", d2 / "mount")
+    _mounted(m, "AAA002L5", "DRV002")
+    (m.mnt / "AAA002L5" / "b").write_text("on 2")
+    other = [p for p in m.pids() if p not in (parent, child)]
+    assert len(other) == 1 and held(other[0]) == {str(m.lib.drive_files[1])}
+    for barcode, drive in (("AAA001L5", d1), ("AAA002L5", d2)):
+        os.rename(drive / barcode, tapes / barcode)
+        assert _done(tapes / barcode, "return")["where"] == "storage"
+
+
 def _decisions(m):
     return [json.loads(line) for line in (m.state / "decisions.jsonl").read_text().splitlines()]
 
