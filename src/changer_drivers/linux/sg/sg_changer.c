@@ -675,6 +675,17 @@ int sg_changer_close(void *handle)
 	return 0;
 }
 
+/* A forked process gives the descriptor up: nothing is sent to the changer */
+void sg_changer_close_raw(void *handle)
+{
+	struct sg_changer *priv = handle;
+
+	if (priv && priv->fd >= 0) {
+		close(priv->fd);
+		priv->fd = -1;
+	}
+}
+
 int sg_changer_is_connected(const char *devname)
 {
 	int fd, ret;
@@ -994,6 +1005,7 @@ struct changer_ops sg_changer_handler = {
 	.scan                   = sg_changer_scan,
 	.help_message           = sg_changer_help_message,
 	.parse_opts             = sg_changer_parse_opts,
+	.close_raw              = sg_changer_close_raw,
 };
 
 struct changer_ops *changer_get_ops(void)

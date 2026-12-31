@@ -4174,10 +4174,18 @@ int library_probe(struct ltfs_fuse_data *priv)
 		ltfsmsg(AFS0164E, backend, ret);
 		return -1;
 	}
+	/*
+	 * Only asked whether it is there: every mount of a single drive comes through here, and
+	 * an open would take the device exclusively and log what it found.
+	 */
 	ops = plugin.ops;
-	ret = ops->open(priv->devname, &handle);
-	if (ret == 0)
-		ops->close(handle);
+	if (ops->is_connected)
+		ret = ops->is_connected(priv->devname);
+	else {
+		ret = ops->open(priv->devname, &handle);
+		if (ret == 0)
+			ops->close(handle);
+	}
 	plugin_unload(&plugin);
 	if (ret < 0)
 		return 0;
