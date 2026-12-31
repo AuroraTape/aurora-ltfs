@@ -51,13 +51,16 @@ none. A bundle is registered with `ltfsprintf_load_plugin()` so that
 the type `crepos`; it has no operation table in this tree and `plugin_load()`
 rejects it as an unsupported plugin type.
 
-Every table is complete or the plugin is rejected: once the table layout has
-been validated, the dispatch layer walks the table as an array of pointers
-and fails with `-LTFS_PLUGIN_INCOMPLETE` when one is `NULL`
-(`tape_device_open()`, `iosched_init()`, `kmi_init()`, `dcache_init()`). A
-backend that does not support an operation implements it and returns an error
-code (`-EDEV_UNSUPPORTED_FUNCTION` for a drive operation), or does nothing
-and returns 0 where the interface says that is acceptable.
+Each of the tape, I/O scheduler, KMI and dentry cache tables is complete or
+the plugin is rejected: once the table layout has been validated, the
+dispatch layer walks the table as an array of pointers and fails with
+`-LTFS_PLUGIN_INCOMPLETE` when one is `NULL` (`tape_device_open()`,
+`iosched_init()`, `kmi_init()`, `dcache_init()`). The changer table is
+checked by `_check_ops()` in `src/libaltfschanger/changer.c`; see "Plugin
+ABI" below for the entries it checks. A backend that does not support an
+operation implements it and returns an error code
+(`-EDEV_UNSUPPORTED_FUNCTION` for a drive operation), or does nothing and
+returns 0 where the interface says that is acceptable.
 
 ### Plugin ABI (version 2)
 
@@ -98,8 +101,16 @@ missing table accessor (`ALP0007E`), a missing message bundle accessor
 
 ABI version 2 has no nullable optional slots. The table is a dense array of
 function pointers in the order its header declares, and every entry is
-required: the dispatch layers reject `NULL` with `-LTFS_PLUGIN_INCOMPLETE`,
-and the changer layer checks the operations it needs in `_check_ops()`. A
+required. For the tape, I/O scheduler, KMI and dentry cache tables the
+dispatch layers reject `NULL` with `-LTFS_PLUGIN_INCOMPLETE`. The changer
+table is the exception: `_check_ops()` in `src/libaltfschanger/changer.c`
+checks only `open`, `close`, `test_unit_ready`, `get_info`, `get_elements`,
+`move`, `exchange`, `scan`, `prevent_medium_removal` and
+`allow_medium_removal`, so a `NULL` in any other entry (`is_connected`,
+`inquiry`, `get_serialnumber`, `get_device_list`, `help_message`,
+`parse_opts`) passes the check. `altfschanger` calls some of those entries
+without a `NULL` check, and its direct path calls `ops->open` without
+`_check_ops()` at all, so a changer plugin must initialise every entry. A
 backend that does not support an operation represents it as a required entry
 that returns the contract's unsupported error (usually
 `-EDEV_UNSUPPORTED_FUNCTION`) or does nothing where the contract allows it.

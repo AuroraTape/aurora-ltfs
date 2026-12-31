@@ -5,10 +5,10 @@ returning a descriptor whose magic, plugin type, ABI version and operation
 table size match the host. The host validates the descriptor before it calls
 <prefix>_get_ops() or reads the operation table. These tests build small
 plugin shared libraries with the installed headers and load them through
-altfschanger (changer plugins) and altfs (iosched plugins). They cover a
-matching plugin, old plugins without a descriptor, unsupported ABI versions,
-shorter and longer tables, wrong types, invalid descriptors, and missing or
-NULL required symbols.
+altfschanger (changer plugins) and altfs (tape and iosched plugins). They
+cover a matching plugin, old plugins without a descriptor, unsupported ABI
+versions, shorter and longer tables, wrong types, invalid descriptors, and
+missing or NULL required symbols.
 """
 
 import os
@@ -285,7 +285,85 @@ LTFS_DEFINE_PLUGIN_ABI(changer_get_plugin_abi, LTFS_PLUGIN_TYPE_CHANGER, struct 
     assert "ACL0001E" in proc.stderr, proc.stderr
 
 
-# ---------- iosched plugin through altfs ----------
+# ---------- tape and iosched plugins through altfs ----------
+
+
+def _run_altfs(tmp_path, plugins, options):
+    config = tmp_path / "altfs.conf"
+    config.write_text(
+        "".join(f"plugin {plugin_type} fake {plugin}\n"
+                for plugin_type, plugin in plugins)
+    )
+    mountpoint = tmp_path / "mnt"
+    mountpoint.mkdir(exist_ok=True)
+    cmd = ["altfs", "-o", f"config_file={config}"]
+    for option in options:
+        cmd += ["-o", option]
+    cmd += ["-o", f"work_directory={tmp_path / 'work'}", str(mountpoint)]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=_TIMEOUT)
+
+
+_TAPE_OPS_TRAP = "struct tape_ops *tape_dev_get_ops(void) { abort(); }\n"
+_TAPE_MESSAGES = (
+    "const char *tape_dev_get_message_bundle_name(void **message_data) "
+    "{ *message_data = NULL; return NULL; }\n"
+)
+
+
+def _tape_plugin(tmp_path, name, *, abi_source=""):
+    source = (
+        "#include <stddef.h>\n"
+        "#include <stdint.h>\n"
+        "#include <stdlib.h>\n"
+        '#include "libltfs/plugin_abi.h"\n'
+        '#include "libltfs/tape_ops.h"\n'
+        + abi_source
+        + _TAPE_OPS_TRAP
+        + _TAPE_MESSAGES
+    )
+    return _build_plugin(tmp_path, name, source)
+
+
+def _tape_descriptor(version="LTFS_PLUGIN_ABI_VERSION"):
+    return f"""
+static const struct ltfs_plugin_abi fake_abi = {{
+	.magic = LTFS_PLUGIN_ABI_MAGIC,
+	.abi_version = {version},
+	.type = LTFS_PLUGIN_TYPE_TAPE,
+	.table_size = (uint32_t)sizeof(struct tape_ops),
+	.reserved = 0,
+}};
+
+const struct ltfs_plugin_abi *tape_dev_get_plugin_abi(void) {{ return &fake_abi; }}
+"""
+
+
+def test_tape_plugin_without_descriptor_is_rejected(tmp_path):
+    plugin = _tape_plugin(tmp_path, "tape-old")
+    proc = _run_altfs(
+        tmp_path,
+        [("tape", plugin)],
+        ["tape_backend=fake", "iosched_backend=fake"],
+    )
+    # SIGABRT from the trap tape_dev_get_ops() is -6, not altfs's exit status 1.
+    assert proc.returncode == 1, (proc.returncode, proc.stdout, proc.stderr)
+    assert "ALP0132E" in proc.stderr, proc.stderr
+    assert "AFS0050E" in proc.stderr, proc.stderr
+
+
+@pytest.mark.parametrize("version", ["1", "LTFS_PLUGIN_ABI_VERSION + 1"])
+def test_tape_unsupported_abi_version_is_rejected(tmp_path, version):
+    plugin = _tape_plugin(
+        tmp_path, "tape-bad-version", abi_source=_tape_descriptor(version=version)
+    )
+    proc = _run_altfs(
+        tmp_path,
+        [("tape", plugin)],
+        ["tape_backend=fake", "iosched_backend=fake"],
+    )
+    assert proc.returncode == 1, (proc.returncode, proc.stdout, proc.stderr)
+    assert "ALP0135E" in proc.stderr, proc.stderr
+    assert "AFS0050E" in proc.stderr, proc.stderr
 
 
 def test_iosched_unsupported_abi_version_is_rejected_before_ops_access(tmp_path):
@@ -296,10 +374,9 @@ def test_iosched_unsupported_abi_version_is_rejected_before_ops_access(tmp_path)
 #include <stdint.h>
 #include <stdlib.h>
 #include "libltfs/plugin_abi.h"
+#include "libltfs/iosched_ops.h"
 
-/* Only the pointer type is needed: get_ops() aborts if it is called at all. */
-struct iosched_ops;
-
+/* get_ops() aborts if the loader calls it before rejecting the descriptor. */
 struct iosched_ops *iosched_get_ops(void) { abort(); }
 const char *iosched_get_message_bundle_name(void **message_data)
 { *message_data = NULL; return NULL; }
@@ -308,30 +385,18 @@ static const struct ltfs_plugin_abi fake_abi = {
 	.magic = LTFS_PLUGIN_ABI_MAGIC,
 	.abi_version = 1,
 	.type = LTFS_PLUGIN_TYPE_IOSCHED,
-	.table_size = 11u * (uint32_t)sizeof(void *),	/* struct iosched_ops has 11 pointers */
+	.table_size = (uint32_t)sizeof(struct iosched_ops),
 	.reserved = 0,
 };
 const struct ltfs_plugin_abi *iosched_get_plugin_abi(void) { return &fake_abi; }
 """,
     )
-    config = tmp_path / "altfs.conf"
-    config.write_text(f"plugin iosched fake {plugin}\n")
     index = tmp_path / "empty.index"
     index.write_bytes(b"")
-    mountpoint = tmp_path / "mnt"
-    mountpoint.mkdir()
-    proc = subprocess.run(
-        [
-            "altfs",
-            "-o", f"config_file={config}",
-            "-o", "iosched_backend=fake",
-            "-o", f"index_file={index}",
-            "-o", f"work_directory={tmp_path / 'work'}",
-            str(mountpoint),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=_TIMEOUT,
+    proc = _run_altfs(
+        tmp_path,
+        [("iosched", plugin)],
+        ["iosched_backend=fake", f"index_file={index}"],
     )
     assert proc.returncode == 1, (proc.returncode, proc.stdout, proc.stderr)
     assert "ALP0135E" in proc.stderr, proc.stderr

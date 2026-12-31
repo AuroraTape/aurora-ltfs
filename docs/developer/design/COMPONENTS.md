@@ -82,9 +82,14 @@ serves file operations.
 ```
 
 Each layer only calls the one below it, and the plugins are reached through
-function tables, never by name. Everything from the bridge down to the tape
-backend runs in the `altfs` process; the FUSE library calls the bridge from
-its own worker threads, so every layer must be thread safe.
+function tables, never by name. One include is an exception to the layering:
+`src/libltfs/plugin.c` includes `libaltfschanger/changer_ops.h` to know
+`sizeof(struct changer_ops)` when it validates a changer plugin's ABI
+descriptor before calling `changer_get_ops()`. The include is compile-time
+only; libaltfschanger still owns the changer table and `changer.c` and
+`altfschanger` are its only callers. Everything from the bridge down to the
+tape backend runs in the `altfs` process; the FUSE library calls the bridge
+from its own worker threads, so every layer must be thread safe.
 
 ### The FUSE bridge
 
