@@ -71,7 +71,7 @@ make distclean
 
 1. **libaltfs** (`src/libltfs/`) - Core LTFS library
    - `ltfs.c/h` - Main LTFS data structures and operations
-   - `ltfs_fsops.c` - Filesystem operations implementation
+   - `volume_fsops.c` - Filesystem operations implementation
    - `tape.c/h` - Tape drive abstraction layer
    - `index_criteria.c` - Index management logic
    - `xml_reader.c/xml_writer.c` - XML index parsing/generation
@@ -101,7 +101,7 @@ make distclean
    - `altfs_ordered_copy/` - Python script for optimized file copying
    - `altfsctl/` - Python script setting up LTFS mounts as system services (`altfs@<serial>.service`, Linux)
 
-6. **ltfs internal filesystem operations** (`src/libltfs/ltfs_fsops.c/h`)
+6. **ltfs internal filesystem operations** (`src/libltfs/volume_fsops.c/h`)
    - This is the ltfs own filesystem operations implementation
 
 ### Key Design Patterns
@@ -114,7 +114,7 @@ make distclean
 ### Important Files to Understand
 
 - `src/libltfs/ltfs_internal.c`  - This is low level function called from ltfs.c
-- `src/libltfs/ltfs_fsops_raw.c` - This is low level function to handle LTFS format called sequence is FUSE->FUSE-LTFS bridge->ltfs internal filesystem operations->I/O scheduler->low level function to handle LTFS format
+- `src/libltfs/volume_fsops_raw.c` - This is low level function to handle LTFS format called sequence is FUSE->FUSE-LTFS bridge->ltfs internal filesystem operations->I/O scheduler->low level function to handle LTFS format
 
 # Tech Stack
 - Language: C99 with gcc

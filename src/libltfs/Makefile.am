@@ -41,8 +41,8 @@ libaltfs_la_SOURCES = \
 	ltfs_internal.c \
 	index_cache.c \
 	condition.c \
-	ltfs_fsops.c \
-	ltfs_fsops_raw.c \
+	volume_fsops.c \
+	volume_fsops_raw.c \
 	ltfs_check.c \
 	fs.c \
 	xml_common.c \

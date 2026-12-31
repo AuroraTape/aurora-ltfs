@@ -57,7 +57,7 @@
 
 #include "libltfs/ltfs.h"
 #include "libltfs/tape.h"
-#include "libltfs/ltfs_fsops_raw.h"
+#include "libltfs/volume_fsops_raw.h"
 #include "libltfs/index_criteria.h"
 #include "libltfs/iosched_ops.h"
 #include "libltfs/arch/time_internal.h"

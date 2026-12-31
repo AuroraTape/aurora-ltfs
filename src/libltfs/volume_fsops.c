@@ -37,7 +37,7 @@
 **
 ** COMPONENT NAME:  IBM Linear Tape File System
 **
-** FILE NAME:       ltfs_fsops.c
+** FILE NAME:       volume_fsops.c
 **
 ** DESCRIPTION:     LTFS file and directory operations.
 **
@@ -58,8 +58,8 @@
 
 #include "ltfs.h"
 #include "ltfs_internal.h"
-#include "ltfs_fsops.h"
-#include "ltfs_fsops_raw.h"
+#include "volume_fsops.h"
+#include "volume_fsops_raw.h"
 #include "fs.h"
 #include "iosched.h"
 #include "tape.h"
@@ -70,7 +70,7 @@
 #include "inc_journal.h"
 #include "arch/time_internal.h"
 
-int ltfs_fsops_open(const char *path, bool open_write, bool use_iosched, struct dentry **d,
+int volume_fsops_open(const char *path, bool open_write, bool use_iosched, struct dentry **d,
 					struct ltfs_volume *vol)
 {
 	int ret;
@@ -106,7 +106,7 @@ int ltfs_fsops_open(const char *path, bool open_write, bool use_iosched, struct 
 
 	if (!ret) {
 		if ( open_write && (**d).isslink ) {
-			ltfs_fsops_close(*d, false, open_write, use_iosched, vol);
+			volume_fsops_close(*d, false, open_write, use_iosched, vol);
 			ret=-LTFS_RDONLY_VOLUME;
 		}
 		else
@@ -117,7 +117,7 @@ int ltfs_fsops_open(const char *path, bool open_write, bool use_iosched, struct 
 	return ret;
 }
 
-int ltfs_fsops_open_combo(const char *path, bool open_write, bool use_iosched,
+int volume_fsops_open_combo(const char *path, bool open_write, bool use_iosched,
 						  struct dentry **d, bool *is_readonly,
 						  bool isopendir, struct ltfs_volume *vol)
 {
@@ -187,7 +187,7 @@ out_open_combo:
 	return ret;
 }
 
-int ltfs_fsops_close(struct dentry *d, bool dirty, bool open_write, bool use_iosched, struct ltfs_volume *vol)
+int volume_fsops_close(struct dentry *d, bool dirty, bool open_write, bool use_iosched, struct ltfs_volume *vol)
 {
 	int ret, ret_u = 0;
 
@@ -210,7 +210,7 @@ int ltfs_fsops_close(struct dentry *d, bool dirty, bool open_write, bool use_ios
 		dcache_flush(d, FLUSH_ALL, vol);
 
 	if (open_write)
-		ret_u = ltfs_fsops_update_used_blocks(d, vol);
+		ret_u = volume_fsops_update_used_blocks(d, vol);
 
 	if (use_iosched && ! d->isdir)
 		ret = iosched_close(d, dirty, vol);
@@ -226,7 +226,7 @@ int ltfs_fsops_close(struct dentry *d, bool dirty, bool open_write, bool use_ios
 	return ret;
 }
 
-int ltfs_fsops_update_used_blocks(struct dentry *d, struct ltfs_volume *vol)
+int volume_fsops_update_used_blocks(struct dentry *d, struct ltfs_volume *vol)
 {
 	int ret;
 	uint64_t used_save = 0;
@@ -248,7 +248,7 @@ int ltfs_fsops_update_used_blocks(struct dentry *d, struct ltfs_volume *vol)
 	return ret;
 }
 
-int ltfs_fsops_create(const char *path, bool isdir, bool readonly, bool overwrite, struct dentry **dentry,
+int volume_fsops_create(const char *path, bool isdir, bool readonly, bool overwrite, struct dentry **dentry,
 	struct ltfs_volume *vol)
 {
 	int ret;
@@ -288,7 +288,7 @@ int ltfs_fsops_create(const char *path, bool isdir, bool readonly, bool overwrit
 	if (dcache_initialized(vol)) {
 		ret = asprintf(&dentry_path, "%s/%s", path_norm, filename);
 		if (ret < 0) {
-			ltfsmsg(ALC0002E, "ltfs_fsops_create: dentry_path");
+			ltfsmsg(ALC0002E, "volume_fsops_create: dentry_path");
 			goto out_dispose;
 		}
 	}
@@ -367,7 +367,7 @@ int ltfs_fsops_create(const char *path, bool isdir, bool readonly, bool overwrit
 	d->child_list=NULL;
 	d->parent->child_list = fs_add_key_to_hash_table(d->parent->child_list, d, &ret);
 	if (ret != 0) {
-		ltfsmsg(ALF0030E, "ltfs_fsops_create", ret);
+		ltfsmsg(ALF0030E, "volume_fsops_create", ret);
 		releasewrite_mrsw(&d->meta_lock);
 		releasewrite_mrsw(&parent->meta_lock);
 		goto out_dispose;
@@ -402,7 +402,7 @@ out_dispose:
 
 	if (ret == 0 && parent->is_appendonly) {
 		ltfs_file_id id;
-		ret = ltfs_fsops_setxattr(path, "user.ltfs.vendor." LTFS_VENDOR_NAME ".appendonly", "1", 1, 0, &id, vol);
+		ret = volume_fsops_setxattr(path, "user.ltfs.vendor." LTFS_VENDOR_NAME ".appendonly", "1", 1, 0, &id, vol);
 		if (ret != 0) {
 			ltfsmsg(ALI0040E, "create: failed to set appendonly");
 			dcache_unlink(dentry_path, d, vol);
@@ -420,7 +420,7 @@ out_free:
 	return ret;
 }
 
-int ltfs_fsops_unlink(const char *path, ltfs_file_id *id, struct ltfs_volume *vol)
+int volume_fsops_unlink(const char *path, ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	int ret;
 	char *path_norm;
@@ -533,7 +533,7 @@ int ltfs_fsops_unlink(const char *path, ltfs_file_id *id, struct ltfs_volume *vo
 		free(namelist);
 	}
 	else {
-		ltfsmsg(ALF0031E, "ltfs_fsops_unlink", ret);
+		ltfsmsg(ALF0031E, "volume_fsops_unlink", ret);
 		releasewrite_mrsw(&d->meta_lock);
 		goto out;
 	}
@@ -574,7 +574,7 @@ out:
 	return ret;
 }
 
-int ltfs_fsops_rename(const char *from, const char *to, ltfs_file_id *id, struct ltfs_volume *vol)
+int volume_fsops_rename(const char *from, const char *to, ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	int ret;
 	char *from_norm = NULL, *to_norm = NULL;
@@ -625,7 +625,7 @@ int ltfs_fsops_rename(const char *from, const char *to, ltfs_file_id *id, struct
 	from_norm_copy = strdup(from_norm);
 	to_norm_copy = strdup(to_norm);
 	if (! from_norm_copy || ! to_norm_copy) {
-		ltfsmsg(ALC0002E, "ltfs_fsops_rename: file name copy");
+		ltfsmsg(ALC0002E, "volume_fsops_rename: file name copy");
 		ret = -LTFS_NO_MEMORY;
 		goto out_free;
 	}
@@ -638,7 +638,7 @@ int ltfs_fsops_rename(const char *from, const char *to, ltfs_file_id *id, struct
 	to_filename_copy = strdup(to_filename);
 	to_filename_copy2 = strdup(to_filename);
 	if (! to_filename_copy || ! to_filename_copy2) {
-		ltfsmsg(ALC0002E, "ltfs_fsops_rename: file name copy");
+		ltfsmsg(ALC0002E, "volume_fsops_rename: file name copy");
 		ret = -LTFS_NO_MEMORY;
 		goto out_free;
 	}
@@ -821,7 +821,7 @@ int ltfs_fsops_rename(const char *from, const char *to, ltfs_file_id *id, struct
 			free(namelist);
 		}
 		else {
-			ltfsmsg(ALF0031E, "ltfs_fsops_rename", ret);
+			ltfsmsg(ALF0031E, "volume_fsops_rename", ret);
 			releasewrite_mrsw(&todentry->meta_lock);
 			goto out_unlock;
 		}
@@ -854,7 +854,7 @@ int ltfs_fsops_rename(const char *from, const char *to, ltfs_file_id *id, struct
 		free(namelist);
 	}
 	else {
-		ltfsmsg(ALF0031E, "ltfs_fsops_rename", ret);
+		ltfsmsg(ALF0031E, "volume_fsops_rename", ret);
 		releasewrite_mrsw(&fromdentry->meta_lock);
 		goto out_unlock;
 	}
@@ -887,7 +887,7 @@ int ltfs_fsops_rename(const char *from, const char *to, ltfs_file_id *id, struct
 	/* Add fromdentry to new directory */
 	todir->child_list = fs_add_key_to_hash_table(todir->child_list, fromdentry, &ret);
 	if (ret != 0) {
-		ltfsmsg(ALF0030E, "ltfs_fsops_rename", ret);
+		ltfsmsg(ALF0030E, "volume_fsops_rename", ret);
 		releasewrite_mrsw(&fromdentry->meta_lock);
 		goto out_unlock;
 	}
@@ -969,7 +969,7 @@ out_free:
 	return ret;
 }
 
-int ltfs_fsops_getattr(struct dentry *d, struct dentry_attr *attr, struct ltfs_volume *vol)
+int volume_fsops_getattr(struct dentry *d, struct dentry_attr *attr, struct ltfs_volume *vol)
 {
 	int ret;
 
@@ -1013,7 +1013,7 @@ int ltfs_fsops_getattr(struct dentry *d, struct dentry_attr *attr, struct ltfs_v
 	return 0;
 }
 
-int ltfs_fsops_getattr_path(const char *path, struct dentry_attr *attr, ltfs_file_id *id, struct ltfs_volume *vol)
+int volume_fsops_getattr_path(const char *path, struct dentry_attr *attr, ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	int ret;
 	struct dentry *d;
@@ -1024,19 +1024,19 @@ int ltfs_fsops_getattr_path(const char *path, struct dentry_attr *attr, ltfs_fil
 	CHECK_ARG_NULL(path, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
 
-	ret = ltfs_fsops_open(path, false, false, &d, vol);
+	ret = volume_fsops_open(path, false, false, &d, vol);
 	if (ret < 0)
 		return ret;
 
-	ret = ltfs_fsops_getattr(d, attr, vol);
+	ret = volume_fsops_getattr(d, attr, vol);
 	id->uid = d->uid;
 	id->ino = d->ino;
-	ltfs_fsops_close(d, false, false, false, vol);
+	volume_fsops_close(d, false, false, false, vol);
 
 	return ret;
 }
 
-int ltfs_fsops_setxattr(const char *path, const char *name, const char *value, size_t size,
+int volume_fsops_setxattr(const char *path, const char *name, const char *value, size_t size,
 						int flags, ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	int ret;
@@ -1102,7 +1102,7 @@ int ltfs_fsops_setxattr(const char *path, const char *name, const char *value, s
 	 * before taking locks. */
 start:
 	if (! strcmp(new_name_strip, "ltfs.sync") && ! strcmp(path, "/")) {
-		ret = ltfs_fsops_flush(NULL, false, vol);
+		ret = volume_fsops_flush(NULL, false, vol);
 		if (ret < 0) {
 			ltfsmsg(ALI0038E, ret);
 			goto out_free;
@@ -1166,7 +1166,7 @@ out_free:
 	return ret;
 }
 
-int ltfs_fsops_getxattr(const char *path, const char *name, char *value, size_t size,
+int volume_fsops_getxattr(const char *path, const char *name, char *value, size_t size,
 						ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	int ret;
@@ -1253,7 +1253,7 @@ out_free:
 	return ret;
 }
 
-int ltfs_fsops_listxattr(const char *path, char *list, size_t size, ltfs_file_id *id, struct ltfs_volume *vol)
+int volume_fsops_listxattr(const char *path, char *list, size_t size, ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	struct dentry *d;
 	char *new_path;
@@ -1313,7 +1313,7 @@ int ltfs_fsops_listxattr(const char *path, char *list, size_t size, ltfs_file_id
 	return ret;
 }
 
-int ltfs_fsops_removexattr(const char *path, const char *name, ltfs_file_id *id, struct ltfs_volume *vol)
+int volume_fsops_removexattr(const char *path, const char *name, ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	int ret;
 	struct dentry *d;
@@ -1402,7 +1402,7 @@ out_free:
 	return ret;
 }
 
-int ltfs_fsops_readdir(struct dentry *d, void *buf, ltfs_dir_filler filler, void *filler_priv,
+int volume_fsops_readdir(struct dentry *d, void *buf, ltfs_dir_filler filler, void *filler_priv,
 	struct ltfs_volume *vol)
 {
 	int ret = 0;
@@ -1467,7 +1467,7 @@ int ltfs_fsops_readdir(struct dentry *d, void *buf, ltfs_dir_filler filler, void
 	return ret;
 }
 
-int _ltfs_fsops_read_direntry(struct dentry *d, struct ltfs_direntry *dirent,
+int _volume_fsops_read_direntry(struct dentry *d, struct ltfs_direntry *dirent,
 							  unsigned long index, bool root, struct ltfs_volume *vol)
 {
 	unsigned long i = 0;
@@ -1575,19 +1575,19 @@ int _ltfs_fsops_read_direntry(struct dentry *d, struct ltfs_direntry *dirent,
 	return 0;
 }
 
-int ltfs_fsops_read_direntry(struct dentry *d, struct ltfs_direntry *dirent, unsigned long index,
+int volume_fsops_read_direntry(struct dentry *d, struct ltfs_direntry *dirent, unsigned long index,
 							 struct ltfs_volume *vol)
 {
-	return _ltfs_fsops_read_direntry(d, dirent, index, true, vol);
+	return _volume_fsops_read_direntry(d, dirent, index, true, vol);
 }
 
-int ltfs_fsops_read_direntry_noroot(struct dentry *d, struct ltfs_direntry *dirent,
+int volume_fsops_read_direntry_noroot(struct dentry *d, struct ltfs_direntry *dirent,
 									unsigned long index, struct ltfs_volume *vol)
 {
-	return _ltfs_fsops_read_direntry(d, dirent, index, false, vol);
+	return _volume_fsops_read_direntry(d, dirent, index, false, vol);
 }
 
-int ltfs_fsops_utimens(struct dentry *d, const struct ltfs_timespec ts[2], struct ltfs_volume *vol)
+int volume_fsops_utimens(struct dentry *d, const struct ltfs_timespec ts[2], struct ltfs_volume *vol)
 {
 	int ret;
 
@@ -1639,7 +1639,7 @@ int ltfs_fsops_utimens(struct dentry *d, const struct ltfs_timespec ts[2], struc
 	return 0;
 }
 
-int ltfs_fsops_utimens_path(const char *path, const struct ltfs_timespec ts[2], ltfs_file_id *id, struct ltfs_volume *vol)
+int volume_fsops_utimens_path(const char *path, const struct ltfs_timespec ts[2], ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	int ret;
 	struct dentry *d;
@@ -1650,19 +1650,19 @@ int ltfs_fsops_utimens_path(const char *path, const struct ltfs_timespec ts[2], 
 	CHECK_ARG_NULL(path, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
 
-	ret = ltfs_fsops_open(path, false, false, &d, vol);
+	ret = volume_fsops_open(path, false, false, &d, vol);
 	if (ret < 0)
 		return ret;
 
-	ret = ltfs_fsops_utimens(d, ts, vol);
+	ret = volume_fsops_utimens(d, ts, vol);
 	id->uid = d->uid;
 	id->ino = d->ino;
-	ltfs_fsops_close(d, false, false, false, vol);
+	volume_fsops_close(d, false, false, false, vol);
 
 	return ret;
 }
 
-int ltfs_fsops_utimens_all(struct dentry *d, const struct ltfs_timespec ts[4], struct ltfs_volume *vol)
+int volume_fsops_utimens_all(struct dentry *d, const struct ltfs_timespec ts[4], struct ltfs_volume *vol)
 {
 	int ret;
     bool isctime=false;
@@ -1737,7 +1737,7 @@ int ltfs_fsops_utimens_all(struct dentry *d, const struct ltfs_timespec ts[4], s
 	return 0;
 }
 
-int ltfs_fsops_set_readonly(struct dentry *d, bool readonly, struct ltfs_volume *vol)
+int volume_fsops_set_readonly(struct dentry *d, bool readonly, struct ltfs_volume *vol)
 {
 	int ret;
 
@@ -1772,7 +1772,7 @@ int ltfs_fsops_set_readonly(struct dentry *d, bool readonly, struct ltfs_volume 
 	return 0;
 }
 
-int ltfs_fsops_set_readonly_path(const char *path, bool readonly, ltfs_file_id *id, struct ltfs_volume *vol)
+int volume_fsops_set_readonly_path(const char *path, bool readonly, ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	int ret;
 	struct dentry *d;
@@ -1783,7 +1783,7 @@ int ltfs_fsops_set_readonly_path(const char *path, bool readonly, ltfs_file_id *
 	CHECK_ARG_NULL(path, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
 
-	ret = ltfs_fsops_open(path, false, false, &d, vol);
+	ret = volume_fsops_open(path, false, false, &d, vol);
 	if (ret < 0)
 		return ret;
 
@@ -1792,15 +1792,15 @@ int ltfs_fsops_set_readonly_path(const char *path, bool readonly, ltfs_file_id *
 		return -LTFS_WORM_ENABLED;
 	}
 
-	ret = ltfs_fsops_set_readonly(d, readonly, vol);
+	ret = volume_fsops_set_readonly(d, readonly, vol);
 	id->uid = d->uid;
 	id->ino = d->ino;
-	ltfs_fsops_close(d, false, false, false, vol);
+	volume_fsops_close(d, false, false, false, vol);
 
 	return ret;
 }
 
-int ltfs_fsops_write(struct dentry *d, const char *buf, size_t count, off_t offset,
+int volume_fsops_write(struct dentry *d, const char *buf, size_t count, off_t offset,
 	bool isupdatetime, struct ltfs_volume *vol)
 {
 	ssize_t ret;
@@ -1837,7 +1837,7 @@ int ltfs_fsops_write(struct dentry *d, const char *buf, size_t count, off_t offs
 		return 0;
 }
 
-ssize_t ltfs_fsops_read(struct dentry *d, char *buf, size_t count, off_t offset,
+ssize_t volume_fsops_read(struct dentry *d, char *buf, size_t count, off_t offset,
 	struct ltfs_volume *vol)
 {
 	ssize_t ret;
@@ -1867,7 +1867,7 @@ ssize_t ltfs_fsops_read(struct dentry *d, char *buf, size_t count, off_t offset,
 	return ret;
 }
 
-int ltfs_fsops_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
+int volume_fsops_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
 {
 	int ret;
 
@@ -1904,12 +1904,12 @@ int ltfs_fsops_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
 	if (ret == 0 && dcache_initialized(vol))
 		dcache_flush(d, (FLUSH_EXTENT_LIST | FLUSH_METADATA), vol);
 
-	ret = ltfs_fsops_update_used_blocks(d, vol);
+	ret = volume_fsops_update_used_blocks(d, vol);
 
 	return ret;
 }
 
-int ltfs_fsops_truncate_path(const char *path, off_t length, ltfs_file_id *id, struct ltfs_volume *vol)
+int volume_fsops_truncate_path(const char *path, off_t length, ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	int ret;
 	struct dentry *d;
@@ -1920,18 +1920,18 @@ int ltfs_fsops_truncate_path(const char *path, off_t length, ltfs_file_id *id, s
 	CHECK_ARG_NULL(path, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
 
-	ret = ltfs_fsops_open(path, true, false, &d, vol);
+	ret = volume_fsops_open(path, true, false, &d, vol);
 	if (ret < 0)
 		return ret;
 
-	ret = ltfs_fsops_truncate(d, length, vol);
+	ret = volume_fsops_truncate(d, length, vol);
 	id->uid = d->uid;
 	id->ino = d->ino;
-	ltfs_fsops_close(d, false, true, false, vol);
+	volume_fsops_close(d, false, true, false, vol);
 	return ret;
 }
 
-int ltfs_fsops_flush(struct dentry *d, bool closeflag, struct ltfs_volume *vol)
+int volume_fsops_flush(struct dentry *d, bool closeflag, struct ltfs_volume *vol)
 {
 	int ret = 0;
 
@@ -1955,7 +1955,7 @@ int ltfs_fsops_flush(struct dentry *d, bool closeflag, struct ltfs_volume *vol)
 	return ret;
 }
 
-int ltfs_fsops_symlink_path(const char* to, const char* from, ltfs_file_id *id, struct ltfs_volume *vol)
+int volume_fsops_symlink_path(const char* to, const char* from, ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	struct dentry *d;
 	int ret=0, ret2=0;
@@ -1974,7 +1974,7 @@ int ltfs_fsops_symlink_path(const char* to, const char* from, ltfs_file_id *id, 
 	ltfsmsg(ALI0035D, from, to);
 
 	/* Create a node */
-	ret = ltfs_fsops_create(from, false, true, false, &d, vol);
+	ret = volume_fsops_create(from, false, true, false, &d, vol);
 	if (ret < 0)
 		return ret;
 
@@ -1998,7 +1998,7 @@ int ltfs_fsops_symlink_path(const char* to, const char* from, ltfs_file_id *id, 
 	ret = xattr_set_mountpoint_length( d, value, size );
 	free(value);
 
-	ret2 = ltfs_fsops_close(d, true, true, true, vol);
+	ret2 = volume_fsops_close(d, true, true, true, vol);
 	if ( ret==0 && ret2<0 ) {
 		ret = ret2;
 	}
@@ -2006,7 +2006,7 @@ int ltfs_fsops_symlink_path(const char* to, const char* from, ltfs_file_id *id, 
 	return ret;
 }
 
-int ltfs_fsops_readlink_path(const char* path, char* buf, size_t size, ltfs_file_id *id, struct ltfs_volume *vol)
+int volume_fsops_readlink_path(const char* path, char* buf, size_t size, ltfs_file_id *id, struct ltfs_volume *vol)
 {
 	struct dentry *d;
 	int ret=0;
@@ -2023,7 +2023,7 @@ int ltfs_fsops_readlink_path(const char* path, char* buf, size_t size, ltfs_file
 	id->ino = 0;
 
 	/* Open the file */
-	ret = ltfs_fsops_open(path, false, true, &d, vol);
+	ret = volume_fsops_open(path, false, true, &d, vol);
 	if (ret < 0)
 		return ret;
 
@@ -2055,7 +2055,7 @@ int ltfs_fsops_readlink_path(const char* path, char* buf, size_t size, ltfs_file
 		}
 	}
 
-	ret = ltfs_fsops_close(d, false, false, true, vol);
+	ret = volume_fsops_close(d, false, false, true, vol);
 	if (ret < 0)
 		return ret;
 
@@ -2063,7 +2063,7 @@ int ltfs_fsops_readlink_path(const char* path, char* buf, size_t size, ltfs_file
 	return 0; /* Shall be return 0, if success */
 }
 
-int ltfs_fsops_target_absolute_path(const char* link, const char* target, char* buf, size_t size)
+int volume_fsops_target_absolute_path(const char* link, const char* target, char* buf, size_t size)
 {
 	char *work_buf, *target_buf, *token, *next_token; /* work buffers for string */
 	const char *temp_buf;                             /* read-only view into target / work_buf */
@@ -2150,11 +2150,11 @@ int ltfs_fsops_target_absolute_path(const char* link, const char* target, char* 
 	return 0;
 }
 
-int ltfs_fsops_volume_sync(char *reason, struct ltfs_volume *vol)
+int volume_fsops_volume_sync(char *reason, struct ltfs_volume *vol)
 {
 	int ret;
 
-	ret = ltfs_fsops_flush(NULL, false, vol);
+	ret = volume_fsops_flush(NULL, false, vol);
 	if (ret < 0)
 		return ret;
 
@@ -2166,3 +2166,143 @@ int ltfs_fsops_volume_sync(char *reason, struct ltfs_volume *vol)
 
 	return ret;
 }
+
+/*
+ * The functions above as the table a front end calls (ltfs_fsops.h). The table takes its
+ * volume and its open files as opaque pointers, so each entry hands its arguments to the
+ * function with the same name.
+ */
+
+static int _table_open(const char *path, bool open_write, bool use_iosched, void **handle, void *ctx)
+{
+	return volume_fsops_open(path, open_write, use_iosched, (struct dentry **) handle, ctx);
+}
+
+static int _table_create(const char *path, bool isdir, bool readonly, bool overwrite, void **handle,
+				   void *ctx)
+{
+	return volume_fsops_create(path, isdir, readonly, overwrite, (struct dentry **) handle, ctx);
+}
+
+static int _table_close(void *handle, bool dirty, bool open_write, bool use_iosched, void *ctx)
+{
+	return volume_fsops_close(handle, dirty, open_write, use_iosched, ctx);
+}
+
+static int _table_flush(void *handle, bool closeflag, void *ctx)
+{
+	return volume_fsops_flush(handle, closeflag, ctx);
+}
+
+static int _table_getattr(void *handle, struct dentry_attr *attr, void *ctx)
+{
+	return volume_fsops_getattr(handle, attr, ctx);
+}
+
+static int _table_getattr_path(const char *path, struct dentry_attr *attr, ltfs_file_id *id, void *ctx)
+{
+	return volume_fsops_getattr_path(path, attr, id, ctx);
+}
+
+static int _table_readdir(void *handle, void *buf, ltfs_dir_filler filler, void *filler_priv, void *ctx)
+{
+	return volume_fsops_readdir(handle, buf, filler, filler_priv, ctx);
+}
+
+static ssize_t _table_read(void *handle, char *buf, size_t count, off_t offset, void *ctx)
+{
+	return volume_fsops_read(handle, buf, count, offset, ctx);
+}
+
+static int _table_write(void *handle, const char *buf, size_t count, off_t offset, bool isupdatetime,
+				  void *ctx)
+{
+	return volume_fsops_write(handle, buf, count, offset, isupdatetime, ctx);
+}
+
+static int _table_truncate(void *handle, off_t length, void *ctx)
+{
+	return volume_fsops_truncate(handle, length, ctx);
+}
+
+static int _table_truncate_path(const char *path, off_t length, ltfs_file_id *id, void *ctx)
+{
+	return volume_fsops_truncate_path(path, length, id, ctx);
+}
+
+static int _table_rename(const char *from, const char *to, ltfs_file_id *id, void *ctx)
+{
+	return volume_fsops_rename(from, to, id, ctx);
+}
+
+static int _table_unlink(const char *path, ltfs_file_id *id, void *ctx)
+{
+	return volume_fsops_unlink(path, id, ctx);
+}
+
+static int _table_utimens_path(const char *path, const struct ltfs_timespec ts[2], ltfs_file_id *id,
+						 void *ctx)
+{
+	return volume_fsops_utimens_path(path, ts, id, ctx);
+}
+
+static int _table_set_readonly_path(const char *path, bool readonly, ltfs_file_id *id, void *ctx)
+{
+	return volume_fsops_set_readonly_path(path, readonly, id, ctx);
+}
+
+static int _table_setxattr(const char *path, const char *name, const char *value, size_t size, int flags,
+					 ltfs_file_id *id, void *ctx)
+{
+	return volume_fsops_setxattr(path, name, value, size, flags, id, ctx);
+}
+
+static int _table_getxattr(const char *path, const char *name, char *value, size_t size, ltfs_file_id *id,
+					 void *ctx)
+{
+	return volume_fsops_getxattr(path, name, value, size, id, ctx);
+}
+
+static int _table_listxattr(const char *path, char *list, size_t size, ltfs_file_id *id, void *ctx)
+{
+	return volume_fsops_listxattr(path, list, size, id, ctx);
+}
+
+static int _table_removexattr(const char *path, const char *name, ltfs_file_id *id, void *ctx)
+{
+	return volume_fsops_removexattr(path, name, id, ctx);
+}
+
+static int _table_symlink_path(const char *to, const char *from, ltfs_file_id *id, void *ctx)
+{
+	return volume_fsops_symlink_path(to, from, id, ctx);
+}
+
+static int _table_readlink_path(const char *path, char *buf, size_t size, ltfs_file_id *id, void *ctx)
+{
+	return volume_fsops_readlink_path(path, buf, size, id, ctx);
+}
+
+const struct ltfs_fsops volume_fsops = {
+	.open              = _table_open,
+	.create            = _table_create,
+	.close             = _table_close,
+	.flush             = _table_flush,
+	.getattr           = _table_getattr,
+	.getattr_path      = _table_getattr_path,
+	.readdir           = _table_readdir,
+	.read              = _table_read,
+	.write             = _table_write,
+	.truncate          = _table_truncate,
+	.truncate_path     = _table_truncate_path,
+	.rename            = _table_rename,
+	.unlink            = _table_unlink,
+	.utimens_path      = _table_utimens_path,
+	.set_readonly_path = _table_set_readonly_path,
+	.setxattr          = _table_setxattr,
+	.getxattr          = _table_getxattr,
+	.listxattr         = _table_listxattr,
+	.removexattr       = _table_removexattr,
+	.symlink_path      = _table_symlink_path,
+	.readlink_path     = _table_readlink_path,
+};

@@ -34,7 +34,7 @@
 //
 
 root:table {
-	// libaltfs interface (ltfs_fsops)
+	// libaltfs interface (volume_fsops)
 	messages:table {
 		prefix:string { "ALI" }
 
