@@ -1215,8 +1215,8 @@ def test_actions_are_the_renames_that_are_taken_now(library):
     os.rename(tapes / "AAA001L5", drive / "AAA001L5")
     _done(tapes / "AAA001L5", "move")
     assert actions(tapes / "AAA001L5") == ["mount", "return", "format"]
-    # The drive is taken: the other cartridge has nowhere to go
-    assert actions(tapes / "AAA002L5") == ["exclude"] and actions(drive / "status") == ["exclude", "format"]
+    # The drive is taken: the other cartridge gets in only in the place of the one there
+    assert actions(tapes / "AAA002L5") == ["exclude", "exchange"] and actions(drive / "status") == ["exclude", "format"]
 
     os.rename(drive / "AAA001L5", drive / "mount")
     _mounted(m, "AAA001L5")
@@ -1488,6 +1488,56 @@ def test_cartridge_that_the_drive_only_reads_is_mounted_read_only(library):
     _done(tapes / "AAA001L5", "move")
     (drive / "format").write_text('{"tape":"AAA001L5","force":true}')
     assert _done(tapes / "AAA001L5", "format")["last_result"] == 1194
+
+
+def test_cartridge_takes_the_place_of_the_one_in_a_drive(library):
+    m = library(opts=VOLUMES, ie=1, cartridges={S0: "AAA001L5", S1: "AAA002L5", S2: "AAA003L5", IE0: "AAA004L5"})
+    _formatted(m, "AAA001L5", "AAA002L5", "AAA003L5")
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+
+    def refused(old, new):
+        with pytest.raises(OSError) as e:
+            os.rename(drive / old, drive / new)
+        return e.value.errno
+
+    os.rename(tapes / "AAA001L5", drive / "AAA001L5")
+    _done(tapes / "AAA001L5", "move")
+    assert read(tapes / "AAA002L5")[0]["actions"] == ["exclude", "exchange"]
+    # Not a cartridge that is not there, not one from the import/export station
+    assert refused("AAA001L5", "AAA009L5") == errno.ENOENT
+    assert refused("AAA001L5", "AAA004L5") == errno.EPERM
+
+    # The one in the drive was only loaded: so is the one that comes
+    os.rename(drive / "AAA001L5", drive / "AAA002L5")
+    new = _done(tapes / "AAA002L5", "exchange")
+    old = _done(tapes / "AAA001L5", "exchange")
+    assert (new["last_result"], new["where"], new["volume"]) == (0, "drive", None)
+    assert (old["where"], old["address"]) == ("storage", S0)
+    assert sorted(os.listdir(drive)) == ["AAA002L5", "format", "status"]
+    assert read_objects(tapes / "AAA002L5")[0]["media"]["observed"]
+
+    # The one in the drive is mounted: so is the one that comes
+    os.rename(drive / "AAA002L5", drive / "mount")
+    _mounted(m, "AAA002L5")
+    (m.mnt / "AAA002L5" / "two").write_text("2")
+    os.rename(drive / "AAA002L5", drive / "AAA003L5")
+    new = _done(tapes / "AAA003L5", "exchange")
+    assert (new["last_result"], new["where"], new["volume"], new["status"]) == (0, "drive", "mounted", "WRITABLE")
+    assert not (m.mnt / "AAA002L5").exists() and read(tapes / "AAA002L5")[0]["where"] == "storage"
+    (m.mnt / "AAA003L5" / "three").write_text("3")
+    assert len(m.pids()) == 2
+
+    # What was written went to the tape before the cartridge left
+    os.rename(drive / "AAA003L5", drive / "AAA002L5")
+    _done(tapes / "AAA002L5", "exchange")
+    assert (m.mnt / "AAA002L5" / "two").read_text() == "2"
+
+    # A file that is open keeps the volume, and the cartridge stays
+    with open(m.mnt / "AAA002L5" / "two"):
+        os.rename(drive / "AAA002L5", drive / "AAA001L5")
+        tape = _done(tapes / "AAA002L5", "exchange")
+    assert tape["last_result"] != 0 and (tape["where"], tape["volume"]) == ("drive", "mounted")
+    assert read(tapes / "AAA001L5")[0]["where"] == "storage"
 
 
 def _decisions(m):

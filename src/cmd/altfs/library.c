@@ -186,6 +186,7 @@ enum job {
 	JOB_MOUNT,      /* mount the volume of the cartridge, after moving it into the drive */
 	JOB_UNMOUNT,    /* unmount the volume; the cartridge stays in the drive */
 	JOB_FORMAT,     /* format the cartridge in the drive; it stays there, not mounted */
+	JOB_EXCHANGE,   /* the cartridge in the drive goes back and another one takes its place */
 	JOB_SERVE,      /* not started by a request: the child that served a volume ended on its own */
 };
 
@@ -217,6 +218,7 @@ static const char *job_name(enum job job)
 		case JOB_MOUNT:   return "mount";
 		case JOB_UNMOUNT: return "unmount";
 		case JOB_FORMAT:  return "format";
+		case JOB_EXCHANGE: return "exchange";
 		case JOB_SERVE:   return "serve";
 		default:          return "";
 	}
@@ -229,8 +231,11 @@ struct drive {
 	bool used;                /* open and reserved by this mount */
 	enum job job;             /* the operation that runs on the drive */
 	char job_tape[CHANGER_VOLTAG_MAX + 1];  /* the cartridge of job, "" when it has none */
+	char job_other[CHANGER_VOLTAG_MAX + 1]; /* the second cartridge of an exchange: the one that
+	                                         * comes, and the one that went once it is done */
 	enum job last_job;        /* the operation that ended last */
 	char last_tape[CHANGER_VOLTAG_MAX + 1]; /* the cartridge of last_job */
+	char last_other[CHANGER_VOLTAG_MAX + 1]; /* the second cartridge of last_job */
 	int last_result;          /* 0, or the LTFS error code of last_job */
 	struct ltfs_timespec last_finished;
 	char *devname;            /* what the tape backend opened */
@@ -1084,6 +1089,12 @@ static bool tape_kind(const char *barcode, unsigned *cart_type, unsigned *densit
 	return known;
 }
 
+/* Is the cartridge under the operation that runs on the drive? Call with the lock held. */
+static bool drive_job_has(const struct drive *d, const char *barcode)
+{
+	return d->job && barcode[0] && (! strcmp(d->job_tape, barcode) || ! strcmp(d->job_other, barcode));
+}
+
 /* Did a request take the cartridge out of use? */
 static bool tape_is_out(const char *barcode)
 {
@@ -1144,7 +1155,7 @@ static int tape_exclude(const char *barcode)
 	pthread_mutex_lock(&lib.lock);
 	ret = lib.stop ? -ESHUTDOWN : 0;
 	for (d = lib.drives; d && ret == 0; d = d->next)
-		if (d->job && ! strcmp(d->job_tape, barcode))
+		if (drive_job_has(d, barcode))
 			ret = -EBUSY;
 	if (ret == 0 && ! tape_out_add(barcode))
 		ret = -ENOMEM;
@@ -1409,6 +1420,51 @@ static int tape_unmount(struct drive *d)
 	return ret;
 }
 
+/*
+ * The cartridge in the drive goes back to where it came from, and another one takes its
+ * place. The new one ends as the old one was: mounted when that was mounted, loaded and
+ * no more when that was only in the drive. With a changer that exchanges, the picker
+ * makes one trip.
+ */
+static int tape_exchange(struct drive *d)
+{
+	char old[CHANGER_VOLTAG_MAX + 1], next[CHANGER_VOLTAG_MAX + 1];
+	bool mounted;
+	int ret;
+
+	pthread_mutex_lock(&lib.lock);
+	mounted = d->volume != VOL_NONE;
+	strcpy(old, d->job_tape);
+	strcpy(next, d->job_other);
+	pthread_mutex_unlock(&lib.lock);
+
+	ret = mounted ? tape_unmount(d) : 0;
+	if (ret == 0)
+		ret = ltfs_release_medium(d->vol);
+	if (ret == 0)
+		ret = changer_swap(lib.ch, next, d->serial);
+	if (ret < 0) {
+		ltfsmsg(AFS0200W, next, old, d->serial, ret);
+		return ret;
+	}
+	ltfsmsg(AFS0199I, next, old, d->serial);
+
+	/* From here the operation is about the cartridge that came */
+	pthread_mutex_lock(&lib.lock);
+	strcpy(d->job_tape, next);
+	strcpy(d->job_other, old);
+	pthread_mutex_unlock(&lib.lock);
+	ret = tape_load(d);
+	if (ret < 0 || ! mounted)
+		return ret;
+
+	pthread_mutex_lock(&lib.lock);
+	d->volume = VOL_MOUNTING;
+	strcpy(d->vol_tape, next);
+	pthread_mutex_unlock(&lib.lock);
+	return tape_mount(d);
+}
+
 /* As mkaltfs lays a volume out */
 #define FORMAT_INDEX_PART_ID  'a'
 #define FORMAT_DATA_PART_ID   'b'
@@ -1538,7 +1594,9 @@ static void job_done(struct drive *d, int ret)
 	}
 
 	strcpy(d->last_tape, d->job_tape);
+	strcpy(d->last_other, d->job_other);
 	d->job_tape[0] = '\0';
+	d->job_other[0] = '\0';
 	d->last_job = d->job;
 	d->last_result = ret < 0 ? -ret : ret;
 	get_current_timespec(&d->last_finished);
@@ -1622,6 +1680,7 @@ static void *job_main(void *arg)
 		case JOB_MOUNT:   ret = tape_mount(d); break;
 		case JOB_UNMOUNT: ret = tape_unmount(d); break;
 		case JOB_FORMAT:  ret = volume_format(d); break;
+		case JOB_EXCHANGE: ret = tape_exchange(d); break;
 		default:          ret = -LTFS_UNSUPPORTED; break;
 	}
 	drive_observe(d, ret);
@@ -1670,6 +1729,11 @@ static int job_check(const struct drive *d, enum job job, const char *tape)
 		return -EINVAL;
 	if (job == JOB_MOVE && d->volume != VOL_NONE)
 		return -EBUSY;
+	/* A cartridge comes into the drive, as with a move; the one in it may be mounted */
+	if (job == JOB_EXCHANGE && d->dev_error)
+		return -EIO;
+	if (job == JOB_EXCHANGE && d->volume != VOL_NONE && d->volume != VOL_MOUNTED)
+		return -EBUSY;
 	/* The cartridge is in the drive and not mounted, and the drive is sound */
 	if (job == JOB_FORMAT && d->volume != VOL_NONE)
 		return -EBUSY;
@@ -1677,7 +1741,7 @@ static int job_check(const struct drive *d, enum job job, const char *tape)
 		return -EIO;
 	/* One operation at a time on a cartridge, too */
 	for (other = lib.drives; tape && other; other = other->next)
-		if (other->job && ! strcmp(other->job_tape, tape))
+		if (drive_job_has(other, tape))
 			return -EBUSY;
 	return 0;
 }
@@ -1718,7 +1782,7 @@ static int job_start(const char *serial, enum job job, const char *tape)
 		if (job == JOB_MOUNT) {
 			d->volume = VOL_MOUNTING;
 			strcpy(d->vol_tape, d->job_tape);
-		} else if (d->volume == VOL_MOUNTED && (job == JOB_UNMOUNT || job == JOB_RETURN)) {
+		} else if (d->volume == VOL_MOUNTED && (job == JOB_UNMOUNT || job == JOB_RETURN || job == JOB_EXCHANGE)) {
 			d->volume = VOL_UNMOUNTING;
 		}
 		ret = pthread_create(&thread, &attr, job_main, d);
@@ -2210,7 +2274,7 @@ static void text_drive_actions(struct text *t, const struct changer_drive *d, co
 static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 							  const struct changer_inventory *inv, const struct ltfs_condition *cond)
 {
-	const char *names[7] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+	const char *names[8] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 	int can_move = library_can_move(inv);
 	bool excluded = tape_is_excluded(tape), by_drive = false, busy;
 	const struct changer_drive *d;
@@ -2229,6 +2293,11 @@ static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 		if (! excluded && check_into_drive(tape, d, true, can_move) == 0 &&
 			job_possible(d->serial, JOB_MOUNT, tape->barcode))
 			names[1] = "mount";
+		/* Into the place of the cartridge that a drive holds */
+		if (! excluded && can_move == 0 && d->full && d->barcode[0] &&
+			tape->where == CHANGER_ELEMENT_STORAGE && tape->state == CHANGER_TAPE_AVAILABLE &&
+			job_possible(d->serial, JOB_EXCHANGE, d->barcode))
+			names[7] = "exchange";
 		if (tape->where == CHANGER_ELEMENT_DATA_TRANSFER && tape->address == d->address) {
 			if (job_possible(d->serial, JOB_UNMOUNT, tape->barcode))
 				names[2] = "unmount";
@@ -2248,12 +2317,12 @@ static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 	pthread_mutex_lock(&lib.lock);
 	busy = lib.stop;
 	for (rec = lib.drives; rec && ! busy; rec = rec->next)
-		busy = rec->job && tape->barcode[0] && ! strcmp(rec->job_tape, tape->barcode);
+		busy = drive_job_has(rec, tape->barcode);
 	pthread_mutex_unlock(&lib.lock);
 	if (! excluded && ! busy && tape->where != CHANGER_ELEMENT_DATA_TRANSFER &&
 		tape->state != CHANGER_TAPE_DUPLICATE)
 		names[5] = "exclude";
-	json_names(t, "actions", names, 7);
+	json_names(t, "actions", names, 8);
 }
 
 static void text_library(struct text *t, const struct changer_inventory *inv)
@@ -2381,11 +2450,11 @@ static void text_tape_job(struct text *t, const char *barcode)
 
 	pthread_mutex_lock(&lib.lock);
 	for (d = lib.drives; d && barcode[0]; d = d->next) {
-		if (d->job && ! strcmp(d->job_tape, barcode)) {
+		if (drive_job_has(d, barcode)) {
 			job = job_name(d->job);
 			job_drive = d->serial;
 		}
-		if (d->last_job && ! strcmp(d->last_tape, barcode) &&
+		if (d->last_job && (! strcmp(d->last_tape, barcode) || ! strcmp(d->last_other, barcode)) &&
 			(! last || d->last_finished.tv_sec > last->last_finished.tv_sec ||
 			 (d->last_finished.tv_sec == last->last_finished.tv_sec &&
 			  d->last_finished.tv_nsec > last->last_finished.tv_nsec)))
@@ -2844,6 +2913,51 @@ static int rename_into_drive(const char *barcode, const char *serial, enum job j
 	return job_start(serial, job, barcode);
 }
 
+/* drives/<serial>/<old> to drives/<serial>/<new>: the checks, on the tables as they are now */
+static int rename_exchange(const char *old, const char *next, const char *serial)
+{
+	static pthread_mutex_t request_lock = PTHREAD_MUTEX_INITIALIZER;
+	struct changer_tape tape;
+	struct drive *d, *other;
+	int ret;
+
+	ret = changer_find_tape(lib.ch, next, &tape);
+	if (ret == -LTFS_BARCODE_AMBIGUOUS)
+		return -ENOTUNIQ;
+	if (ret < 0 || tape_is_excluded(&tape))
+		return -ENOENT;
+	if (tape.where == CHANGER_ELEMENT_DATA_TRANSFER || tape.state == CHANGER_TAPE_MOVING)
+		return -EBUSY;
+	/* From storage only, as with a move */
+	if (tape.where != CHANGER_ELEMENT_STORAGE || tape.state != CHANGER_TAPE_AVAILABLE)
+		return -EPERM;
+	ret = library_can_move_now();
+	if (ret < 0)
+		return ret;
+
+	pthread_mutex_lock(&request_lock);
+	pthread_mutex_lock(&lib.lock);
+	d = drive_record(serial, false);
+	ret = ! d ? -ENOENT : d->job ? -EBUSY : 0;
+	for (other = lib.drives; other && ret == 0; other = other->next)
+		if (drive_job_has(other, next))
+			ret = -EBUSY;
+	if (ret == 0)
+		snprintf(d->job_other, sizeof(d->job_other), "%s", next);
+	pthread_mutex_unlock(&lib.lock);
+	if (ret == 0) {
+		ret = job_start(serial, JOB_EXCHANGE, old);
+		if (ret < 0) {
+			pthread_mutex_lock(&lib.lock);
+			if (! d->job)
+				d->job_other[0] = '\0';
+			pthread_mutex_unlock(&lib.lock);
+		}
+	}
+	pthread_mutex_unlock(&request_lock);
+	return ret;
+}
+
 /*
  * An operation. The names say what is asked for; nothing is renamed. The call returns
  * when the request is accepted, and the object moves when the operation has ended well.
@@ -2896,6 +3010,9 @@ static int library_rename(const char *from, const char *to)
 			return rename_into_drive(f.tape, f.drive, JOB_MOUNT);
 		if (! strcmp(t.tape, UNMOUNT))
 			return job_start(f.drive, JOB_UNMOUNT, f.tape);
+		/* Another cartridge in the place of this one */
+		if (strcmp(f.tape, t.tape))
+			return rename_exchange(f.tape, t.tape, f.drive);
 	}
 	return -EPERM;
 }
