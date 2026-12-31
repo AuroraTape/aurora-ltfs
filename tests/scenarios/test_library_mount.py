@@ -1492,8 +1492,24 @@ def test_cartridge_that_the_drive_only_reads_is_mounted_read_only(library):
     drive = m.mnt / "drives" / "DRV001"
     os.rename(tapes / "AAA001L5", drive / "AAA001L5")
     _done(tapes / "AAA001L5", "move")
-    (drive / "format").write_text('{"tape":"AAA001L5","force":true}')
-    assert _done(tapes / "AAA001L5", "format")["last_result"] == 1194
+    # What writes is not offered there, and a request for it is refused when it is made
+    assert read(tapes / "AAA001L5")[0]["actions"] == ["mount", "return"]
+    assert read(drive / "status")[0]["actions"] == ["exclude"]
+    for name, text in (("format", '{"tape":"AAA001L5","force":true}'), ("check", '{"tape":"AAA001L5"}'),
+                       ("rollback", '{"tape":"AAA001L5","generation":1}')):
+        with pytest.raises(OSError) as e:
+            (drive / name).write_text(text)
+        assert e.value.errno == errno.EROFS, name
+    assert read(tapes / "AAA001L5")[0]["last_job"] == "move"
+    # The list of its indexes only reads
+    (drive / "rollback").write_text('{"tape":"AAA001L5","list":true}')
+    assert _done(tapes / "AAA001L5", "list")["last_result"] == 0
+    # In the drive that writes it, all of it is back
+    os.rename(drive / "AAA001L5", tapes / "AAA001L5")
+    _done(tapes / "AAA001L5", "return")
+    os.rename(tapes / "AAA001L5", m.mnt / "drives" / "DRV002" / "AAA001L5")
+    _done(tapes / "AAA001L5", "move")
+    assert read(tapes / "AAA001L5")[0]["actions"] == ["mount", "return", "format", "check", "rollback"]
 
 
 def test_cartridge_takes_the_place_of_the_one_in_a_drive(library):

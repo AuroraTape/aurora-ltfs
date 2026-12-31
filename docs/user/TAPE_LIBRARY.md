@@ -202,6 +202,7 @@ The `mv` itself fails when the request cannot be accepted:
 | `ENOENT` | No such cartridge or drive, or the cartridge is excluded |
 | `EBUSY` | An operation is running on the drive or the cartridge, or the drive is in the wrong state for it |
 | `EIO` | The drive has an error of its own |
+| `EROFS` | A format, a check or a rollback of a cartridge that the drive reads and does not write, such as an LTO-5 cartridge in an LTO-7 drive. Move it to a drive that writes it |
 | `EAGAIN` | The changer cannot move cartridges now: the library is `NOT_READY` or `STALE` |
 | `EACCES` | Not root and not the user of the mount |
 | `EPERM` | The rename is not an operation |

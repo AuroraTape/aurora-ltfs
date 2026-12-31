@@ -1993,6 +1993,16 @@ static int job_check(const struct drive *d, enum job job, const char *tape)
 		return -EBUSY;
 	if ((job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK || job == JOB_LIST) && d->dev_error)
 		return -EIO;
+	/* A cartridge that this drive reads and does not write takes none of what writes. The
+	 * backend answers from its table of drives and cartridges: no command is sent. */
+	if (job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK) {
+		struct tape_rec *r = tape && tape[0] ? tape_record(tape) : NULL;
+
+		if (r && r->cart_type && d->vol && d->vol->device &&
+			tape_is_mountable(d->vol->device, NULL, (unsigned char) r->cart_type,
+							  (unsigned char) r->density) == MEDIUM_READONLY)
+			return -EROFS;
+	}
 	/* One operation at a time on a cartridge, too */
 	for (other = lib.drives; tape && other; other = other->next)
 		if (drive_job_has(other, tape))
