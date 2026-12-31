@@ -78,6 +78,7 @@ drives/list               every drive the mount uses, one per line
 drives/<serial>/status    one drive
 drives/<serial>/<BARCODE> the cartridge in that drive: tapes/<BARCODE> again
 drives/<serial>/format    takes a request to format the cartridge in the drive
+drives/<serial>/unformat  takes a request to take the volume off it
 drives/<serial>/check     takes a request to check its volume
 drives/<serial>/rollback  takes a request to roll its volume back
 drives/<serial>/rollback-points  the indexes that the last list found
@@ -156,7 +157,7 @@ When several lines apply, the first one in this table is shown.
 | `WRITABLE` | OK | Ready for writing |
 
 A cartridge with a read error is mounted read-only from then on and is not
-formatted, checked or rolled back. The mount forgets the error when the
+formatted, unformatted, checked or rolled back. The mount forgets the error when the
 cartridge has left the library.
 
 ### Status of a drive and of the library
@@ -209,7 +210,7 @@ The `mv` itself fails when the request cannot be accepted:
 | `ENOENT` | No such cartridge or drive, or the cartridge is excluded |
 | `EBUSY` | An operation is running on the drive or the cartridge, or the drive is in the wrong state for it |
 | `EIO` | The drive has an error of its own |
-| `EROFS` | A format, a check or a rollback of a cartridge that the drive reads and does not write, such as an LTO-5 cartridge in an LTO-7 drive. Move it to a drive that writes it |
+| `EROFS` | A format, an unformat, a check or a rollback of a cartridge that the drive reads and does not write, such as an LTO-5 cartridge in an LTO-7 drive. Move it to a drive that writes it |
 | `EAGAIN` | The changer cannot move cartridges now: the library is `NOT_READY` or `STALE` |
 | `EACCES` | Not root and not the user of the mount |
 | `EPERM` | The rename is not an operation |
@@ -255,11 +256,30 @@ which has to be the one in the drive and not mounted.
 | `rules` | Data placement rules |
 | `no_compression` | Turn compression off |
 | `keep_capacity` | Do not reset the capacity of the cartridge |
+| `destructive` | Use the destructive form of the FORMAT MEDIUM command |
 
 A member that is not known makes the write fail with `EINVAL`. The volume
 serial of the label is the first six characters of the barcode. After the
 format, the mount reads the new volume back; the cartridge stays in the drive,
 not mounted.
+
+### Taking the volume off
+
+A write to `drives/<serial>/unformat` leaves the cartridge with one partition
+and no volume, as `mkaltfs --wipe` does. Everything on the cartridge is lost.
+The request is not asked about twice, and there is no `force` to give.
+
+```
+# echo '{"tape":"AAA001L5"}' > drives/DRV001/unformat
+```
+
+| Member | Meaning |
+| --- | --- |
+| `tape` | Barcode of the cartridge. Required |
+| `long_wipe` | Erase the whole tape after that, as `mkaltfs --long-wipe` does. It takes hours, and the drive does nothing else until it ends |
+| `destructive` | Use the destructive form of the FORMAT MEDIUM command |
+
+The cartridge stays in the drive, and its status becomes `NEED_FORMAT`.
 
 ## Checking and rolling back
 

@@ -310,5 +310,8 @@ root:table {
 		AFS0211E:string { "Cannot list the indexes of the volume of cartridge %s in drive %s (%d)" }
 		AFS0212I:string { "The indexes of the volumes of the library are cached in '%s'" }
 		AFS0213W:string { "Cannot make the directory '%s' for the index cache (%d): the volumes are mounted without it" }
+		AFS0214I:string { "Taking the volume off cartridge %s in drive %s%s" }
+		AFS0215I:string { "Cartridge %s in drive %s has no volume any more" }
+		AFS0216E:string { "Cannot take the volume off cartridge %s in drive %s (%d)" }
 	}
 }
