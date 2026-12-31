@@ -6,6 +6,8 @@ file tells the state of a cartridge or a drive, and renaming one with `mv`
 moves a cartridge, mounts its volume or takes a drive out of use. A mounted
 volume appears as a directory named after its barcode.
 
+The mount of a tape library is available on Linux.
+
 This guide covers starting such a mount, reading its state, the operations and
 running it as a service. The mount options are in
 [altfs(8)](reference/altfs.md) and the service commands in
@@ -43,6 +45,11 @@ apart by itself.
 
 The other mount options, such as `-o sync_type` and `-o gid`, apply to every
 volume of the library.
+
+A user who is not root has to add `-o allow_other`, which needs
+`user_allow_other` in `/etc/fuse.conf`: a volume is mounted inside the mount
+of the library, and `fusermount` reaches that place as root. `altfsctl check
+--fix-fuse-conf` sets the line, and the service passes the option itself.
 
 A library mount keeps a copy of the latest index of each volume on disk, in
 `<tapelib_data_dir>/<library serial>/cache`, and mounts a volume from the copy

@@ -82,6 +82,30 @@
 *************************************************************************************
 */
 
+#ifndef __linux__
+
+/*
+ * The mount of a tape library is for Linux: it finds its volumes in /proc, and the process of
+ * a volume mounts on top of a directory of this file system. Elsewhere no device is the
+ * medium changer of a library, and altfs mounts the single drive it is given.
+ */
+#include "ltfs_fuse.h"
+
+int library_probe(struct ltfs_fuse_data *priv)
+{
+	(void) priv;
+	return 0;
+}
+
+int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
+{
+	(void) args;
+	(void) priv;
+	return 1;
+}
+
+#else /* __linux__ */
+
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -4440,3 +4464,5 @@ out_plugin:
 	plugin_unload(&plugin);
 	return rc;
 }
+
+#endif /* __linux__ */

@@ -169,6 +169,8 @@ a drive as JSON. A rename moves a cartridge into a drive or back, mounts or unmo
 volume, or takes a drive or a cartridge out of use. A mounted volume is the directory
 named after its barcode in the mount point. No cartridge is moved and no volume is mounted
 unless an operation asks for it. The other mount options apply to every volume.
+A tape library is mounted on Linux only. A user who is not root has to add
+\fB-o allow_other\fR\&.
 .TP
 \fB-o drives=\fIserial\fB[:\fIserial\fB\&...]\fR
 The drives of the library that the mount opens at its start, by serial number. A

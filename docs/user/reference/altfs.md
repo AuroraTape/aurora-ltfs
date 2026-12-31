@@ -106,7 +106,7 @@ Specify symbolic link type (default: posix)
 
 ## TAPE LIBRARY OPTIONS (MOUNT OPTIONS)
 
-With the medium changer of a tape library in **-o devname**, the mount point shows the cartridges and the drives of the library as files: *tapes/*, *drives/*, *ie-slot/*, *excluded/* and *tape-library/status*. A read returns the state of a cartridge or a drive as JSON. A rename moves a cartridge into a drive or back, mounts or unmounts its volume, or takes a drive or a cartridge out of use. A mounted volume is the directory named after its barcode in the mount point. No cartridge is moved and no volume is mounted unless an operation asks for it. The other mount options apply to every volume.
+With the medium changer of a tape library in **-o devname**, the mount point shows the cartridges and the drives of the library as files: *tapes/*, *drives/*, *ie-slot/*, *excluded/* and *tape-library/status*. A read returns the state of a cartridge or a drive as JSON. A rename moves a cartridge into a drive or back, mounts or unmounts its volume, or takes a drive or a cartridge out of use. A mounted volume is the directory named after its barcode in the mount point. No cartridge is moved and no volume is mounted unless an operation asks for it. The other mount options apply to every volume. A tape library is mounted on Linux only. A user who is not root has to add **-o allow_other**.
 
 **-o drives=** *serial* **\[:** *serial* **...\]**  
 The drives of the library that the mount opens at its start, by serial number. A drive that cannot be opened does not stop the mount. A drive that is not named is listed under *excluded/drives/* and can be taken into use later. A request to use or not to use a drive is kept and stands over this option at the next mount.

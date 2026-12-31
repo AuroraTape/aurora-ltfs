@@ -53,6 +53,12 @@ jobs:
       - name: make install
         run: make install
 
+      # The volumes of a tape library are mounted inside the mount of the
+      # library, which a user who is not root has to open with allow_other.
+      # Without this line the tests of the library mount are skipped.
+      - name: Allow allow_other
+        run: echo user_allow_other | sudo tee -a /etc/fuse.conf
+
       - name: Run FS API tests
         env:
           ALTFS_PREFIX: ${{ github.workspace }}/_install
@@ -359,6 +365,12 @@ jobs:
 
       - name: make install
         run: make install
+
+      # The volumes of a tape library are mounted inside the mount of the
+      # library, which a user who is not root has to open with allow_other.
+      # Without this line the tests of the library mount are skipped.
+      - name: Allow allow_other
+        run: echo user_allow_other | sudo tee -a /etc/fuse.conf
 
       - name: Run FS API tests
         env:

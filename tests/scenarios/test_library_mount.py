@@ -41,7 +41,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.altfs import format_tape  # noqa: E402
 from common.changer import DRIVE_START, IE_START, STORAGE_START, FileLibrary  # noqa: E402
 
-pytestmark = pytest.mark.mount
+# The mount of a tape library is for Linux
+pytestmark = [pytest.mark.mount, pytest.mark.skipif(sys.platform != "linux", reason="the library mount is for Linux")]
 
 S0, S1, S2, S3, S4 = (STORAGE_START + i for i in range(5))
 D1, D2 = DRIVE_START, DRIVE_START + 1
@@ -91,6 +92,17 @@ def read_list(path):
     return [(obj.get("name", obj.get("serial")), obj) for obj in read(path)]
 
 
+def _allow_other():
+    """The process of a volume mounts inside the mount of the library, which fusermount
+    reaches as root: a user who is not root has to let others into the mount."""
+    if os.geteuid() == 0:
+        return True
+    try:
+        return any(line.strip() == "user_allow_other" for line in Path("/etc/fuse.conf").read_text().splitlines())
+    except OSError:
+        return False
+
+
 class Mount:
     def __init__(self, base, **library):
         library.setdefault("drives", ("DRV001.ULTRIUM-TD5", "DRV002.ULTRIUM-TD5"))
@@ -131,6 +143,8 @@ def library(tmp_path):
     mounts = []
 
     def make(drives="DRV001", opts=(), library_drives=None, **kwargs):
+        if "allow_other" in opts and not _allow_other():
+            pytest.skip("allow_other needs user_allow_other in /etc/fuse.conf for a user who is not root")
         if library_drives:
             kwargs["drives"] = library_drives
         m = Mount(tmp_path, **kwargs)
