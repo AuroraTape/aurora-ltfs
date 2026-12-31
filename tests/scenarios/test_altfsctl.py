@@ -42,6 +42,7 @@ class Env:
                         ALTFSCTL_SYSTEMCTL=str(systemctl),
                         ALTFSCTL_USER=pwd.getpwuid(os.getuid()).pw_name,
                         ALTFSCTL_TAPE_GROUP=grp.getgrgid(os.getgid()).gr_name,
+                        ALTFSCTL_STATEDIR=str(tmp_path / "state"),
                         ALTFSCTL_TEST="1")
 
     def run(self, *args):
@@ -175,9 +176,9 @@ def test_list(env):
     assert env.add("DRV001").returncode == 0
     assert env.add("DRV002", str(env.root / "mnt2")).returncode == 0
     lines = env.run("list").stdout.splitlines()
-    assert lines[0].split() == ["SERIAL", "ENABLED", "ACTIVE", "MOUNTPOINT"]
-    assert lines[1].split() == ["DRV001", "disabled", "inactive", str(env.root / "mnt")]
-    assert lines[2].split() == ["DRV002", "disabled", "inactive", str(env.root / "mnt2")]
+    assert lines[0].split() == ["SERIAL", "KIND", "ENABLED", "ACTIVE", "MOUNTPOINT"]
+    assert lines[1].split() == ["DRV001", "drive", "disabled", "inactive", str(env.root / "mnt")]
+    assert lines[2].split() == ["DRV002", "drive", "disabled", "inactive", str(env.root / "mnt2")]
 
 
 def test_remove_refuses_a_running_instance(tmp_path):
@@ -271,3 +272,50 @@ def test_fix_fuse_conf_waits_for_the_other_checks(tmp_path):
     assert "added when the other checks pass" in r.stdout
     assert e.fuse_conf.read_text() == "#user_allow_other\n"
     assert not e.confdir.exists()
+
+
+def test_add_library_writes_the_instance_settings(env):
+    r = env.run("add-library", "LIB001", str(env.root / "lib"), "--device", str(env.device),
+                "--drives", "DRV001,DRV002", "--umask", "007", "-o", "index_cache_dir=/c",
+                "--enable")
+    assert r.returncode == 0, r.stdout + r.stderr
+    mnt = env.root / "lib"
+    assert mnt.is_dir() and mnt.stat().st_uid == os.getuid()
+    conf = env.conf("LIB001")
+    assert f'MOUNTPOINT="{mnt}"' in conf
+    # No wait_medium: a library mount does not wait for a cartridge
+    assert 'OPTIONS="-o drives=DRV001:DRV002 -o umask=007 -o index_cache_dir=/c"' in conf
+    assert f'DEVICE="{env.device}"' in conf
+    assert 'KIND="library"' in conf
+    # The directory of the records of the library, for the service user
+    state = env.root / "state" / "tapelib"
+    assert state.is_dir() and state.stat().st_uid == os.getuid()
+    assert str(state) in r.stdout
+    # A drive that is not found does not stop the setup: the mount leaves it out of use
+    assert "NOTE  drive DRV001 is not listed" in r.stdout
+    assert env.systemctl_calls() == ["enable altfs@LIB001.service"]
+    lines = env.run("list").stdout.splitlines()
+    assert lines[1].split() == ["LIB001", "library", "disabled", "inactive", str(mnt)]
+
+
+def test_add_library_without_drives_or_device(env):
+    r = env.run("add-library", "LIB001", str(env.root / "lib"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    conf = env.conf("LIB001")
+    assert 'OPTIONS=""' in conf and "DEVICE=" not in conf
+    assert "NOTE  the medium changer LIB001 is not looked up" in r.stdout
+
+
+def test_add_library_rejects_a_bad_drive_serial(env):
+    r = env.run("add-library", "LIB001", str(env.root / "lib"), "--drives", "DRV001,a b")
+    assert r.returncode == 1
+    assert "is not a drive serial" in r.stderr
+    assert not (env.confdir / "LIB001.conf").exists()
+    assert not (env.root / "state").exists()
+
+
+def test_show_needs_a_library_mount(env):
+    assert env.add("DRV001").returncode == 0
+    r = env.run("show", "DRV001")
+    assert r.returncode == 1
+    assert "is a tape library mounted there?" in r.stderr

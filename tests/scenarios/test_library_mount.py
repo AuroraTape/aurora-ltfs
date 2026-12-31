@@ -1642,6 +1642,32 @@ def test_root_reports_the_sum_of_the_capacities_that_a_drive_has_told(library):
     assert st.f_bavail == one["remaining_dp"] + three["remaining_dp"]
 
 
+def test_altfsctl_show_prints_the_texts_as_tables(library):
+    """altfsctl show reads the keys the mount writes."""
+    altfsctl = shutil.which("altfsctl")
+    if altfsctl is None:
+        pytest.skip("altfsctl is installed on Linux only")
+    m = library(drives="DRV001:DRV002", opts=VOLUMES, library_drives=("DRV001.ULTRIUM-TD5", "DRV002.ULTRIUM-TD5"),
+                cartridges={S0: "AAA001L5", S1: "AAA002L5", S3: "nolabel-1"})
+    _formatted(m, "AAA001L5")
+    assert _mv(m.mnt / "tapes" / "AAA001L5", m.mnt / "drives" / "DRV001" / "mount").returncode == 0
+    _mounted(m, "AAA001L5")
+    os.rename(m.mnt / "drives" / "DRV002", m.mnt / "excluded" / "drives" / "DRV002")
+
+    r = subprocess.run([altfsctl, "show", str(m.mnt)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    lines = r.stdout.splitlines()
+    assert lines[0].startswith("Library ") and "AVAILABLE (OK)" in lines[0]
+    rows = {line.split()[0]: line.split() for line in lines if line.strip()}
+    assert rows["DRIVE"][:3] == ["DRIVE", "STATUS", "CARTRIDGE"]
+    assert rows["DRV001"][1:4] == ["AVAILABLE", "AAA001L5", "mounted"]
+    assert rows["DRV002"][1] == "EXCLUDED"
+    tape = rows["AAA001L5"]
+    assert tape[1:4] == ["WRITABLE", "DRV001", "rw"]
+    assert float(tape[4]) > 0 and float(tape[5]) > 0 and tape[6] == "0"
+    assert rows["AAA002L5"][1:7] == ["NOT_MOUNTED_YET", "storage", str(S1), "-", "-", "-"]
+
+
 def _decisions(m):
     return [json.loads(line) for line in (m.state / "decisions.jsonl").read_text().splitlines()]
 
