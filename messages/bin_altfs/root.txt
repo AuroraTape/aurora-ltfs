@@ -286,5 +286,10 @@ root:table {
 		AFS0187E:string { "-o drives names the drives of a tape library, and \'%s\' is not a medium changer" }
 		AFS0188I:string { "A read of the cartridge %s failed before (%u times): its volume is mounted read-only" }
 		AFS0189W:string { "No drive that this mount uses can handle the cartridge %s, by what its %s says: it is excluded" }
+		AFS0190I:string { "    -o tapelib_data_dir=<dir>  Where the mount of a tape library keeps what it knows of the library, under <dir>/<serial of the library> (default: %s)" }
+		AFS0191E:string { "Cannot make the directory '%s' for what is known of the library (%d): name another one with -o tapelib_data_dir" }
+		AFS0192I:string { "Drive %s is named in -o drives but was taken out of use by a request: it stays out of use" }
+		AFS0193W:string { "Cannot write the decisions about drives and cartridges to '%s' (%d): they do not outlive this mount" }
+		AFS0194I:string { "Cartridge %s is %s by a request" }
 	}
 }

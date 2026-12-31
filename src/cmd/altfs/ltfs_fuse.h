@@ -107,6 +107,7 @@ struct ltfs_fuse_data {
 	const char *kmi_backend_name;     /**< Name or path to the key manager interface backend library */
 	const char *changer_backend_name; /**< Name or path to the medium changer backend library */
 	const char *drives;               /**< Drives a library mount uses, serial numbers apart by ':' (-o drives) */
+	const char *tapelib_data_dir;     /**< Where a library mount keeps what it knows of each library (-o tapelib_data_dir) */
 
 	const char *config_file;       /**< Path to ltfs.conf */
 	const char *work_directory;    /**< The directory where LTFS will put its temporary files */
@@ -228,6 +229,9 @@ struct file_info {
  * Actually used in libltfs for handling periodic sync
 #define REQ_SYNC        fffe
 */
+
+/* What a library mount knows of a library is kept under <this>/<serial>/state; cache is next to it */
+#define TAPELIB_DEFAULT_DATA_DIR "/var/lib/altfs/tapelib"
 
 int library_probe(struct ltfs_fuse_data *priv);
 int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv);

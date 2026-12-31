@@ -228,6 +228,11 @@ struct drive {
 	struct ltfs_fuse_data vpriv;  /* the options of the mount, for the volumes of this drive */
 	bool vpriv_ready;
 
+	/* A request (a rename) said whether the drive is used. It is kept, and stands over
+	 * -o drives in every later life of the mount. */
+	bool decided;
+	bool wanted;
+
 	/* What the drive said of itself when this process asked it last */
 	struct ltfs_timespec dev_observed;
 	uint64_t dev_alert;       /* TapeAlert flags, flag 1 in the lowest bit */
@@ -253,6 +258,12 @@ struct tape_rec {
 	unsigned char cart_type, density;   /* what a drive of this mount said, 0 until one did */
 };
 
+/* A cartridge that a request took out of use: by its barcode, in the library or not */
+struct tape_out {
+	struct tape_out *next;
+	char barcode[CHANGER_VOLTAG_MAX + 1];
+};
+
 #define TAPE_BUCKETS 1024
 
 static struct {
@@ -266,6 +277,8 @@ static struct {
 	char *mountpoint;
 	struct drive *drives;         /* under lock */
 	struct tape_rec *tapes[TAPE_BUCKETS];  /* under lock, by barcode */
+	struct tape_out *tapes_out;   /* under lock */
+	char *state_dir;              /* what is known of this library and must not be lost */
 	unsigned jobs;                /* operations that run now, under lock */
 	pthread_cond_t job_cond;      /* an operation ended */
 	unsigned children;            /* processes that serve a volume, under lock */
@@ -284,6 +297,7 @@ static void drives_records_read(void);
 static void drive_record_read(const char *serial);
 static bool drive_condition_path(const char *serial, char *path, size_t size);
 static void records_sweep(void);
+static void decisions_save(void);
 static int library_refresh(void);
 
 /* The text of one read, made when the file is opened */
@@ -610,7 +624,6 @@ static int tape_load(struct drive *d)
 
 	recorded = condition_path(d->job_tape, record, sizeof(record));
 	if (recorded) {
-		mkdir_p(lib.priv->index_cache_dir, S_IRWXU | S_IRGRP | S_IXGRP);
 		ltfs_set_condition_file(record, d->vol);
 		if (drive_condition_path(d->serial, record, sizeof(record)))
 			ltfs_set_drive_condition_file(record, d->vol);
@@ -835,15 +848,15 @@ static void *child_main(void *arg)
 
 /* What this process knows of the volume is stale once a child serves it */
 /*
- * The file of the condition record of a cartridge: next to the index cache, by the barcode
- * the changer reads. Without a directory for the index cache there are no records.
+ * The file of the condition record of a cartridge: in the state directory of the library,
+ * by the barcode the changer reads.
  * @return false when the cartridge has no record
  */
 static bool condition_path(const char *barcode, char *path, size_t size)
 {
-	if (! lib.priv->index_cache_dir || ! barcode[0])
+	if (! lib.state_dir || ! barcode[0])
 		return false;
-	return (size_t) snprintf(path, size, "%s/%s.cond", lib.priv->index_cache_dir, barcode) < size;
+	return (size_t) snprintf(path, size, "%s/%s.cond", lib.state_dir, barcode) < size;
 }
 
 /*
@@ -852,9 +865,9 @@ static bool condition_path(const char *barcode, char *path, size_t size)
  */
 static bool drive_condition_path(const char *serial, char *path, size_t size)
 {
-	if (! lib.priv->index_cache_dir || ! serial[0])
+	if (! lib.state_dir || ! serial[0])
 		return false;
-	return (size_t) snprintf(path, size, "%s/%s.drive", lib.priv->index_cache_dir, serial) < size;
+	return (size_t) snprintf(path, size, "%s/%s.drive", lib.state_dir, serial) < size;
 }
 
 /*
@@ -888,7 +901,7 @@ static void drives_records_read(void)
 	size_t n = 0, i;
 	struct drive *d;
 
-	if (! lib.priv->index_cache_dir)
+	if (! lib.state_dir)
 		return;
 	pthread_mutex_lock(&lib.lock);
 	for (d = lib.drives; d; d = d->next)
@@ -1050,33 +1063,114 @@ static bool tape_kind(const char *barcode, unsigned *cart_type, unsigned *densit
 	return known;
 }
 
+/* Did a request take the cartridge out of use? */
+static bool tape_is_out(const char *barcode)
+{
+	struct tape_out *o;
+
+	pthread_mutex_lock(&lib.lock);
+	for (o = lib.tapes_out; o && strcmp(o->barcode, barcode); o = o->next)
+		;
+	pthread_mutex_unlock(&lib.lock);
+	return o != NULL;
+}
+
+/* Left out for a reason that is of the barcode, not of the element it is in */
+static bool tape_is_left_out(const char *barcode)
+{
+	return tape_is_unsupported(barcode, NULL) || tape_is_out(barcode);
+}
+
 /* Not used by this mount: it is under excluded/tapes, and no operation takes it */
 static bool tape_is_excluded(const struct changer_tape *tape)
 {
 	return ! tape->barcode[0] || tape->base_state == CHANGER_TAPE_CLEANING ||
-		tape_is_unsupported(tape->barcode, NULL);
+		tape_is_left_out(tape->barcode);
+}
+
+/* Call with the lock held. @return false without memory */
+static bool tape_out_add(const char *barcode)
+{
+	struct tape_out *o;
+
+	for (o = lib.tapes_out; o; o = o->next)
+		if (! strcmp(o->barcode, barcode))
+			return true;
+	if (! barcode[0] || strlen(barcode) >= sizeof(o->barcode) || ! (o = calloc(1, sizeof(*o))))
+		return false;
+	strcpy(o->barcode, barcode);
+	o->next = lib.tapes_out;
+	lib.tapes_out = o;
+	return true;
 }
 
 /*
- * excluded/tapes/<BARCODE> to tapes/: the user says that the barcode is wrong about the
- * kind of the cartridge. The next mount finds out. What a drive said stands.
+ * tapes/<BARCODE> to excluded/tapes/: this mount leaves the cartridge alone from now on,
+ * in every later life too, and also when the cartridge leaves the library and comes back.
+ * A cartridge in a drive, or one that an operation has, goes back to its slot first.
+ */
+static int tape_exclude(const char *barcode)
+{
+	struct changer_tape tape;
+	struct drive *d;
+	int ret;
+
+	ret = changer_find_tape(lib.ch, barcode, &tape);
+	if (ret < 0)
+		return ret == -LTFS_BARCODE_AMBIGUOUS ? -ENOTUNIQ : -ENOENT;
+	if (tape.where == CHANGER_ELEMENT_DATA_TRANSFER)
+		return -EBUSY;
+	pthread_mutex_lock(&lib.lock);
+	ret = lib.stop ? -ESHUTDOWN : 0;
+	for (d = lib.drives; d && ret == 0; d = d->next)
+		if (d->job && ! strcmp(d->job_tape, barcode))
+			ret = -EBUSY;
+	if (ret == 0 && ! tape_out_add(barcode))
+		ret = -ENOMEM;
+	pthread_mutex_unlock(&lib.lock);
+	if (ret == 0) {
+		ltfsmsg(AFS0194I, barcode, "out of use");
+		decisions_save();
+	}
+	return ret;
+}
+
+/*
+ * excluded/tapes/<BARCODE> to tapes/: the user takes back the request that left the
+ * cartridge out, or says that the barcode is wrong about the kind of the cartridge, which
+ * the next load finds out. What a drive said stands.
  */
 static int tape_use(const char *barcode)
 {
 	struct changer_tape tape;
+	struct tape_out *o, **link;
 	struct tape_rec *r;
+	bool taken_back = false;
 	int ret = -EPERM;
 
 	/* A cleaning cartridge is no volume, whatever its barcode says of its kind */
 	if (changer_find_tape(lib.ch, barcode, &tape) == 0 && tape.base_state == CHANGER_TAPE_CLEANING)
 		return -EPERM;
 	pthread_mutex_lock(&lib.lock);
+	for (link = &lib.tapes_out; (o = *link) != NULL; link = &o->next) {
+		if (! strcmp(o->barcode, barcode)) {
+			*link = o->next;
+			free(o);
+			taken_back = true;
+			ret = 0;
+			break;
+		}
+	}
 	r = tape_record(barcode);
 	if (r && r->unsupported && ! r->by_drive) {
 		r->unsupported = false;
 		ret = 0;
 	}
 	pthread_mutex_unlock(&lib.lock);
+	if (taken_back) {
+		ltfsmsg(AFS0194I, barcode, "back in use");
+		decisions_save();
+	}
 	return ret;
 }
 
@@ -1157,7 +1251,6 @@ static int tape_mount(struct drive *d)
 				ltfsmsg(AFS0188I, d->job_tape, cond.read_errors);
 			read_only = true;
 		}
-		mkdir_p(lib.priv->index_cache_dir, S_IRWXU | S_IRGRP | S_IXGRP);
 		ltfs_set_condition_file(record, d->vol);
 		/* What goes wrong in the drive while the volume is served reaches this process
 		 * through the record of the drive */
@@ -1294,6 +1387,12 @@ static void job_done(struct drive *d, int ret)
 		d->used = d->job == JOB_USE;
 		tape_judge_all();
 	}
+	/* What was asked for is kept: a drive that could not be opened is tried again by the
+	 * next life of the mount. A drive that could not be closed is still in use. */
+	if (d->job == JOB_USE || (d->job == JOB_EXCLUDE && ret == 0)) {
+		d->decided = true;
+		d->wanted = d->job == JOB_USE;
+	}
 	strcpy(d->last_tape, d->job_tape);
 	d->job_tape[0] = '\0';
 	d->last_job = d->job;
@@ -1360,16 +1459,14 @@ static void drive_observe(struct drive *d, int result)
 
 	/* Kept for the next life of the mount: the error stays until the drive is opened
 	 * again by a request, not by a restart */
-	if (changed && recorded) {
-		mkdir_p(lib.priv->index_cache_dir, S_IRWXU | S_IRGRP | S_IXGRP);
+	if (changed && recorded)
 		ltfs_drive_condition_write(path, &cond);
-	}
 }
 
 static void *job_main(void *arg)
 {
 	struct drive *d = arg;
-
+	enum job job = d->job;
 	int ret;
 
 	switch (d->job) {
@@ -1383,6 +1480,8 @@ static void *job_main(void *arg)
 	}
 	drive_observe(d, ret);
 	job_done(d, ret);
+	if (job == JOB_USE || job == JOB_EXCLUDE)
+		decisions_save();
 	/* The operation may have read the whole library again */
 	records_sweep();
 	return NULL;
@@ -1663,7 +1762,7 @@ static bool node_exists(const struct where *w)
 				return false;
 			/* A barcode that two cartridges carry is still one name here */
 			ret = changer_find_tape(lib.ch, w->tape, &tape);
-			return ret == -LTFS_BARCODE_AMBIGUOUS ? ! tape_is_unsupported(w->tape, NULL)
+			return ret == -LTFS_BARCODE_AMBIGUOUS ? ! tape_is_left_out(w->tape)
 				: ret == 0 && ! tape_is_excluded(&tape);
 		case NODE_DRIVE_DIR:
 		case NODE_DRIVE_STATUS:
@@ -1677,7 +1776,7 @@ static bool node_exists(const struct where *w)
 			n = unlabeled_number(w->tape);
 			if (n < 0) {
 				ret = changer_find_tape(lib.ch, w->tape, &tape);
-				return ret == -LTFS_BARCODE_AMBIGUOUS ? tape_is_unsupported(w->tape, NULL)
+				return ret == -LTFS_BARCODE_AMBIGUOUS ? tape_is_left_out(w->tape)
 					: ret == 0 && tape_is_excluded(&tape);
 			}
 			if (changer_inventory(lib.ch, &inv) < 0)
@@ -1946,10 +2045,11 @@ static void text_drive_actions(struct text *t, const struct changer_drive *d, co
 static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 							  const struct changer_inventory *inv)
 {
-	const char *names[5] = { NULL, NULL, NULL, NULL, NULL };
+	const char *names[6] = { NULL, NULL, NULL, NULL, NULL, NULL };
 	int can_move = library_can_move(inv);
-	bool excluded = tape_is_excluded(tape), by_drive = false;
+	bool excluded = tape_is_excluded(tape), by_drive = false, busy;
 	const struct changer_drive *d;
+	struct drive *rec;
 	size_t i;
 
 	/* A barcode that two cartridges carry names neither of them */
@@ -1971,10 +2071,20 @@ static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 				names[3] = "return";
 		}
 	}
-	/* Taken back into use: only what the barcode alone left out */
-	if (tape->barcode[0] && ! is_cleaning(tape) && tape_is_unsupported(tape->barcode, &by_drive) && ! by_drive)
+	/* Taken back into use: what a request left out, and what the barcode alone did */
+	if (tape->barcode[0] && ! is_cleaning(tape) &&
+		(tape_is_out(tape->barcode) || (tape_is_unsupported(tape->barcode, &by_drive) && ! by_drive)))
 		names[4] = "use";
-	json_names(t, "actions", names, 5);
+	/* Left out by a request: from a slot, and not under an operation */
+	pthread_mutex_lock(&lib.lock);
+	busy = lib.stop;
+	for (rec = lib.drives; rec && ! busy; rec = rec->next)
+		busy = rec->job && tape->barcode[0] && ! strcmp(rec->job_tape, tape->barcode);
+	pthread_mutex_unlock(&lib.lock);
+	if (! excluded && ! busy && tape->where != CHANGER_ELEMENT_DATA_TRANSFER &&
+		tape->state != CHANGER_TAPE_DUPLICATE)
+		names[5] = "exclude";
+	json_names(t, "actions", names, 6);
 }
 
 static void text_library(struct text *t, const struct changer_inventory *inv)
@@ -2144,7 +2254,7 @@ static void tape_condition(const char *barcode, enum volume volume, struct ltfs_
 static void text_tape_judgments(struct text *t, const struct changer_tape *tape,
 								const struct ltfs_condition *cond, bool unsupported)
 {
-	const char *reasons[3], *format;
+	const char *reasons[4], *format;
 	unsigned cart_type = 0, density = 0;
 
 	/* The kind of the cartridge: what a drive said, and the barcode until one did */
@@ -2169,7 +2279,9 @@ static void text_tape_judgments(struct text *t, const struct changer_tape *tape,
 	reasons[1] = is_cleaning(tape) ? "cleaning" : NULL;
 	/* No drive that this mount uses can handle a cartridge of this kind */
 	reasons[2] = unsupported ? "unsupported" : NULL;
-	json_names(t, "excluded_reasons", reasons, 3);
+	/* A request took it out of use */
+	reasons[3] = tape->barcode[0] && tape_is_out(tape->barcode) ? "user" : NULL;
+	json_names(t, "excluded_reasons", reasons, 4);
 }
 
 /*
@@ -2192,7 +2304,7 @@ static void text_tape(struct text *t, const char *name, const struct changer_tap
 
 	json_open(t, NULL);
 	json_int(t, "schema", TEXT_SCHEMA);
-	json_overall(t, tape_overall(tape, &cond, unsupported));
+	json_overall(t, tape_overall(tape, &cond, unsupported || (tape->barcode[0] && tape_is_out(tape->barcode))));
 	json_str(t, "name", name);
 	json_bool(t, "name_is_stable", tape->barcode[0] != '\0');
 	json_str(t, "barcode", tape->barcode);
@@ -2552,6 +2664,8 @@ static int library_rename(const char *from, const char *to)
 		return strcmp(f.drive, t.drive) ? -EINVAL : job_start(f.drive, JOB_EXCLUDE, NULL);
 	if (f.node == NODE_EXCLUDED_TAPE && t.node == NODE_TAPE)
 		return strcmp(f.tape, t.tape) ? -EINVAL : tape_use(f.tape);
+	if (f.node == NODE_TAPE && t.node == NODE_EXCLUDED_TAPE)
+		return strcmp(f.tape, t.tape) ? -EINVAL : tape_exclude(f.tape);
 	if (f.node == NODE_TAPE && t.node == NODE_DRIVE_TAPE) {
 		if (! strcmp(t.tape, MOUNT))
 			return rename_into_drive(f.tape, t.drive, JOB_MOUNT);
@@ -2693,7 +2807,7 @@ static void records_sweep(void)
 	}
 	pthread_mutex_unlock(&lib.lock);
 
-	dir = lib.priv->index_cache_dir ? opendir(lib.priv->index_cache_dir) : NULL;
+	dir = lib.state_dir ? opendir(lib.state_dir) : NULL;
 	while (dir && (e = readdir(dir)) != NULL) {
 		len = strlen(e->d_name);
 		if (len <= 5 || len - 5 >= sizeof(barcode) || strcmp(e->d_name + len - 5, ".cond"))
@@ -2799,15 +2913,124 @@ static struct fuse_operations library_ops = {
 };
 
 /*
- * -o drives=<serial>[:<serial>...]: the drives this mount uses from the start. A drive
- * that cannot be opened stays excluded, and the mount goes on without it.
+ * The decisions that requests made and that outlive the mount: which drives are used, and
+ * which cartridges are left out. One JSON object on a line, in the state directory of the
+ * library. What the mount works out by itself is not here.
+ */
+#define DECISIONS_FILE "decisions.jsonl"
+
+static void decisions_save(void)
+{
+	static pthread_mutex_t save_lock = PTHREAD_MUTEX_INITIALIZER;
+	char path[PATH_MAX], tmp[PATH_MAX];
+	struct text t = { NULL, 0, 0, false };
+	struct tape_out *o;
+	struct drive *d;
+	int fd, err = 0;
+
+	if (! lib.state_dir ||
+		(size_t) snprintf(path, sizeof(path), "%s/%s", lib.state_dir, DECISIONS_FILE) >= sizeof(path) ||
+		(size_t) snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= sizeof(tmp))
+		return;
+
+	pthread_mutex_lock(&save_lock);
+	text_add(&t, "{\"schema\":1}\n");
+	pthread_mutex_lock(&lib.lock);
+	for (d = lib.drives; d; d = d->next)
+		if (d->decided)
+			text_add(&t, "{\"drive\":\"%s\",\"used\":%s}\n", d->serial, d->wanted ? "true" : "false");
+	for (o = lib.tapes_out; o; o = o->next)
+		text_add(&t, "{\"tape\":\"%s\",\"excluded\":true}\n", o->barcode);
+	pthread_mutex_unlock(&lib.lock);
+
+	if (t.failed) {
+		err = ENOMEM;
+	} else {
+		fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, S_IRUSR | S_IWUSR | S_IRGRP);
+		if (fd < 0) {
+			err = errno;
+		} else {
+			if (write(fd, t.buf, t.len) != (ssize_t) t.len || fsync(fd) < 0)
+				err = errno ? errno : EIO;
+			close(fd);
+			if (! err && rename(tmp, path) < 0)
+				err = errno;
+			if (err)
+				unlink(tmp);
+		}
+	}
+	if (err)
+		ltfsmsg(AFS0193W, path, err);
+	free(t.buf);
+	pthread_mutex_unlock(&save_lock);
+}
+
+/* At the start, before a drive is opened. A line that is not understood is passed over. */
+static void decisions_load(void)
+{
+	char path[PATH_MAX], line[256], name[CHANGER_VOLTAG_MAX + 1], value[8];
+	struct drive *d;
+	FILE *f;
+
+	if (! lib.state_dir ||
+		(size_t) snprintf(path, sizeof(path), "%s/%s", lib.state_dir, DECISIONS_FILE) >= sizeof(path))
+		return;
+	f = fopen(path, "re");
+	if (! f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		if (sscanf(line, "{\"drive\":\"%32[^\"]\",\"used\":%7[a-z]}", name, value) == 2 &&
+			strlen(name) < sizeof(d->serial)) {
+			d = drive_record(name, true);
+			if (d) {
+				d->decided = true;
+				d->wanted = ! strcmp(value, "true");
+			}
+		} else if (sscanf(line, "{\"tape\":\"%32[^\"]\",\"excluded\":%7[a-z]}", name, value) == 2 &&
+				   ! strcmp(value, "true")) {
+			tape_out_add(name);
+		}
+	}
+	fclose(f);
+}
+
+/* A drive that this mount uses from the start. One that cannot be opened stays out, and
+ * the mount goes on without it. */
+static void open_drive(struct drive *d)
+{
+	int ret;
+
+	if (d->used)
+		return;
+	ret = drive_open(d);
+	d->last_job = JOB_USE;
+	d->last_result = -ret;
+	get_current_timespec(&d->last_finished);
+	if (ret == 0) {
+		d->used = true;
+		drive_observe(d, 0);
+	}
+}
+
+/*
+ * The drives this mount uses from the start: those a request put into use in an earlier
+ * life of the mount, and those of -o drives=<serial>[:<serial>...] that no request took
+ * out of use.
  */
 static int open_drives(const char *list)
 {
 	char *copy, *save = NULL, *tok;
 	struct changer_drive drive;
 	struct drive *d;
-	int ret;
+
+	for (d = lib.drives; d; d = d->next) {
+		if (! d->decided || ! d->wanted)
+			continue;
+		if (changer_find_drive(lib.ch, d->serial, &drive) < 0)
+			ltfsmsg(AFS0176W, d->serial);
+		else
+			open_drive(d);
+	}
 
 	if (! list || ! list[0])
 		return 0;
@@ -2827,18 +3050,41 @@ static int open_drives(const char *list)
 			ltfsmsg(ALC0002E, "drives");
 			return -LTFS_NO_MEMORY;
 		}
-		if (d->used)
-			continue;
-		ret = drive_open(d);
-		d->last_job = JOB_USE;
-		d->last_result = -ret;
-		get_current_timespec(&d->last_finished);
-		if (ret == 0) {
-			d->used = true;
-			drive_observe(d, 0);
-		}
+		if (d->decided && ! d->wanted)
+			ltfsmsg(AFS0192I, tok);
+		else
+			open_drive(d);
 	}
 	free(copy);
+	return 0;
+}
+
+/*
+ * What is known of a library is kept by its serial number, in two directories: state for
+ * what cannot be found out again (a read error of a cartridge, an error of a drive, what
+ * requests decided), and cache next to it for what can.
+ */
+static int state_dir_make(const char *serial)
+{
+	const char *base = lib.priv->tapelib_data_dir && lib.priv->tapelib_data_dir[0]
+		? lib.priv->tapelib_data_dir : TAPELIB_DEFAULT_DATA_DIR;
+	char name[64];
+	size_t i;
+
+	snprintf(name, sizeof(name), "%s", serial[0] ? serial : "unknown");
+	for (i = 0; name[i]; i++)
+		if (name[i] == '/' || name[i] == ' ')
+			name[i] = '_';
+	if (asprintf(&lib.state_dir, "%s/%s/state", base, name) < 0) {
+		lib.state_dir = NULL;
+		ltfsmsg(ALC0002E, "tapelib_data_dir");
+		return -LTFS_NO_MEMORY;
+	}
+	errno = 0;
+	if (mkdir_p(lib.state_dir, S_IRWXU | S_IRGRP | S_IXGRP) != 0 || access(lib.state_dir, W_OK | X_OK) < 0) {
+		ltfsmsg(AFS0191E, lib.state_dir, errno);
+		return -1;
+	}
 	return 0;
 }
 
@@ -2851,6 +3097,12 @@ static void close_drives(void)
 		drive_close(d);
 		free(d->devname);
 		free(d);
+	}
+	while (lib.tapes_out) {
+		struct tape_out *o = lib.tapes_out;
+
+		lib.tapes_out = o->next;
+		free(o);
 	}
 }
 
@@ -2983,6 +3235,11 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		goto out_close;
 	}
 	ltfsmsg(AFS0167I, inv.info.vendor, inv.info.model, inv.info.serial_number, inv.n_drives, inv.n_tapes);
+	lib.priv = priv;
+	if (state_dir_make(inv.info.serial_number) < 0) {
+		changer_inventory_free(&inv);
+		goto out_close;
+	}
 	ret = asprintf(&fsname, "-ofsname=altfs-library:%s", inv.info.serial_number);
 	changer_inventory_free(&inv);
 	if (ret < 0) {
@@ -3012,6 +3269,7 @@ int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		ltfsmsg(AFS0012E);
 		goto out_close;
 	}
+	decisions_load();
 	if (open_drives(priv->drives) < 0)
 		goto out_close;
 	records_sweep();
@@ -3032,6 +3290,8 @@ out_close:
 	free(lib.mountpoint);
 	lib.mountpoint = NULL;
 	free(fsname);
+	free(lib.state_dir);
+	lib.state_dir = NULL;
 	changer_close(lib.ch);
 	lib.ch = NULL;
 out_messages:

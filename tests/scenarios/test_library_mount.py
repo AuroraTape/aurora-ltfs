@@ -96,9 +96,13 @@ class Mount:
         self.lib = FileLibrary(base / "lib", **library)
         self.mnt = base / "mnt"
         self.mnt.mkdir()
+        # What the mount keeps of the library, by the serial number of the file changer
+        self.data = base / "tapelib"
+        self.state = self.data / "FLIB0001" / "state"
 
     def mount(self, *opts):
-        cmd = ["altfs", "-o", f"devname={self.lib.dir}", "-o", "changer_backend=file", "-o", "tape_backend=file"]
+        cmd = ["altfs", "-o", f"devname={self.lib.dir}", "-o", "changer_backend=file", "-o", "tape_backend=file",
+               "-o", f"tapelib_data_dir={self.data}"]
         for opt in opts:
             cmd += ["-o", opt]
         return subprocess.run(cmd + [str(self.mnt)], capture_output=True, text=True)
@@ -861,8 +865,8 @@ def test_device_says_whether_it_is_a_library_or_a_drive(library, tmp_path):
 
 
 def test_condition_record_follows_the_mount_and_the_unmount(library, tmp_path):
-    cache = tmp_path / "cache"
-    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5"})
+    cache = tmp_path / "tapelib" / "FLIB0001" / "state"
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5"})
     _formatted(m, "AAA001L5")
     tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
 
@@ -896,8 +900,8 @@ def test_condition_record_follows_the_mount_and_the_unmount(library, tmp_path):
 
 
 def test_condition_record_of_a_mount_that_fails_and_of_a_process_that_dies(library, tmp_path):
-    cache = tmp_path / "cache"
-    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    cache = tmp_path / "tapelib" / "FLIB0001" / "state"
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
     _formatted(m, "AAA002L5")
     tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
 
@@ -927,8 +931,8 @@ def _status(path):
 
 
 def test_overall_status_of_a_cartridge_follows_what_the_layers_say(library, tmp_path):
-    cache = tmp_path / "cache"
-    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), ie=1,
+    cache = tmp_path / "tapelib" / "FLIB0001" / "state"
+    m = library(opts=VOLUMES, ie=1,
                 cartridges={S0: "AAA001L5", S1: "AAA002L5", S2: "BBB001L5", S3: "nolabel-1", S4: "CLN001L1"})
     _formatted(m, "AAA001L5", "BBB001L5")
     tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
@@ -979,8 +983,8 @@ def test_overall_status_of_a_cartridge_follows_what_the_layers_say(library, tmp_
 def test_overall_status_from_a_record(library, tmp_path):
     """The conditions that a file backend does not get into by itself, from a record as a
     process would have left it."""
-    cache = tmp_path / "cache"
-    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5"})
+    cache = tmp_path / "tapelib" / "FLIB0001" / "state"
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5"})
     _formatted(m, "AAA001L5")
     tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
     os.rename(tapes / "AAA001L5", drive / "mount")
@@ -1076,8 +1080,8 @@ def test_drive_without_a_cleaning_cartridge_in_the_library_needs_cleaning(librar
 
 
 def test_error_of_the_drive_under_a_mounted_volume_reaches_the_drive(library, tmp_path):
-    cache = tmp_path / "cache"
-    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    cache = tmp_path / "tapelib" / "FLIB0001" / "state"
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
     _formatted(m, "AAA001L5")
     tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
     record = cache / "DRV001.drive"
@@ -1203,7 +1207,7 @@ def test_actions_are_the_renames_that_are_taken_now(library):
     tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
     actions = lambda path: read(path)[0]["actions"]  # noqa: E731
 
-    assert actions(tapes / "AAA001L5") == ["move", "mount"]
+    assert actions(tapes / "AAA001L5") == ["move", "mount", "exclude"]
     assert actions(drive / "status") == ["exclude", "load"]
     assert actions(m.mnt / "excluded" / "drives" / "DRV002") == ["use"]
 
@@ -1211,7 +1215,7 @@ def test_actions_are_the_renames_that_are_taken_now(library):
     _done(tapes / "AAA001L5", "move")
     assert actions(tapes / "AAA001L5") == ["mount", "return"]
     # The drive is taken: the other cartridge has nowhere to go
-    assert actions(tapes / "AAA002L5") == [] and actions(drive / "status") == ["exclude"]
+    assert actions(tapes / "AAA002L5") == ["exclude"] and actions(drive / "status") == ["exclude"]
 
     os.rename(drive / "AAA001L5", drive / "mount")
     _mounted(m, "AAA001L5")
@@ -1306,8 +1310,8 @@ LTFS_UNSUPPORTED_MEDIUM = 1016
 
 
 def test_cartridge_with_a_read_error_on_record_is_mounted_read_only(library, tmp_path):
-    cache = tmp_path / "cache"
-    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    cache = tmp_path / "tapelib" / "FLIB0001" / "state"
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
     _formatted(m, "AAA001L5", "AAA002L5")
     tapes, drive, vol = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "AAA001L5"
 
@@ -1349,7 +1353,7 @@ def test_cartridge_with_a_read_error_on_record_is_mounted_read_only(library, tmp
 
 
 def test_cartridge_no_drive_can_handle_is_excluded(library, tmp_path):
-    m = library(opts=VOLUMES + (f"index_cache_dir={tmp_path / 'cache'}",),
+    m = library(opts=VOLUMES,
                 cartridges={S0: "AAA001L5", S1: "AAA008L8", S2: "AAA003"})
     _formatted(m, "AAA008L8")
     tapes, excluded, drive = m.mnt / "tapes", m.mnt / "excluded" / "tapes", m.mnt / "drives" / "DRV001"
@@ -1374,7 +1378,8 @@ def test_cartridge_no_drive_can_handle_is_excluded(library, tmp_path):
     os.rename(excluded / "AAA008L8", tapes / "AAA008L8")
     assert sorted(os.listdir(excluded)) == ["list"]
     (tape,) = read(tapes / "AAA008L8")
-    assert (tape["status"], tape["excluded_reasons"], tape["actions"]) == ("NOT_MOUNTED_YET", [], ["move", "mount"])
+    assert (tape["status"], tape["excluded_reasons"], tape["actions"]) == (
+        "NOT_MOUNTED_YET", [], ["move", "mount", "exclude"])
     os.rename(tapes / "AAA008L8", drive / "mount")
     tape = _mounted(m, "AAA008L8")
     assert (tape["status"], tape["format_id"], tape["format_id_source"]) == ("WRITABLE", "L5", "drive")
@@ -1383,9 +1388,96 @@ def test_cartridge_no_drive_can_handle_is_excluded(library, tmp_path):
     assert (tapes / "AAA008L8").exists()
 
 
+def _decisions(m):
+    return [json.loads(line) for line in (m.state / "decisions.jsonl").read_text().splitlines()]
+
+
+def test_cartridge_is_left_out_by_a_request_and_stays_out_over_a_restart(library):
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    _formatted(m, "AAA001L5", "AAA002L5")
+    tapes, excluded, drive = m.mnt / "tapes", m.mnt / "excluded" / "tapes", m.mnt / "drives" / "DRV001"
+
+    # Not while it is in a drive
+    os.rename(tapes / "AAA002L5", drive / "AAA002L5")
+    _done(tapes / "AAA002L5", "move")
+    assert "exclude" not in read(tapes / "AAA002L5")[0]["actions"]
+    for name, code in ((tapes / "AAA002L5", errno.EBUSY), (drive / "AAA002L5", errno.EPERM)):
+        with pytest.raises(OSError) as e:
+            os.rename(name, excluded / "AAA002L5")
+        assert e.value.errno == code
+    os.rename(drive / "AAA002L5", tapes / "AAA002L5")
+    _done(tapes / "AAA002L5", "return")
+
+    os.rename(tapes / "AAA001L5", excluded / "AAA001L5")
+    assert sorted(os.listdir(tapes)) == ["AAA002L5", "list"]
+    assert sorted(os.listdir(excluded)) == ["AAA001L5", "list"]
+    (tape,) = read(excluded / "AAA001L5")
+    assert (tape["status"], tape["severity"], tape["excluded_reasons"], tape["actions"]) == (
+        "EXCLUDED", "INFO", ["user"], ["use"])
+    # It is in no operation
+    for target in (drive / "AAA001L5", drive / "mount"):
+        with pytest.raises(OSError) as e:
+            os.rename(tapes / "AAA001L5", target)
+        assert e.value.errno == errno.ENOENT
+    assert _decisions(m) == [{"schema": 1}, {"tape": "AAA001L5", "excluded": True}]
+
+    # The next life of the mount knows
+    m.umount()
+    assert m.mount("drives=DRV001", *VOLUMES).returncode == 0
+    assert sorted(os.listdir(excluded)) == ["AAA001L5", "list"]
+    assert read(excluded / "AAA001L5")[0]["excluded_reasons"] == ["user"]
+
+    os.rename(excluded / "AAA001L5", tapes / "AAA001L5")
+    assert sorted(os.listdir(excluded)) == ["list"]
+    assert _decisions(m) == [{"schema": 1}]
+    os.rename(tapes / "AAA001L5", drive / "mount")
+    assert _mounted(m, "AAA001L5")["status"] == "WRITABLE"
+
+
+def test_request_about_a_drive_stands_over_the_option_in_the_next_life_of_the_mount(library):
+    m = library(cartridges={S0: "AAA001L5"})
+    used, excluded = m.mnt / "drives", m.mnt / "excluded" / "drives"
+    assert not (m.state / "decisions.jsonl").exists()
+
+    os.rename(used / "DRV001", excluded / "DRV001")
+    assert _wait(lambda: (excluded / "DRV001").is_file())
+    os.rename(excluded / "DRV002", used / "DRV002")
+    assert _wait(lambda: (used / "DRV002").is_dir())
+    assert sorted(_decisions(m)[1:], key=lambda d: d["drive"]) == [
+        {"drive": "DRV001", "used": False}, {"drive": "DRV002", "used": True}]
+
+    # -o drives says what is used until a request says otherwise
+    m.umount()
+    r = m.mount("drives=DRV001")
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert sorted(os.listdir(used)) == ["DRV002", "list"]
+    assert sorted(os.listdir(excluded)) == ["DRV001", "list"]
+
+    # An error of the drive itself is kept the same way, until the drive is taken again
+    m.umount()
+    (m.state / "DRV002.drive").write_text(
+        '{"schema":1,"device":{"error":20400,"error_time":"2026-12-31T00:00:00.000000000Z",'
+        '"read_errors":0,"last_read_error":null}}\n')
+    assert m.mount().returncode == 0
+    (status,) = read_objects(used / "DRV002" / "status")
+    assert (status["status"], status["device"]["error"]) == ("DEVICE_ERROR", 20400)
+    os.rename(used / "DRV002", excluded / "DRV002")
+    assert _wait(lambda: (excluded / "DRV002").is_file())
+    assert not (m.state / "DRV002.drive").exists()
+
+
+def test_mount_fails_without_a_directory_for_what_is_known_of_the_library(tmp_path):
+    m = Mount(tmp_path)
+    m.data = tmp_path / "file"
+    m.data.write_text("")
+    r = m.mount("drives=DRV001")
+    assert r.returncode != 0 and "AFS0191E" in r.stderr
+    assert not os.path.ismount(m.mnt)
+
+
 def test_cartridge_the_drive_says_it_cannot_handle_goes_back_and_stays_excluded(library, tmp_path):
-    cache = tmp_path / "cache"
-    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5"})
+    cache = tmp_path / "tapelib" / "FLIB0001" / "state"
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5"})
     _formatted(m, "AAA001L5")
     tapes, excluded, drive = m.mnt / "tapes", m.mnt / "excluded" / "tapes", m.mnt / "drives" / "DRV001"
     # The barcode says L5, and the cartridge is an L8
@@ -1435,8 +1527,8 @@ def test_cartridges_are_judged_again_when_the_drives_change(library):
 
 
 def test_drive_loads_the_cartridge_after_the_move_and_says_what_it_is(library, tmp_path):
-    cache = tmp_path / "cache"
-    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    cache = tmp_path / "tapelib" / "FLIB0001" / "state"
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
     tapes, excluded, drive = m.mnt / "tapes", m.mnt / "excluded" / "tapes", m.mnt / "drives" / "DRV001"
     (tape,) = read(tapes / "AAA001L5")
     assert tape["format_id_source"] == "barcode" and tape["media"]["observed"] is None
@@ -1467,11 +1559,11 @@ def test_drive_loads_the_cartridge_after_the_move_and_says_what_it_is(library, t
 
 
 def test_records_of_a_cartridge_are_forgotten_when_it_leaves_the_library(library, tmp_path):
-    cache = tmp_path / "cache"
-    cache.mkdir()
+    cache = tmp_path / "tapelib" / "FLIB0001" / "state"
+    cache.mkdir(parents=True)
     # What an earlier life of the mount left of a cartridge that is not there now
     (cache / "ZZZ999L5.cond").write_text("{}\n")
-    m = library(opts=VOLUMES + (f"index_cache_dir={cache}",), ie=1, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
+    m = library(opts=VOLUMES, ie=1, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
     assert not (cache / "ZZZ999L5.cond").exists()
     _formatted(m, "AAA001L5", "AAA002L5")
     tapes, drive, record = m.mnt / "tapes", m.mnt / "drives" / "DRV001", cache / "AAA001L5.cond"

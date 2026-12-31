@@ -107,6 +107,7 @@ static struct fuse_opt ltfs_options[] = {
 	LTFS_OPT("tape_backend=%s",        tape_backend_name, 0),
 	LTFS_OPT("changer_backend=%s",     changer_backend_name, 0),
 	LTFS_OPT("drives=%s",              drives, 0),
+	LTFS_OPT("tapelib_data_dir=%s",    tapelib_data_dir, 0),
 	LTFS_OPT("iosched_backend=%s",     iosched_backend_name, 0),
 	LTFS_OPT("kmi_backend=%s",         kmi_backend_name, 0),
 	LTFS_OPT("umask=%s",               force_umask, 0),
@@ -183,6 +184,7 @@ void single_drive_advanced_usage(const char *default_device, const char *default
 	ltfsresult(AFS0163I);                              /* -o index_cache_dir */
 	ltfsresult(AFS0171I);                              /* -o changer_backend */
 	ltfsresult(AFS0172I);                              /* -o drives */
+	ltfsresult(AFS0190I, TAPELIB_DEFAULT_DATA_DIR);    /* -o tapelib_data_dir */
 	ltfsresult(AFS0129I);                              /* -o scsi_append_only_mode=<on|off> */
 	ltfsresult(AFS0103I);                              /* -V, --version */
 	ltfsresult(AFS0104I);                              /* -h, --help */
