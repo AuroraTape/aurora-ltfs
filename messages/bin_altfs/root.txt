@@ -299,5 +299,11 @@ root:table {
 		AFS0200W:string { "Cannot put cartridge %s in the place of cartridge %s in drive %s (%d)" }
 		AFS0201W:string { "The cartridge in drive %s has the barcode %s on its label and %s in its memory: it was formatted under another barcode" }
 		AFS0202E:string { "Cartridge %s was formatted in drive %s, and its new volume cannot be read back (%d)" }
+		AFS0203I:string { "Checking the volume of cartridge %s in drive %s" }
+		AFS0204I:string { "The volume of cartridge %s in drive %s is checked: %s, index generation %u" }
+		AFS0205E:string { "Cannot check the volume of cartridge %s in drive %s (%d)" }
+		AFS0206I:string { "Rolling back the volume of cartridge %s in drive %s to index generation %u" }
+		AFS0207I:string { "The rollback of cartridge %s in drive %s ended: index generation %u" }
+		AFS0208E:string { "Cannot roll back the volume of cartridge %s in drive %s (%d)" }
 	}
 }

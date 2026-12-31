@@ -108,6 +108,7 @@
 #include "libltfs/plugin.h"
 #include "libltfs/config_file.h"
 #include "libltfs/condition.h"
+#include "libltfs/ltfs_check.h"
 #include "libltfs/index_criteria.h"
 #include "libaltfschanger/changer.h"
 
@@ -118,6 +119,8 @@
 #define MOUNT     "mount"       /* drives/<serial>/mount: the target of the rename that mounts */
 #define UNMOUNT   "unmount"
 #define FORMAT    "format"      /* drives/<serial>/format: a write formats the cartridge in the drive */
+#define CHECK     "check"       /* drives/<serial>/check: a write checks its volume, and repairs it */
+#define ROLLBACK  "rollback"    /* drives/<serial>/rollback: a write takes its volume back to an index */
 #define REFRESH   "refresh"     /* tape-library/refresh: the target of the rename that reads the library again */
 
 /* Seconds the file system of a volume is waited for after the fork */
@@ -146,6 +149,8 @@ enum node {
 	NODE_DRIVES_LIST,       /* drives/list */
 	NODE_DRIVE_STATUS,      /* drives/<serial>/status */
 	NODE_DRIVE_FORMAT,      /* drives/<serial>/format: written, not read */
+	NODE_DRIVE_CHECK,       /* drives/<serial>/check: written, not read */
+	NODE_DRIVE_ROLLBACK,    /* drives/<serial>/rollback: written, not read */
 	NODE_DRIVE_TAPE,        /* drives/<serial>/<BARCODE> */
 	NODE_IE_TAPE,           /* ie-slot/<BARCODE> */
 	NODE_EXCLUDED_TAPES_LIST,   /* excluded/tapes/list */
@@ -176,6 +181,18 @@ struct format_opts {
 	bool keep_capacity;
 };
 
+/* The files of a drive that take requests */
+#define IS_REQUEST(node) ((node) == NODE_DRIVE_FORMAT || (node) == NODE_DRIVE_CHECK || (node) == NODE_DRIVE_ROLLBACK)
+
+/* What a request to check or to roll back says, named as the options of altfsck are */
+struct check_opts {
+	bool deep_recovery;       /* check: recover a missing EOD */
+	bool full_recovery;       /* check: keep the blocks after the last index in _ltfs_lostandfound */
+	unsigned int generation;  /* rollback: the index generation to go back to */
+	bool erase_history;       /* rollback: drop the indexes after it */
+	bool dry_run;             /* rollback: find the index and write nothing */
+};
+
 /* The operations on a drive */
 enum job {
 	JOB_NONE,
@@ -186,6 +203,8 @@ enum job {
 	JOB_MOUNT,      /* mount the volume of the cartridge, after moving it into the drive */
 	JOB_UNMOUNT,    /* unmount the volume; the cartridge stays in the drive */
 	JOB_FORMAT,     /* format the cartridge in the drive; it stays there, not mounted */
+	JOB_CHECK,      /* check the volume of the cartridge in the drive, and repair it */
+	JOB_ROLLBACK,   /* take the volume of the cartridge in the drive back to an earlier index */
 	JOB_EXCHANGE,   /* the cartridge in the drive goes back and another one takes its place */
 	JOB_SERVE,      /* not started by a request: the child that served a volume ended on its own */
 };
@@ -218,6 +237,8 @@ static const char *job_name(enum job job)
 		case JOB_MOUNT:   return "mount";
 		case JOB_UNMOUNT: return "unmount";
 		case JOB_FORMAT:  return "format";
+		case JOB_CHECK:   return "check";
+		case JOB_ROLLBACK: return "rollback";
 		case JOB_EXCHANGE: return "exchange";
 		case JOB_SERVE:   return "serve";
 		default:          return "";
@@ -250,6 +271,19 @@ struct drive {
 	bool vpriv_ready;
 
 	struct format_opts format;   /* of the format that runs or is about to */
+	struct check_opts check;     /* of the check or the rollback that runs or is about to */
+
+	/* How the last check or rollback in this drive ended */
+	struct {
+		enum job job;         /* JOB_NONE: there was none */
+		char tape[CHANGER_VOLTAG_MAX + 1];
+		int code;             /* 0, or the libaltfs error */
+		struct ltfs_check_opts opts;
+		struct ltfs_check_result result;   /* without its lists */
+		bool has_point;
+		unsigned int point_generation;
+		struct ltfs_timespec finished;
+	} checked;
 
 	/* A request (a rename) said whether the drive is used. It is kept, and stands over
 	 * -o drives in every later life of the mount. */
@@ -330,6 +364,7 @@ struct text {
 	size_t len, size;
 	bool failed;
 	bool request;   /* the handle of a file that takes requests: buf is the serial of its drive */
+	int node;       /* which of those files */
 };
 
 static void text_add(struct text *t, const char *fmt, ...)
@@ -1653,6 +1688,93 @@ out:
 	return ret;
 }
 
+/*
+ * Check the volume of the cartridge that is loaded in the drive, or take it back to an
+ * earlier index, as altfsck does. This process holds the drive: no volume is mounted, and
+ * the cartridge stays in the drive after the operation, not mounted. The check repairs
+ * what a mount with recovery repairs, and with its options a missing EOD too. How it
+ * ended is kept for the texts of the drive and of the cartridge.
+ */
+static int volume_check(struct drive *d)
+{
+	bool rollback = d->job == JOB_ROLLBACK;
+	struct ltfs_check_opts opts;
+	struct ltfs_check_result result;
+	struct ltfs_volume *vol = NULL;
+	char record[PATH_MAX];
+	int ret;
+
+	memset(&opts, 0, sizeof(opts));
+	memset(&result, 0, sizeof(result));
+	result.verdict = LTFS_CHECK_FAILED;
+	result.eod_ip = result.eod_dp = EOD_UNKNOWN;
+	result.readonly_ip = result.readonly_dp = 1;
+	opts.deep_recovery = d->check.deep_recovery;
+	opts.recover_blocks = d->check.full_recovery;
+	opts.generation = d->check.generation;
+	opts.erase_history = d->check.erase_history;
+	opts.dry_run = d->check.dry_run;
+
+	if (rollback)
+		ltfsmsg(AFS0206I, d->job_tape, d->serial, opts.generation);
+	else
+		ltfsmsg(AFS0203I, d->job_tape, d->serial);
+
+	ret = ltfs_volume_alloc("altfs", &vol);
+	if (ret < 0)
+		goto out;
+	vol->device = d->vol->device;
+	vol->kmi_handle = d->vol->kmi_handle;
+	if (condition_path(d->job_tape, record, sizeof(record)))
+		ltfs_set_condition_file(record, vol);
+	vol->append_only_mode = false;
+	vol->set_pew = false;
+	ret = ltfs_setup_device(vol);
+	if (ret < 0)
+		goto out;
+
+	if (rollback) {
+		ret = ltfs_rollback(&opts, &result, vol);
+		/* The rollback leaves the volume mounted when it went anywhere: nothing is
+		 * changed since, and the unmount writes no index */
+		if (ret == 0 && ! result.current)
+			ret = ltfs_unmount(SYNC_ROLLBACK, vol);
+	} else {
+		ret = ltfs_check_volume(&opts, &result, vol);
+	}
+
+out:
+	if (ret < 0)
+		ltfsmsg(rollback ? AFS0208E : AFS0205E, d->job_tape, d->serial, ret);
+	else if (rollback)
+		ltfsmsg(AFS0207I, d->job_tape, d->serial, result.generation_after);
+	else
+		ltfsmsg(AFS0204I, d->job_tape, d->serial,
+				result.verdict == LTFS_CHECK_CORRECTED ? "corrected" : "consistent", result.generation_after);
+
+	pthread_mutex_lock(&lib.lock);
+	d->checked.job = d->job;
+	strcpy(d->checked.tape, d->job_tape);
+	d->checked.code = ret < 0 ? -ret : 0;
+	d->checked.opts = opts;
+	d->checked.has_point = result.point != NULL;
+	d->checked.point_generation = result.point ? result.point->generation : 0;
+	d->checked.result = result;
+	d->checked.result.point = NULL;
+	d->checked.result.points = NULL;
+	get_current_timespec(&d->checked.finished);
+	pthread_mutex_unlock(&lib.lock);
+
+	ltfs_check_result_free(&result);
+	if (vol) {
+		ltfs_set_condition_file(NULL, vol);
+		vol->device = NULL;
+		vol->kmi_handle = NULL;
+		ltfs_volume_free(&vol);
+	}
+	return ret;
+}
+
 static void job_done(struct drive *d, int ret)
 {
 	pthread_mutex_lock(&lib.lock);
@@ -1748,6 +1870,8 @@ static void *job_main(void *arg)
 		case JOB_MOUNT:   ret = tape_mount(d); break;
 		case JOB_UNMOUNT: ret = tape_unmount(d); break;
 		case JOB_FORMAT:  ret = volume_format(d); break;
+		case JOB_CHECK:
+		case JOB_ROLLBACK: ret = volume_check(d); break;
 		case JOB_EXCHANGE: ret = tape_exchange(d); break;
 		default:          ret = -LTFS_UNSUPPORTED; break;
 	}
@@ -1803,9 +1927,9 @@ static int job_check(const struct drive *d, enum job job, const char *tape)
 	if (job == JOB_EXCHANGE && d->volume != VOL_NONE && d->volume != VOL_MOUNTED)
 		return -EBUSY;
 	/* The cartridge is in the drive and not mounted, and the drive is sound */
-	if (job == JOB_FORMAT && d->volume != VOL_NONE)
+	if ((job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK) && d->volume != VOL_NONE)
 		return -EBUSY;
-	if (job == JOB_FORMAT && d->dev_error)
+	if ((job == JOB_FORMAT || job == JOB_CHECK || job == JOB_ROLLBACK) && d->dev_error)
 		return -EIO;
 	/* One operation at a time on a cartridge, too */
 	for (other = lib.drives; tape && other; other = other->next)
@@ -1947,6 +2071,10 @@ static void resolve(const char *path, struct where *w)
 				w->node = NODE_DRIVE_STATUS;
 			else if (! strcmp(c[2], FORMAT))
 				w->node = NODE_DRIVE_FORMAT;
+			else if (! strcmp(c[2], CHECK))
+				w->node = NODE_DRIVE_CHECK;
+			else if (! strcmp(c[2], ROLLBACK))
+				w->node = NODE_DRIVE_ROLLBACK;
 			else if (strlen(c[2]) < sizeof(w->tape)) {
 				w->node = NODE_DRIVE_TAPE;
 				strcpy(w->tape, c[2]);
@@ -2061,6 +2189,8 @@ static bool node_exists(const struct where *w)
 		case NODE_DRIVE_DIR:
 		case NODE_DRIVE_STATUS:
 		case NODE_DRIVE_FORMAT:
+		case NODE_DRIVE_CHECK:
+		case NODE_DRIVE_ROLLBACK:
 			return drive_is_used(w->drive) && changer_find_drive(lib.ch, w->drive, &drive) == 0;
 		case NODE_DRIVE_TAPE:
 			return drive_is_used(w->drive) && changer_find_drive(lib.ch, w->drive, &drive) == 0 &&
@@ -2327,7 +2457,8 @@ static int check_into_drive(const struct changer_tape *tape, const struct change
 static void text_drive_actions(struct text *t, const struct changer_drive *d, const struct drive *rec,
 							   const struct changer_inventory *inv)
 {
-	const char *names[4];
+	const char *names[6];
+	bool volume = d->full && d->barcode[0];
 
 	names[0] = job_possible(d->serial, JOB_USE, NULL) ? "use" : NULL;
 	names[1] = job_possible(d->serial, JOB_EXCLUDE, NULL) ? "exclude" : NULL;
@@ -2335,14 +2466,17 @@ static void text_drive_actions(struct text *t, const struct changer_drive *d, co
 	names[2] = rec->used && ! d->full && library_can_move(inv) == 0 &&
 		job_possible(d->serial, JOB_MOVE, NULL) ? "load" : NULL;
 	/* The cartridge in it can be formatted; the text of the cartridge says whether it may */
-	names[3] = d->full && d->barcode[0] && job_possible(d->serial, JOB_FORMAT, d->barcode) ? "format" : NULL;
-	json_names(t, "actions", names, 4);
+	names[3] = volume && job_possible(d->serial, JOB_FORMAT, d->barcode) ? "format" : NULL;
+	names[4] = volume && job_possible(d->serial, JOB_CHECK, d->barcode) ? "check" : NULL;
+	names[5] = volume && job_possible(d->serial, JOB_ROLLBACK, d->barcode) ? "rollback" : NULL;
+	json_names(t, "actions", names, 6);
 }
 
 static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 							  const struct changer_inventory *inv, const struct ltfs_condition *cond)
 {
-	const char *names[8] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+	const char *names[10] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+	bool read_error = cond->media_observed.tv_sec && cond->read_errors;
 	int can_move = library_can_move(inv);
 	bool excluded = tape_is_excluded(tape), by_drive = false, busy;
 	const struct changer_drive *d;
@@ -2372,9 +2506,12 @@ static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 			if (can_move == 0 && job_possible(d->serial, JOB_RETURN, tape->barcode))
 				names[3] = "return";
 			/* Not a cartridge with a read error: it is copied away, not used again */
-			if (! (cond->media_observed.tv_sec && cond->read_errors) &&
-				job_possible(d->serial, JOB_FORMAT, tape->barcode))
+			if (! read_error && job_possible(d->serial, JOB_FORMAT, tape->barcode))
 				names[6] = "format";
+			if (! read_error && job_possible(d->serial, JOB_CHECK, tape->barcode))
+				names[8] = "check";
+			if (! read_error && job_possible(d->serial, JOB_ROLLBACK, tape->barcode))
+				names[9] = "rollback";
 		}
 	}
 	/* Taken back into use: what a request left out, and what the barcode alone did */
@@ -2390,7 +2527,7 @@ static void text_tape_actions(struct text *t, const struct changer_tape *tape,
 	if (! excluded && ! busy && tape->where != CHANGER_ELEMENT_DATA_TRANSFER &&
 		tape->state != CHANGER_TAPE_DUPLICATE)
 		names[5] = "exclude";
-	json_names(t, "actions", names, 8);
+	json_names(t, "actions", names, 10);
 }
 
 static void text_library(struct text *t, const struct changer_inventory *inv)
@@ -2442,6 +2579,8 @@ static void text_library(struct text *t, const struct changer_inventory *inv)
 	text_add(t, "\n");
 }
 
+static void text_checked(struct text *t, const struct drive *d);
+
 static void text_drive(struct text *t, const struct changer_drive *d, const struct changer_inventory *inv)
 {
 	char devname[PATH_MAX], alert[17];
@@ -2472,6 +2611,7 @@ static void text_drive(struct text *t, const struct changer_drive *d, const stru
 		json_int(t, "volume_pid", rec.child);
 	else
 		json_null(t, "volume_pid");
+	text_checked(t, &rec);
 	text_drive_actions(t, d, &rec, inv);
 	json_close(t);
 
@@ -2510,10 +2650,92 @@ static void text_drive(struct text *t, const struct changer_drive *d, const stru
 }
 
 /* The operation that runs on the cartridge now, and the last one that ended, with its drive */
+static const char *check_stage_name(enum ltfs_check_stage stage)
+{
+	static const char *const names[] = {
+		[LTFS_CHECK_DONE] = "done", [LTFS_CHECK_LABELS] = "labels",
+		[LTFS_CHECK_WORM_STATUS] = "worm_status", [LTFS_CHECK_WORM] = "worm",
+		[LTFS_CHECK_EOD_RECOVERY] = "eod_recovery", [LTFS_CHECK_MOUNT] = "mount",
+		[LTFS_CHECK_EOD_PRESENT] = "eod_present", [LTFS_CHECK_CAPTURE] = "capture",
+		[LTFS_CHECK_TRAVERSE_IP] = "traverse_ip", [LTFS_CHECK_TRAVERSE_DP] = "traverse_dp",
+		[LTFS_CHECK_FIND_IP] = "find_ip", [LTFS_CHECK_FIND_DP] = "find_dp",
+		[LTFS_CHECK_NO_POINT] = "no_point", [LTFS_CHECK_MANY_POINTS] = "many_points",
+		[LTFS_CHECK_READONLY] = "readonly", [LTFS_CHECK_APPEND_POSITION] = "append_position",
+		[LTFS_CHECK_ROLLBACK_DP] = "rollback_dp", [LTFS_CHECK_ROLLBACK_IP] = "rollback_ip",
+		[LTFS_CHECK_BAD_POINT] = "bad_point", [LTFS_CHECK_REMOUNT] = "remount",
+	};
+
+	return (size_t) stage < sizeof(names) / sizeof(names[0]) && names[stage] ? names[stage] : "unknown";
+}
+
+static const char *eod_name(int eod)
+{
+	return eod == EOD_GOOD ? "good" : eod == EOD_MISSING ? "missing" : NULL;
+}
+
+/*
+ * "check": how the last check or rollback of the cartridge ended, in the drive that ran
+ * it; null when none ran in this life of the mount. What the operation found is as
+ * libaltfs reports it. The drive is a copy, or lib.lock is held.
+ */
+static void text_checked(struct text *t, const struct drive *d)
+{
+	const struct ltfs_check_result *r;
+
+	if (! d || ! d->checked.job) {
+		json_null(t, "check");
+		return;
+	}
+	r = &d->checked.result;
+	json_open(t, "check");
+	json_str(t, "operation", job_name(d->checked.job));
+	json_str(t, "tape", d->checked.tape);
+	json_str(t, "drive", d->serial);
+	json_int(t, "result", d->checked.code);
+	json_str(t, "verdict", r->verdict == LTFS_CHECK_CONSISTENT ? "consistent"
+			 : r->verdict == LTFS_CHECK_CORRECTED ? "corrected" : "failed");
+	json_str(t, "stage", check_stage_name(r->stage));
+	if (d->checked.job == JOB_ROLLBACK) {
+		json_int(t, "generation", d->checked.opts.generation);
+		json_bool(t, "erase_history", d->checked.opts.erase_history);
+		json_bool(t, "dry_run", d->checked.opts.dry_run);
+		json_bool(t, "current", r->current);
+		if (d->checked.has_point)
+			json_int(t, "point_generation", d->checked.point_generation);
+		else
+			json_null(t, "point_generation");
+	} else {
+		json_bool(t, "deep_recovery", d->checked.opts.deep_recovery);
+		json_bool(t, "full_recovery", d->checked.opts.recover_blocks);
+		json_bool(t, "eod_recovered", r->eod_recovered);
+	}
+	json_str(t, "lock", r->labels_read ? ltfs_condition_lock_name(r->volume_lock) : NULL);
+	json_str(t, "eod_ip", eod_name(r->eod_ip));
+	json_str(t, "eod_dp", eod_name(r->eod_dp));
+	if (r->generation_before)
+		json_int(t, "generation_before", r->generation_before);
+	else
+		json_null(t, "generation_before");
+	if (r->generation_after)
+		json_int(t, "generation_after", r->generation_after);
+	else
+		json_null(t, "generation_after");
+	if (r->readonly_ip <= 0)
+		json_int(t, "readonly_ip", -r->readonly_ip);
+	else
+		json_null(t, "readonly_ip");
+	if (r->readonly_dp <= 0)
+		json_int(t, "readonly_dp", -r->readonly_dp);
+	else
+		json_null(t, "readonly_dp");
+	json_time(t, "finished", &d->checked.finished);
+	json_close(t);
+}
+
 static void text_tape_job(struct text *t, const char *barcode)
 {
 	static const struct ltfs_timespec never;
-	struct drive *d, *last = NULL;
+	struct drive *d, *last = NULL, *checked = NULL;
 	const char *job = "", *job_drive = "";
 
 	pthread_mutex_lock(&lib.lock);
@@ -2527,6 +2749,11 @@ static void text_tape_job(struct text *t, const char *barcode)
 			 (d->last_finished.tv_sec == last->last_finished.tv_sec &&
 			  d->last_finished.tv_nsec > last->last_finished.tv_nsec)))
 			last = d;
+		if (d->checked.job && ! strcmp(d->checked.tape, barcode) &&
+			(! checked || d->checked.finished.tv_sec > checked->checked.finished.tv_sec ||
+			 (d->checked.finished.tv_sec == checked->checked.finished.tv_sec &&
+			  d->checked.finished.tv_nsec > checked->checked.finished.tv_nsec)))
+			checked = d;
 	}
 	json_str(t, "job", job);
 	json_str(t, "job_drive", job_drive);
@@ -2537,6 +2764,7 @@ static void text_tape_job(struct text *t, const char *barcode)
 	else
 		json_null(t, "last_result");
 	json_time(t, "last_finished", last ? &last->last_finished : &never);
+	text_checked(t, checked);
 	pthread_mutex_unlock(&lib.lock);
 }
 
@@ -2804,7 +3032,7 @@ static int library_getattr(const char *path, struct stat *st)
 		 * A cartridge is the target of a rename: mv asks before it replaces a file that
 		 * its user cannot write, so these carry the write bit. Nothing can be written. */
 		st->st_mode = S_IFREG |
-			(w.node == NODE_DRIVE_FORMAT ? 0200 : w.node == NODE_TAPE || w.node == NODE_DRIVE_TAPE || w.node == NODE_IE_TAPE ||
+			(IS_REQUEST(w.node) ? 0200 : w.node == NODE_TAPE || w.node == NODE_DRIVE_TAPE || w.node == NODE_IE_TAPE ||
 			 w.node == NODE_EXCLUDED_TAPE ? 0600 : 0400);
 		st->st_nlink = 1;
 	}
@@ -2901,6 +3129,8 @@ static int library_readdir(const char *path, void *buf, fuse_fill_dir_t filler, 
 		case NODE_DRIVE_DIR:
 			filler(buf, STATUS, NULL, 0);
 			filler(buf, FORMAT, NULL, 0);
+			filler(buf, CHECK, NULL, 0);
+			filler(buf, ROLLBACK, NULL, 0);
 			for (i = 0; i < inv.n_drives; i++)
 				if (! strcmp(inv.drives[i].serial, w.drive) && inv.drives[i].full && inv.drives[i].barcode[0])
 					filler(buf, inv.drives[i].barcode, NULL, 0);
@@ -2928,8 +3158,8 @@ static int library_open(const char *path, struct fuse_file_info *fi)
 		return -EISDIR;
 	if (! caller_is_admin())
 		return -EACCES;
-	/* The one file that is written: each write is a request, and there is nothing to read */
-	if (w.node == NODE_DRIVE_FORMAT) {
+	/* The files that are written: each write is a request, and there is nothing to read */
+	if (IS_REQUEST(w.node)) {
 		if (! node_exists(&w))
 			return -ENOENT;
 		if ((fi->flags & O_ACCMODE) == O_RDONLY)
@@ -2943,6 +3173,7 @@ static int library_open(const char *path, struct fuse_file_info *fi)
 			return -ENOMEM;
 		}
 		t->request = true;
+		t->node = w.node;
 		fi->fh = (uint64_t) (uintptr_t) t;
 		fi->direct_io = 1;
 		return 0;
@@ -3213,25 +3444,84 @@ static int format_parse(const char *p, char *tape, size_t tape_size, struct form
 }
 
 /*
- * drives/<serial>/format: one write is one request, a JSON object,
- *     {"tape":"<BARCODE>"[,"volume_name":"..."][,"force":true]...}
- * "tape" says which cartridge is meant: the one in the drive, or the request is refused.
- * The write returns when the request is accepted; the texts of the drive and of the
- * cartridge tell how the format went.
+ * A request to check or to roll back, a JSON object as for a format:
+ *     {"tape":"<BARCODE>"[,"deep_recovery":true][,"full_recovery":true]}
+ *     {"tape":"<BARCODE>","generation":<n>[,"erase_history":true][,"dry_run":true]}
+ * A rollback has to say the generation.
+ * @return 0 or -EINVAL
  */
-static int format_request(const char *serial, const char *text)
+static int check_parse(const char *p, bool rollback, char *tape, size_t tape_size, struct check_opts *o)
 {
-	static pthread_mutex_t request_lock = PTHREAD_MUTEX_INITIALIZER;
-	char barcode[CHANGER_VOLTAG_MAX + 1], record[PATH_MAX];
+	char key[32];
+	bool flag, *target;
+	char *end;
+
+	memset(o, 0, sizeof(*o));
+	tape[0] = '\0';
+	p = request_space(p);
+	if (*p++ != '{')
+		return -EINVAL;
+	p = request_space(p);
+	while (*p != '}') {
+		p = request_string(p, key, sizeof(key));
+		if (! p)
+			return -EINVAL;
+		p = request_space(p);
+		if (*p++ != ':')
+			return -EINVAL;
+		p = request_space(p);
+
+		if (! strcmp(key, "tape")) {
+			p = request_string(p, tape, tape_size);
+			if (! p)
+				return -EINVAL;
+		} else if (rollback && ! strcmp(key, "generation")) {
+			unsigned long generation;
+
+			if (*p < '0' || *p > '9')
+				return -EINVAL;
+			generation = strtoul(p, &end, 10);
+			if (! generation || generation > UINT_MAX)
+				return -EINVAL;
+			o->generation = (unsigned int) generation;
+			p = end;
+		} else {
+			if (rollback)
+				target = ! strcmp(key, "erase_history") ? &o->erase_history
+					: ! strcmp(key, "dry_run") ? &o->dry_run : NULL;
+			else
+				target = ! strcmp(key, "deep_recovery") ? &o->deep_recovery
+					: ! strcmp(key, "full_recovery") ? &o->full_recovery : NULL;
+			if (! target)
+				return -EINVAL;
+			flag = ! strncmp(p, "true", 4);
+			if (! flag && strncmp(p, "false", 5))
+				return -EINVAL;
+			*target = flag;
+			p += flag ? 4 : 5;
+		}
+
+		p = request_space(p);
+		if (*p == ',')
+			p = request_space(p + 1);
+		else if (*p != '}')
+			return -EINVAL;
+	}
+	p = request_space(p + 1);
+	return *p || ! tape[0] || (rollback && ! o->generation) ? -EINVAL : 0;
+}
+
+/*
+ * A request names the cartridge that it means: the one in the drive, or it is refused.
+ * A cartridge with a read error is neither written nor repaired: its data is copied away
+ * while it can be read, and the cartridge is not used again until it has left the library.
+ * @return 0, or a negative errno
+ */
+static int request_check(const char *serial, const char *barcode)
+{
+	char record[PATH_MAX];
 	struct ltfs_condition cond;
 	struct changer_drive drive;
-	struct format_opts opts;
-	struct drive *d;
-	int ret;
-
-	ret = format_parse(text, barcode, sizeof(barcode), &opts);
-	if (ret < 0)
-		return ret;
 
 	/* An operation: checked against what the changer says now */
 	library_refresh();
@@ -3240,11 +3530,67 @@ static int format_request(const char *serial, const char *text)
 		return -ENOENT;
 	if (! drive.full || ! drive.barcode[0] || strcmp(drive.barcode, barcode))
 		return -ENOENT;
-	/* A read of this cartridge failed once: its data is copied away while it can be read,
-	 * and the cartridge is not used again until it has left the library */
 	if (condition_path(barcode, record, sizeof(record)) && ltfs_condition_read(record, &cond) == 0 &&
 		cond.media_observed.tv_sec && cond.read_errors)
 		return -EPERM;
+	return 0;
+}
+
+static pthread_mutex_t request_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/*
+ * drives/<serial>/check and drives/<serial>/rollback: one write is one request. The
+ * write returns when the request is accepted; "check" in the texts of the drive and of
+ * the cartridge tells what the operation found.
+ */
+static int check_request(const char *serial, bool rollback, const char *text)
+{
+	char barcode[CHANGER_VOLTAG_MAX + 1];
+	struct check_opts opts;
+	struct drive *d;
+	int ret;
+
+	ret = check_parse(text, rollback, barcode, sizeof(barcode), &opts);
+	if (ret < 0)
+		return ret;
+	ret = request_check(serial, barcode);
+	if (ret < 0)
+		return ret;
+
+	pthread_mutex_lock(&request_lock);
+	pthread_mutex_lock(&lib.lock);
+	d = drive_record(serial, false);
+	ret = ! d ? -ENOENT : d->job ? -EBUSY : 0;
+	if (ret == 0)
+		d->check = opts;
+	pthread_mutex_unlock(&lib.lock);
+	if (ret == 0)
+		ret = job_start(serial, rollback ? JOB_ROLLBACK : JOB_CHECK, barcode);
+	pthread_mutex_unlock(&request_lock);
+	return ret;
+}
+
+/*
+ * drives/<serial>/format: one write is one request, a JSON object,
+ *     {"tape":"<BARCODE>"[,"volume_name":"..."][,"force":true]...}
+ * "tape" says which cartridge is meant: the one in the drive, or the request is refused.
+ * The write returns when the request is accepted; the texts of the drive and of the
+ * cartridge tell how the format went.
+ */
+static int format_request(const char *serial, const char *text)
+{
+	char barcode[CHANGER_VOLTAG_MAX + 1];
+	struct format_opts opts;
+	struct drive *d;
+	int ret;
+
+	ret = format_parse(text, barcode, sizeof(barcode), &opts);
+	if (ret < 0)
+		return ret;
+
+	ret = request_check(serial, barcode);
+	if (ret < 0)
+		return ret;
 
 	pthread_mutex_lock(&request_lock);
 	pthread_mutex_lock(&lib.lock);
@@ -3275,7 +3621,10 @@ static int library_write(const char *path, const char *buf, size_t size, off_t o
 		return -EINVAL;
 	memcpy(text, buf, size);
 	text[size] = '\0';
-	ret = format_request(t->buf, text);
+	if (t->node == NODE_DRIVE_FORMAT)
+		ret = format_request(t->buf, text);
+	else
+		ret = check_request(t->buf, t->node == NODE_DRIVE_ROLLBACK, text);
 	return ret < 0 ? ret : (int) size;
 }
 
@@ -3288,7 +3637,7 @@ static int library_truncate(const char *path, off_t size)
 	(void) size;
 
 	resolve(path, &w);
-	if (w.node == NODE_DRIVE_FORMAT && node_exists(&w))
+	if (IS_REQUEST(w.node) && node_exists(&w))
 		return caller_is_admin() ? 0 : -EACCES;
 	return refuse(path);
 }
