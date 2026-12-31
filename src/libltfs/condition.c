@@ -725,6 +725,10 @@ void condition_formatted(struct ltfs_volume *vol)
 		return;
 	memset(&c->format_observed, 0, sizeof(c->format_observed));
 	c->in_service = false;
+	/* The capacity is of the format, and a format can change it (another density, the
+	 * capacity reset): not known again until the next mount */
+	c->capacity_known = false;
+	c->total_dp = c->remaining_dp = c->total_ip = c->remaining_ip = 0;
 	media_observe(vol, false);
 	condition_flush(vol);
 }

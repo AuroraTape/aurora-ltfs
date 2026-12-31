@@ -1493,6 +1493,39 @@ static int tape_exchange(struct drive *d)
 	return tape_mount(d);
 }
 
+/*
+ * Read back the volume that a format has just written: mount it in this process, which
+ * reads the labels and the index, and unmount it. No file system appears, and the
+ * cartridge stays as a format leaves it, in the drive and not mounted. The record of the
+ * cartridge gets what a mount finds: the volume, and the capacity that the format gave.
+ */
+static int volume_read_back(struct drive *d)
+{
+	struct ltfs_volume *vol = NULL;
+	char record[PATH_MAX];
+	int ret;
+
+	ret = ltfs_volume_alloc("altfs", &vol);
+	if (ret < 0)
+		return ret;
+	vol->device = d->vol->device;
+	vol->kmi_handle = d->vol->kmi_handle;
+	if (condition_path(d->job_tape, record, sizeof(record)))
+		ltfs_set_condition_file(record, vol);
+
+	ltfs_set_traverse_mode(TRAVERSE_BACKWARD, vol);
+	ret = ltfs_mount(false, false, false, false, 0, vol);
+	/* Nothing was changed: the unmount writes no index */
+	if (ret == 0)
+		ret = ltfs_unmount(SYNC_FORMAT, vol);
+
+	ltfs_set_condition_file(NULL, vol);
+	vol->device = NULL;
+	vol->kmi_handle = NULL;
+	ltfs_volume_free(&vol);
+	return ret;
+}
+
 /* As mkaltfs lays a volume out */
 #define FORMAT_INDEX_PART_ID  'a'
 #define FORMAT_DATA_PART_ID   'b'
@@ -1504,7 +1537,8 @@ static int tape_exchange(struct drive *d)
  * process holds the drive: no volume is mounted. The volume of the drive is left as it is
  * for the next mount, and the format works on one of its own with the same device. The
  * label gets the first six characters of the barcode. A cartridge that carries a volume is
- * formatted only when the request says force. The cartridge stays in the drive after it.
+ * formatted only when the request says force. The new volume is read back before the
+ * operation ends, and the cartridge stays in the drive after it, not mounted.
  */
 static int volume_format(struct drive *d)
 {
@@ -1513,7 +1547,7 @@ static int volume_format(struct drive *d)
 	unsigned long blocksize = LTFS_DEFAULT_BLOCKSIZE, fit;
 	unsigned int max_blksize = 0;
 	char record[PATH_MAX], volser[7];
-	bool is_worm = false;
+	bool is_worm = false, formatted = false;
 	int ret;
 
 	ltfsmsg(AFS0195I, d->job_tape, d->serial);
@@ -1600,6 +1634,7 @@ static int volume_format(struct drive *d)
 	condition_formatted(vol);
 	/* The format can change the density, and with it the drives that handle the cartridge */
 	tape_judge_again(d->job_tape, d->vol);
+	formatted = true;
 
 out:
 	if (ret < 0)
@@ -1609,6 +1644,11 @@ out:
 		vol->device = NULL;
 		vol->kmi_handle = NULL;
 		ltfs_volume_free(&vol);
+	}
+	if (formatted) {
+		ret = volume_read_back(d);
+		if (ret < 0)
+			ltfsmsg(AFS0202E, d->job_tape, d->serial, ret);
 	}
 	return ret;
 }
@@ -3301,14 +3341,66 @@ static int library_release(const char *path, struct fuse_file_info *fi)
 	return 0;
 }
 
+/* How long the sums of statfs are good for while no operation ends: they cost a look at
+ * the record of every cartridge, and a mounted volume changes its record on its own */
+#define STATFS_AGE 5
+
+/*
+ * The root holds no data, and the volumes answer for themselves. What it reports is the
+ * sum over the cartridges that this mount uses and whose capacity a drive has told: the
+ * values of their records, as they were at the last mount or unmount. A cartridge that was
+ * never mounted, or not since its last format, has no capacity yet and is not counted;
+ * nothing is guessed from the kind of a cartridge, whose capacity is of its format.
+ * Blocks are of 1 MiB, the unit of the records. Free is what is left on the counted
+ * cartridges, and available is what is left on those that can be written now. No file
+ * spans cartridges: the sums are not the size of what can be written in one piece.
+ */
 static int library_statfs(const char *path, struct statvfs *st)
 {
+	static pthread_mutex_t sum_lock = PTHREAD_MUTEX_INITIALIZER;
+	static uint64_t total, left, writable;
+	static time_t summed;
+	static unsigned summed_at;
+	struct changer_inventory inv;
+	unsigned changes;
+	struct ltfs_condition cond;
+	const struct changer_tape *tape;
+	enum volume volume;
+	size_t i;
 	(void) path;
 
-	/* The root holds no data. The volumes answer for themselves. */
+	pthread_mutex_lock(&sum_lock);
+	pthread_mutex_lock(&lib.lock);
+	changes = lib.job_changes;
+	pthread_mutex_unlock(&lib.lock);
+	/* The records change where an operation ends */
+	if ((changes != summed_at || time(NULL) - summed >= STATFS_AGE) && changer_inventory(lib.ch, &inv) == 0) {
+		total = left = writable = 0;
+		for (i = 0; i < inv.n_tapes - inv.n_unlabeled; i++) {
+			tape = &inv.tapes[i];
+			if (tape_is_excluded(tape) || tape->state == CHANGER_TAPE_DUPLICATE)
+				continue;
+			volume = tape->where == CHANGER_ELEMENT_DATA_TRANSFER
+				? volume_mode_of(tape->barcode, NULL, 0, NULL) : VOL_NONE;
+			tape_condition(tape->barcode, volume, &cond);
+			if (! cond.media_observed.tv_sec || ! cond.capacity_known)
+				continue;
+			total += cond.total_dp;
+			left += cond.remaining_dp;
+			if (! strcmp(tape_overall(tape, &cond, false).status, "WRITABLE"))
+				writable += cond.remaining_dp;
+		}
+		changer_inventory_free(&inv);
+		summed = time(NULL);
+		summed_at = changes;
+	}
 	memset(st, 0, sizeof(*st));
-	st->f_bsize = st->f_frsize = 4096;
+	st->f_bsize = st->f_frsize = 1024 * 1024;
+	st->f_blocks = total;
+	st->f_bfree = left;
+	st->f_bavail = writable;
 	st->f_namemax = 255;
+	pthread_mutex_unlock(&sum_lock);
 	return 0;
 }
 

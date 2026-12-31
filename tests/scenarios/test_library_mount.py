@@ -1421,8 +1421,11 @@ def test_cartridge_in_a_drive_is_formatted_by_a_write(library):
 
     fmt(tape="AAA001L5", volume_name="first volume", no_compression=True)
     tape = _done(tapes / "AAA001L5", "format")
-    # It stays in the drive, not mounted, and nothing is known of the new volume yet
-    assert (tape["last_result"], tape["where"], tape["volume"], tape["status"]) == (0, "drive", None, "NOT_MOUNTED_YET")
+    # It stays in the drive, not mounted. The new volume was read back: it is known
+    assert (tape["last_result"], tape["where"], tape["volume"], tape["status"]) == (0, "drive", None, "WRITABLE")
+    assert (tape["label_mismatch"], len(m.pids())) == (False, 1)
+    record = read_objects(tapes / "AAA001L5")[0]
+    assert record["ltfsformat"]["label_barcode"] == "AAA001" and record["media"]["total_dp"] > 0
     os.rename(drive / "AAA001L5", drive / "mount")
     tape = _mounted(m, "AAA001L5")
     assert (tape["status"], tape["label_mismatch"]) == ("WRITABLE", False)
@@ -1599,6 +1602,44 @@ def test_load_tells_under_which_barcode_the_cartridge_was_formatted(library):
     os.rename(tapes / "AAA002L5", drive / "mount")
     tape = _mounted(m, "AAA002L5")
     assert (tape["status"], tape["label_mismatch"]) == ("WRITABLE", True)
+
+
+def test_root_reports_the_sum_of_the_capacities_that_a_drive_has_told(library):
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5", S2: "AAA003L5"})
+    _formatted(m, "AAA001L5", "AAA002L5", "AAA003L5")
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+
+    def cycle(barcode):
+        os.rename(tapes / barcode, drive / "mount")
+        _mounted(m, barcode)
+        os.rename(drive / barcode, tapes / barcode)
+        _done(tapes / barcode, "return")
+        return read_objects(tapes / barcode)[0]["media"]
+
+    one, two = cycle("AAA001L5"), cycle("AAA002L5")
+    assert one["total_dp"] > 0 and read_objects(tapes / "AAA003L5")[0]["media"]["total_dp"] is None
+    # A cartridge with a read error keeps its place in the sum and has nothing to write to
+    path = m.state / "AAA002L5.cond"
+    record = json.loads(path.read_text())
+    record["media"]["read_errors"] = 1
+    path.write_text(json.dumps(record, separators=(",", ":")) + "\n")
+
+    # AAA003L5 was never mounted: it has no capacity yet and is not counted
+    st = os.statvfs(m.mnt)
+    assert st.f_frsize == 1024 * 1024
+    assert st.f_blocks == one["total_dp"] + two["total_dp"]
+    assert st.f_bfree == one["remaining_dp"] + two["remaining_dp"]
+    assert st.f_bavail == one["remaining_dp"]
+
+    # A format reads the new volume back: a cartridge that was never mounted counts after it
+    os.rename(tapes / "AAA003L5", drive / "AAA003L5")
+    _done(tapes / "AAA003L5", "move")
+    (drive / "format").write_text('{"tape":"AAA003L5","force":true}')
+    assert _done(tapes / "AAA003L5", "format")["last_result"] == 0
+    three = read_objects(tapes / "AAA003L5")[0]["media"]
+    st = os.statvfs(m.mnt)
+    assert st.f_blocks == one["total_dp"] + two["total_dp"] + three["total_dp"]
+    assert st.f_bavail == one["remaining_dp"] + three["remaining_dp"]
 
 
 def _decisions(m):

@@ -298,5 +298,6 @@ root:table {
 		AFS0199I:string { "Cartridge %s took the place of cartridge %s in drive %s" }
 		AFS0200W:string { "Cannot put cartridge %s in the place of cartridge %s in drive %s (%d)" }
 		AFS0201W:string { "The cartridge in drive %s has the barcode %s on its label and %s in its memory: it was formatted under another barcode" }
+		AFS0202E:string { "Cartridge %s was formatted in drive %s, and its new volume cannot be read back (%d)" }
 	}
 }
