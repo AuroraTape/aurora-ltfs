@@ -65,6 +65,10 @@
               Tape device name. On Linux, <replaceable>name</replaceable> is like
               '/dev/IBMtape0', on OSX, <replaceable>name</replaceable> is like '0'(default: )
             </para>
+            <para>
+              When <replaceable>name</replaceable> is the medium changer of a tape library, the
+              library is mounted instead of one drive. See TAPE LIBRARY OPTIONS.
+            </para>
           </listitem>
         </varlistentry>
         <varlistentry>
@@ -273,6 +277,54 @@
                   </listitem>
                 </varlistentry>
               </variablelist>
+            </para>
+          </listitem>
+        </varlistentry>
+      </variablelist>
+    </refsect1>
+
+    <refsect1>
+      <title>TAPE LIBRARY OPTIONS (mount options)</title>
+      <para>
+        With the medium changer of a tape library in <option>-o devname</option>, the mount point
+        shows the cartridges and the drives of the library as files: <filename>tapes/</filename>,
+        <filename>drives/</filename>, <filename>ie-slot/</filename>, <filename>excluded/</filename>
+        and <filename>tape-library/status</filename>. A read returns the state of a cartridge or
+        a drive as JSON. A rename moves a cartridge into a drive or back, mounts or unmounts its
+        volume, or takes a drive or a cartridge out of use. A mounted volume is the directory
+        named after its barcode in the mount point. No cartridge is moved and no volume is mounted
+        unless an operation asks for it. The other mount options apply to every volume.
+      </para>
+      <variablelist>
+        <varlistentry>
+          <term><option>-o drives=<replaceable>serial</replaceable>[:<replaceable>serial</replaceable>...]</option></term>
+          <listitem>
+            <para>
+              The drives of the library that the mount opens at its start, by serial number. A
+              drive that cannot be opened does not stop the mount. A drive that is not named
+              is listed under <filename>excluded/drives/</filename> and can be taken into use
+              later. A request to use or not to use a drive is kept and stands over this option
+              at the next mount.
+            </para>
+          </listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-o changer_backend=<replaceable>name</replaceable></option></term>
+          <listitem>
+            <para>
+              The medium changer plugin (default: the default changer plugin of the
+              configuration file)
+            </para>
+          </listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-o tapelib_data_dir=<replaceable>dir</replaceable></option></term>
+          <listitem>
+            <para>
+              Where the mount keeps what it knows of the library, under
+              <replaceable>dir</replaceable>/[serial of the library]: the state of each
+              cartridge with its read errors, the last error of each drive, and the drives and
+              cartridges that a request took out of use (default: /var/lib/altfs/tapelib)
             </para>
           </listitem>
         </varlistentry>
