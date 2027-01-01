@@ -356,6 +356,34 @@ int tapelib_drive_get(struct tapelib *tl, const char *serial, struct tapelib_dri
  */
 int tapelib_tape_get(struct tapelib *tl, const char *barcode, struct tapelib_tape_state *state);
 
+/** An index that a volume can go back to */
+struct tapelib_rollback_point {
+	bool supported;                 /**< false: an index of a version that is not supported; no generation */
+	unsigned int generation;
+	struct ltfs_timespec time;      /**< when the index was last modified */
+	char partition;                 /**< the partition the index is on, 'a' or 'b' */
+	uint64_t block;                 /**< the block the index starts at */
+	char *commit_message;           /**< NULL for none */
+};
+
+/** What the last list of rollback points in a drive found */
+struct tapelib_rollback_points {
+	char tape[CHANGER_VOLTAG_MAX + 1];   /**< the cartridge that was listed; "": no list ran since the library was opened */
+	char drive[TAPE_SERIAL_LEN_MAX + 1];
+	int result;                          /**< 0, or the LTFS error code, positive */
+	struct ltfs_timespec finished;
+	size_t n_points;
+	struct tapelib_rollback_point *points;  /**< in the order they were found, the latest first */
+};
+
+/**
+ * What the last tapelib_volume_list_rollback_points() in the drive found: a copy, to be
+ * released with tapelib_rollback_points_free(). The list stays until the next one in the
+ * drive. -LTFS_DRIVE_NOT_IN_LIBRARY for a serial number that the tape library does not know.
+ */
+int tapelib_drive_rollback_points(struct tapelib *tl, const char *serial, struct tapelib_rollback_points *points);
+void tapelib_rollback_points_free(struct tapelib_rollback_points *points);
+
 /*
  * The actions. Each one checks what it is given against what the changer says now and
  * starts the action on the drive; it does not wait for the end. tapelib_drive_wait()
@@ -444,7 +472,10 @@ int tapelib_volume_check(struct tapelib *tl, const char *barcode, const char *se
 /** Take the volume of the cartridge in a drive back to an earlier index. -LTFS_BAD_ARG without a generation. */
 int tapelib_volume_rollback(struct tapelib *tl, const char *barcode, const char *serial,
 							const struct tapelib_rollback_opts *opts);
-/** List the indexes that the volume can go back to. The tree gives the list as drives/<serial>/rollback-points. */
+/**
+ * List the indexes that the volume can go back to. tapelib_drive_rollback_points() gives
+ * the list, and the tree gives it as drives/<serial>/rollback-points.
+ */
 int tapelib_volume_list_rollback_points(struct tapelib *tl, const char *barcode, const char *serial);
 
 /**
