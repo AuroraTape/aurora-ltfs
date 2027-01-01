@@ -129,6 +129,36 @@ is kept in `/var/lib/altfs-service-check/` (root only). Checking the shutdown
 after the reboot needs a persistent journal (`/var/log/journal`). Run the
 script from a terminal: S6 waits for you to eject and insert the cartridge.
 
+## `library-check.sh`
+
+Checks a tape library mount on a library with its drives: the medium changer
+through its plugin and a drive through its backend. The drive must be
+**empty**, and the cartridges must be in storage slots.
+
+```bash
+sudo ./library-check.sh --changer <serial> --drive <serial> \
+    --tape <BARCODE> --erase-tapes [--tape2 <BARCODE>] [--prefix DIR]
+```
+
+`--tape` names a scratch cartridge: **it is formatted**, and `--erase-tapes`
+says that this is meant. `--tape2` is moved and not written.
+
+| Step | What is done | Expected |
+|:--|:--|:--|
+| A | mount the library | the tree is there, the drive is used, the cartridges are listed in storage |
+| B | move the cartridge to the drive | result 0, the cartridge is in the drive |
+| C | format | result 0 |
+| D | mount the volume, write 64 MiB | the volume is on `<mount point>/<BARCODE>` |
+| E | unmount with a file open, then `unmount-force` | the first is refused (`LTFS_VOLUME_BUSY`), the second goes through and the open file fails |
+| F | mount again | the data is the same |
+| G | unmount, exchange with `--tape2` | the first cartridge is back in storage, the second is in the drive |
+| H | return to storage | the drive is empty |
+| I | unmount the library | no `altfs` process is left |
+
+The records of the mount go to a directory of the run, not to
+`/var/lib/altfs`. Without a library, the same script runs on a virtual one:
+see [tests/mhvtl/README.md](../mhvtl/README.md).
+
 ## Safety rules the scripts follow
 
 - A mounted or mounting `altfs` is never killed with SIGKILL except as a last

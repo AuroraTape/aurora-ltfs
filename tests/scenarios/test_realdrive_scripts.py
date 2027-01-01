@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from common.altfs import format_tape
+from common.changer import STORAGE_START, FileLibrary
 
 pytestmark = [
     pytest.mark.mount,  # the scripts mount the file backend volume
@@ -67,3 +68,34 @@ def test_host_check_prefix_dry_run(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert " 0 failed" in r.stdout, r.stdout
     assert not os.path.ismount(mnt)
+
+
+def _allow_other():
+    try:
+        return any(line.strip() == "user_allow_other" for line in open("/etc/fuse.conf"))
+    except OSError:
+        return False
+
+
+def test_library_check_dry_run(tmp_path):
+    # The volumes are mounted inside the mount of the library: fusermount wants
+    # allow_other on that one for a user who is not root
+    if os.geteuid() != 0 and not _allow_other():
+        pytest.skip("allow_other needs user_allow_other in /etc/fuse.conf for a user who is not root")
+    lib = FileLibrary(tmp_path / "lib", slots=4, drives=("DRV001.ULTRIUM-TD5",),
+                      cartridges={STORAGE_START: "AAA001L5", STORAGE_START + 1: "AAA002L5"})
+    mnt = tmp_path / "mnt"
+    opts = "-o changer_backend=file -o tape_backend=file"
+    if os.geteuid() != 0:
+        opts += " -o allow_other"
+    env = dict(os.environ, LC_DRYRUN="1", LC_EXTRA_OPTS=opts, LC_WAIT="60")
+    r = subprocess.run([str(_SCRIPTS / "library-check.sh"),
+                        "--changer", str(lib.dir), "--drive", "DRV001",
+                        "--tape", "AAA001L5", "--tape2", "AAA002L5", "--erase-tapes",
+                        "--mnt", str(mnt)],
+                       env=env, capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert " 0 failed" in r.stdout, r.stdout
+    assert "  FAIL  " not in r.stdout and r.stdout.count("  PASS  ") >= 40, r.stdout
+    assert not os.path.ismount(mnt)
+

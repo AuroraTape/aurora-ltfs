@@ -22,6 +22,7 @@ in front of `PATH` and `LD_LIBRARY_PATH`.
 | `tests/fsapi` | The file system API as an application sees it on a mounted volume: one module per system call family (`stat`, `rename`, `xattr`, `utime`, ...). | All |
 | `tests/xplat` | Reading and recovering volumes that another machine wrote. Needs `ALTFS_IMAGE_DIR`, the output of `tests/xplat/make_images.py`; without it the module skips. | No |
 | `tests/realdrive` | Shell scripts run by hand, as root, on a host with a tape drive. Not pytest. `tests/scenarios/test_realdrive_scripts.py` runs their dry-run modes on the `file` backend so CI notices when they break. | Yes |
+| `tests/mhvtl` | Scripts run by hand that put mhVTL, a virtual tape library, in a virtual machine and run the library check of `tests/realdrive` on it: the `sg` changer plugin and the `sg` tape backend without a library. Not pytest. | Yes |
 
 A new test is a `test_*.py` module in `tests/scenarios` or `tests/fsapi`.
 Start the module with a docstring that says what behaviour it pins down and
