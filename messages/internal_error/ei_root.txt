@@ -326,5 +326,31 @@ root:table {
 		AEI6015E:string { "The cartridge is in another drive" }
 		AEI6016E:string { "The volume is in use: a file is open or a process is inside" }
 		AEI6017E:string { "The process that served the volume ended on its own" }
+		AEI6018E:string { "The tape library is stopping and takes no new action" }
+		AEI6019E:string { "Another action runs on the drive" }
+		AEI6020E:string { "Another action runs on the cartridge" }
+		AEI6021E:string { "The drive is not one that the tape library uses" }
+		AEI6022E:string { "The tape library already uses the drive" }
+		AEI6023E:string { "The drive has a volume; unmount it first" }
+		AEI6024E:string { "The drive already has a volume" }
+		AEI6025E:string { "The volume of that cartridge is not mounted on the drive" }
+		AEI6026E:string { "The drive has an error of its own and takes no cartridge" }
+		AEI6027E:string { "The drive reads this kind of cartridge and does not write it" }
+		AEI6028E:string { "The cartridge is out of use" }
+		AEI6029E:string { "Nothing that a request can lift keeps the cartridge out of use" }
+		AEI6030E:string { "The cartridge is not in that drive" }
+		AEI6031E:string { "The cartridge is already in that drive" }
+		AEI6032E:string { "The cartridge is being moved" }
+		AEI6033E:string { "The cartridge is not in a storage slot; move it to storage first" }
+		AEI6034E:string { "The cartridge has read errors and is neither written nor repaired" }
+		AEI6035E:string { "The action could not be started" }
+		AEI6036E:string { "Only root and the user who mounted the tape library may do this" }
+		AEI6037E:string { "The volume of the cartridge is not served at the moment" }
+		AEI6038E:string { "The tree of the tape library does not take this operation" }
+		AEI6039E:string { "The two names do not name the same cartridge or drive" }
+		AEI6040E:string { "The request is not understood" }
+		AEI6041E:string { "The tree of the tape library has no such operation" }
+		AEI6042E:string { "The medium changer did not tell what it holds" }
+		AEI6043E:string { "The file takes requests and gives nothing to read" }
 	}
 }

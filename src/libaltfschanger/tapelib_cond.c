@@ -53,70 +53,70 @@
  * by the barcode the changer reads.
  * @return false when the cartridge has no record
  */
-bool tl_condition_path(const char *barcode, char *path, size_t size)
+bool tl_condition_path(struct tapelib *tl, const char *barcode, char *path, size_t size)
 {
-	if (! tl_lib.state_dir || ! barcode[0])
+	if (! tl->state_dir || ! barcode[0])
 		return false;
-	return (size_t) snprintf(path, size, "%s/%s.cond", tl_lib.state_dir, barcode) < size;
+	return (size_t) snprintf(path, size, "%s/%s.cond", tl->state_dir, barcode) < size;
 }
 
 /*
  * The file of the record of a drive, in the directory of the records of the cartridges; the
  * suffix keeps the two kinds apart.
  */
-bool tl_drive_condition_path(const char *serial, char *path, size_t size)
+bool tl_drive_condition_path(struct tapelib *tl, const char *serial, char *path, size_t size)
 {
-	if (! tl_lib.state_dir || ! serial[0])
+	if (! tl->state_dir || ! serial[0])
 		return false;
-	return (size_t) snprintf(path, size, "%s/%s.drive", tl_lib.state_dir, serial) < size;
+	return (size_t) snprintf(path, size, "%s/%s.drive", tl->state_dir, serial) < size;
 }
 
 /*
  * Take over what the record of a drive says. The process that serves a volume writes it
  * when the drive fails under it; this process reads it where it shows or checks the drive.
  */
-void tl_drive_record_read(const char *serial)
+void tl_drive_record_read(struct tapelib *tl, const char *serial)
 {
 	struct ltfs_drive_condition cond;
 	char path[PATH_MAX];
 	struct drive *d;
 
-	if (! tl_drive_condition_path(serial, path, sizeof(path)) || ltfs_drive_condition_read(path, &cond) < 0)
+	if (! tl_drive_condition_path(tl, serial, path, sizeof(path)) || ltfs_drive_condition_read(path, &cond) < 0)
 		return;
-	pthread_mutex_lock(&tl_lib.lock);
-	d = tl_drive_record(serial, false);
+	pthread_mutex_lock(&tl->lock);
+	d = tl_drive_record(tl, serial, false);
 	if (d) {
 		d->dev_error = cond.error;
 		d->dev_error_time = cond.error_time;
 		d->dev_read_errors = cond.read_errors;
 		d->dev_last_read_error = cond.last_read_error;
 	}
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 }
 
 /* The same for every drive whose volume another process serves: only there does the
  * record change without this process */
-void tl_drives_records_read(void)
+void tl_drives_records_read(struct tapelib *tl)
 {
 	char (*serials)[sizeof(((struct drive *) NULL)->serial)] = NULL;
 	size_t n = 0, i;
 	struct drive *d;
 
-	if (! tl_lib.state_dir)
+	if (! tl->state_dir)
 		return;
-	pthread_mutex_lock(&tl_lib.lock);
-	for (d = tl_lib.drives; d; d = d->next)
+	pthread_mutex_lock(&tl->lock);
+	for (d = tl->drives; d; d = d->next)
 		if (d->child)
 			n++;
 	if (n)
 		serials = calloc(n, sizeof(*serials));
-	for (d = tl_lib.drives, i = 0; serials && d && i < n; d = d->next)
+	for (d = tl->drives, i = 0; serials && d && i < n; d = d->next)
 		if (d->child)
 			strcpy(serials[i++], d->serial);
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 
 	for (i = 0; serials && i < n; i++)
-		tl_drive_record_read(serials[i]);
+		tl_drive_record_read(tl, serials[i]);
 	free(serials);
 }
 
@@ -126,7 +126,7 @@ void tl_drives_records_read(void)
  * until a drive has seen it. The tape backend of each drive answers. With no drive in use
  * there is nothing to judge by, and no cartridge is left out. Call with the lock held.
  */
-static void tape_judge(struct tape_rec *r)
+static void tape_judge(struct tapelib *tl, struct tape_rec *r)
 {
 	struct ltfs_condition cond;
 	char path[PATH_MAX];
@@ -136,13 +136,13 @@ static void tape_judge(struct tape_rec *r)
 	int ret;
 
 	/* What a drive said in an earlier life of the mount is in the record of the cartridge */
-	if (! r->cart_type && tl_condition_path(r->barcode, path, sizeof(path)) &&
+	if (! r->cart_type && tl_condition_path(tl, r->barcode, path, sizeof(path)) &&
 		ltfs_condition_read(path, &cond) == 0 && cond.media_observed.tv_sec) {
 		r->cart_type = (unsigned char) cond.cart_type;
 		r->density = (unsigned char) cond.density;
 	}
 	known = r->cart_type != 0;
-	for (d = tl_lib.drives; d; d = d->next) {
+	for (d = tl->drives; d; d = d->next) {
 		/* An operation that opens or closes the drive holds no device here */
 		if (! d->used || ! d->vol || ! d->vol->device)
 			continue;
@@ -160,7 +160,7 @@ static void tape_judge(struct tape_rec *r)
 }
 
 /* The record of a cartridge, made and judged when it is seen first. Call with the lock held. */
-struct tape_rec *tl_tape_record(const char *barcode)
+struct tape_rec *tl_tape_record(struct tapelib *tl, const char *barcode)
 {
 	const unsigned char *c;
 	struct tape_rec *r;
@@ -169,7 +169,7 @@ struct tape_rec *tl_tape_record(const char *barcode)
 	for (c = (const unsigned char *) barcode; *c; c++)
 		h = h * 33 + *c;
 	h %= TAPE_BUCKETS;
-	for (r = tl_lib.tapes[h]; r; r = r->next)
+	for (r = tl->tapes[h]; r; r = r->next)
 		if (! strcmp(r->barcode, barcode))
 			return r;
 	if (! barcode[0] || strlen(barcode) >= sizeof(r->barcode))
@@ -178,25 +178,25 @@ struct tape_rec *tl_tape_record(const char *barcode)
 	if (! r)
 		return NULL;
 	strcpy(r->barcode, barcode);
-	r->next = tl_lib.tapes[h];
-	tl_lib.tapes[h] = r;
-	tape_judge(r);
+	r->next = tl->tapes[h];
+	tl->tapes[h] = r;
+	tape_judge(tl, r);
 	return r;
 }
 
 /* The drives changed: every cartridge is judged again. Call with the lock held. */
-void tl_tape_judge_all(void)
+void tl_tape_judge_all(struct tapelib *tl)
 {
 	struct tape_rec *r;
 	size_t i;
 
 	for (i = 0; i < TAPE_BUCKETS; i++)
-		for (r = tl_lib.tapes[i]; r; r = r->next)
-			tape_judge(r);
+		for (r = tl->tapes[i]; r; r = r->next)
+			tape_judge(tl, r);
 }
 
 /* A drive has the cartridge and says what it is. @return true when no drive can handle it */
-bool tl_tape_judge_again(const char *barcode, struct ltfs_volume *vol)
+bool tl_tape_judge_again(struct tapelib *tl, const char *barcode, struct ltfs_volume *vol)
 {
 	struct tc_drive_param param;
 	struct tape_rec *r;
@@ -205,88 +205,88 @@ bool tl_tape_judge_again(const char *barcode, struct ltfs_volume *vol)
 	memset(&param, 0, sizeof(param));
 	if (tape_get_params(vol->device, &param) < 0)
 		param.cart_type = 0;
-	pthread_mutex_lock(&tl_lib.lock);
-	r = tl_tape_record(barcode);
+	pthread_mutex_lock(&tl->lock);
+	r = tl_tape_record(tl, barcode);
 	if (r && param.cart_type) {
 		r->cart_type = param.cart_type;
 		r->density = param.density;
 	}
 	if (r)
-		tape_judge(r);
+		tape_judge(tl, r);
 	unsupported = r && r->unsupported;
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 	return unsupported;
 }
 
-bool tl_tape_is_unsupported(const char *barcode, bool *by_drive)
+bool tl_tape_is_unsupported(struct tapelib *tl, const char *barcode, bool *by_drive)
 {
 	struct tape_rec *r;
 	bool unsupported;
 
-	pthread_mutex_lock(&tl_lib.lock);
-	r = tl_tape_record(barcode);
+	pthread_mutex_lock(&tl->lock);
+	r = tl_tape_record(tl, barcode);
 	unsupported = r && r->unsupported;
 	if (by_drive)
 		*by_drive = r && r->by_drive;
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 	return unsupported;
 }
 
 /* What a drive said the cartridge is; false until one did */
-bool tl_tape_kind(const char *barcode, unsigned *cart_type, unsigned *density)
+bool tl_tape_kind(struct tapelib *tl, const char *barcode, unsigned *cart_type, unsigned *density)
 {
 	struct tape_rec *r;
 	bool known;
 
-	pthread_mutex_lock(&tl_lib.lock);
-	r = barcode[0] ? tl_tape_record(barcode) : NULL;
+	pthread_mutex_lock(&tl->lock);
+	r = barcode[0] ? tl_tape_record(tl, barcode) : NULL;
 	known = r && r->cart_type;
 	if (known) {
 		*cart_type = r->cart_type;
 		*density = r->density;
 	}
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 	return known;
 }
 
 /* Did a request take the cartridge out of use? */
-bool tl_tape_is_out(const char *barcode)
+bool tl_tape_is_out(struct tapelib *tl, const char *barcode)
 {
 	struct tape_out *o;
 
-	pthread_mutex_lock(&tl_lib.lock);
-	for (o = tl_lib.tapes_out; o && strcmp(o->barcode, barcode); o = o->next)
+	pthread_mutex_lock(&tl->lock);
+	for (o = tl->tapes_out; o && strcmp(o->barcode, barcode); o = o->next)
 		;
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 	return o != NULL;
 }
 
 /* Left out for a reason that is of the barcode, not of the element it is in */
-bool tl_tape_is_left_out(const char *barcode)
+bool tl_tape_is_left_out(struct tapelib *tl, const char *barcode)
 {
-	return tl_tape_is_unsupported(barcode, NULL) || tl_tape_is_out(barcode);
+	return tl_tape_is_unsupported(tl, barcode, NULL) || tl_tape_is_out(tl, barcode);
 }
 
 /* Not used by this mount: it is under excluded/tapes, and no operation takes it */
-bool tl_tape_is_excluded(const struct changer_tape *tape)
+bool tl_tape_is_excluded(struct tapelib *tl, const struct changer_tape *tape)
 {
 	return ! tape->barcode[0] || tape->base_state == CHANGER_TAPE_CLEANING ||
-		tl_tape_is_left_out(tape->barcode);
+		tl_tape_is_left_out(tl, tape->barcode);
 }
 
 /* Call with the lock held. @return false without memory */
-static bool tape_out_add(const char *barcode)
+static bool tape_out_add(struct tapelib *tl, const char *barcode)
 {
 	struct tape_out *o;
 
-	for (o = tl_lib.tapes_out; o; o = o->next)
+	for (o = tl->tapes_out; o; o = o->next)
 		if (! strcmp(o->barcode, barcode))
 			return true;
 	if (! barcode[0] || strlen(barcode) >= sizeof(o->barcode) || ! (o = calloc(1, sizeof(*o))))
 		return false;
 	strcpy(o->barcode, barcode);
-	o->next = tl_lib.tapes_out;
-	tl_lib.tapes_out = o;
+	o->next = tl->tapes_out;
+	tl->tapes_out = o;
 	return true;
 }
 
@@ -295,28 +295,28 @@ static bool tape_out_add(const char *barcode)
  * in every later life too, and also when the cartridge leaves the library and comes back.
  * A cartridge in a drive, or one that an operation has, goes back to its slot first.
  */
-int tl_tape_exclude(const char *barcode)
+int tl_tape_exclude(struct tapelib *tl, const char *barcode)
 {
 	struct changer_tape tape;
 	struct drive *d;
 	int ret;
 
-	ret = changer_find_tape(tl_lib.ch, barcode, &tape);
+	ret = changer_find_tape(tl->ch, barcode, &tape);
 	if (ret < 0)
-		return ret == -LTFS_BARCODE_AMBIGUOUS ? -ENOTUNIQ : -ENOENT;
+		return ret == -LTFS_BARCODE_AMBIGUOUS ? ret : -LTFS_BARCODE_NOT_FOUND;
 	if (tape.where == CHANGER_ELEMENT_DATA_TRANSFER)
-		return -EBUSY;
-	pthread_mutex_lock(&tl_lib.lock);
-	ret = tl_lib.stop ? -ESHUTDOWN : 0;
-	for (d = tl_lib.drives; d && ret == 0; d = d->next)
+		return -LTFS_TAPE_IN_DRIVE;
+	pthread_mutex_lock(&tl->lock);
+	ret = tl->stop ? -LTFS_LIBRARY_STOPPING : 0;
+	for (d = tl->drives; d && ret == 0; d = d->next)
 		if (tl_drive_action_has(d, barcode))
-			ret = -EBUSY;
-	if (ret == 0 && ! tape_out_add(barcode))
-		ret = -ENOMEM;
-	pthread_mutex_unlock(&tl_lib.lock);
+			ret = -LTFS_TAPE_ACTION_RUNNING;
+	if (ret == 0 && ! tape_out_add(tl, barcode))
+		ret = -LTFS_NO_MEMORY;
+	pthread_mutex_unlock(&tl->lock);
 	if (ret == 0) {
 		ltfsmsg(ACL0044I, barcode, "out of use");
-		tl_decisions_save();
+		tl_decisions_save(tl);
 	}
 	return ret;
 }
@@ -326,19 +326,19 @@ int tl_tape_exclude(const char *barcode)
  * cartridge out, or says that the barcode is wrong about the kind of the cartridge, which
  * the next load finds out. What a drive said stands.
  */
-int tl_tape_use(const char *barcode)
+int tl_tape_use(struct tapelib *tl, const char *barcode)
 {
 	struct changer_tape tape;
 	struct tape_out *o, **link;
 	struct tape_rec *r;
 	bool taken_back = false;
-	int ret = -EPERM;
+	int ret = -LTFS_TAPE_NOT_TAKEN_BACK;
 
 	/* A cleaning cartridge is no volume, whatever its barcode says of its kind */
-	if (changer_find_tape(tl_lib.ch, barcode, &tape) == 0 && tape.base_state == CHANGER_TAPE_CLEANING)
-		return -EPERM;
-	pthread_mutex_lock(&tl_lib.lock);
-	for (link = &tl_lib.tapes_out; (o = *link) != NULL; link = &o->next) {
+	if (changer_find_tape(tl->ch, barcode, &tape) == 0 && tape.base_state == CHANGER_TAPE_CLEANING)
+		return -LTFS_CLEANING_CARTRIDGE;
+	pthread_mutex_lock(&tl->lock);
+	for (link = &tl->tapes_out; (o = *link) != NULL; link = &o->next) {
 		if (! strcmp(o->barcode, barcode)) {
 			*link = o->next;
 			free(o);
@@ -347,15 +347,15 @@ int tl_tape_use(const char *barcode)
 			break;
 		}
 	}
-	r = tl_tape_record(barcode);
+	r = tl_tape_record(tl, barcode);
 	if (r && r->unsupported && ! r->by_drive) {
 		r->unsupported = false;
 		ret = 0;
 	}
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 	if (taken_back) {
 		ltfsmsg(ACL0044I, barcode, "back in use");
-		tl_decisions_save();
+		tl_decisions_save(tl);
 	}
 	return ret;
 }
@@ -364,7 +364,7 @@ int tl_tape_use(const char *barcode)
  * Ask the drive about itself after an operation, while this process is the one that
  * talks to it: not while a child serves its volume. Nothing asks it between operations.
  */
-void tl_drive_observe(struct drive *d, int result)
+void tl_drive_observe(struct tapelib *tl, struct drive *d, int result)
 {
 	struct ltfs_drive_condition cond;
 	struct ltfs_volume *vol;
@@ -374,18 +374,18 @@ void tl_drive_observe(struct drive *d, int result)
 	bool ask, known, recorded, changed = false;
 
 	/* What the operation, or the volume that it ended, left in the record of the drive */
-	recorded = tl_drive_condition_path(d->serial, path, sizeof(path));
-	tl_drive_record_read(d->serial);
+	recorded = tl_drive_condition_path(tl, d->serial, path, sizeof(path));
+	tl_drive_record_read(tl, d->serial);
 
-	pthread_mutex_lock(&tl_lib.lock);
+	pthread_mutex_lock(&tl->lock);
 	action = d->action;
 	vol = d->vol;
 	ask = vol && action != ACTION_EXCLUDE && d->volume == VOL_NONE && ! d->child;
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 
 	known = ask && tape_get_tape_alert(vol->device, &alert) == 0;
 
-	pthread_mutex_lock(&tl_lib.lock);
+	pthread_mutex_lock(&tl->lock);
 	if (known) {
 		d->dev_alert = alert;
 		get_current_timespec(&d->dev_observed);
@@ -411,7 +411,7 @@ void tl_drive_observe(struct drive *d, int result)
 	cond.error_time = d->dev_error_time;
 	cond.read_errors = d->dev_read_errors;
 	cond.last_read_error = d->dev_last_read_error;
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 
 	/* Kept for the next life of the mount: the error stays until the drive is opened
 	 * again by a request, not by a restart */
@@ -422,28 +422,28 @@ void tl_drive_observe(struct drive *d, int result)
 /* The changer moves no cartridge while it does not answer or its tables are in doubt */
 int tl_library_can_move(const struct changer_inventory *inv)
 {
-	return inv->ready && ! inv->stale ? 0 : -EAGAIN;
+	return inv->ready && ! inv->stale ? 0 : -LTFS_CHANGER_NOT_READY;
 }
 
-int tl_library_can_move_now(void)
+int tl_library_can_move_now(struct tapelib *tl)
 {
 	struct changer_inventory inv;
 	int ret;
 
-	if (changer_inventory(tl_lib.ch, &inv) < 0)
-		return -EIO;
+	if (changer_inventory(tl->ch, &inv) < 0)
+		return -LTFS_CHANGER_NO_ANSWER;
 	ret = tl_library_can_move(&inv);
 	changer_inventory_free(&inv);
 	return ret;
 }
 
-struct overall tl_library_overall(const struct changer_inventory *inv)
+struct overall tl_library_overall(struct tapelib *tl, const struct changer_inventory *inv)
 {
 	bool stop;
 
-	pthread_mutex_lock(&tl_lib.lock);
-	stop = tl_lib.stop;
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_lock(&tl->lock);
+	stop = tl->stop;
+	pthread_mutex_unlock(&tl->lock);
 	if (stop)
 		return (struct overall) { "STOPPING", SEV_INFO };
 	if (! inv->ready)
@@ -600,11 +600,11 @@ const char *tl_format_of_barcode(const char *barcode)
  * The condition record of the cartridge, which the process that held the drive wrote.
  * All zero, which is "not observed", for a cartridge that was never in a drive of this mount.
  */
-void tl_tape_condition(const char *barcode, enum volume volume, struct ltfs_condition *cond)
+void tl_tape_condition(struct tapelib *tl, const char *barcode, enum volume volume, struct ltfs_condition *cond)
 {
 	char path[PATH_MAX];
 
-	if (! tl_condition_path(barcode, path, sizeof(path)) || ltfs_condition_read(path, cond) < 0)
+	if (! tl_condition_path(tl, barcode, path, sizeof(path)) || ltfs_condition_read(path, cond) < 0)
 		memset(cond, 0, sizeof(*cond));
 	/* In service without a volume: the process ended without an unmount, and nobody has
 	 * looked at the format since. The next mount does. What is known of the medium stays. */
@@ -630,9 +630,8 @@ static int barcode_cmp(const void *key, const void *tape)
  * not be rebuilt, nothing is forgotten. Records that an earlier life of the mount left
  * for a cartridge that is not there now go the same way.
  */
-void tl_records_sweep(void)
+void tl_records_sweep(struct tapelib *tl)
 {
-	static pthread_mutex_t sweep_lock = PTHREAD_MUTEX_INITIALIZER;
 	static struct ltfs_timespec swept;
 	struct ltfs_timespec read_at;
 	struct changer_inventory inv;
@@ -643,26 +642,26 @@ void tl_records_sweep(void)
 	DIR *dir;
 
 	/* A cartridge leaves the tables only when the whole library is read again */
-	pthread_mutex_lock(&sweep_lock);
-	changer_inventory_time(tl_lib.ch, &read_at);
+	pthread_mutex_lock(&tl->sweep_lock);
+	changer_inventory_time(tl->ch, &read_at);
 	if ((read_at.tv_sec == swept.tv_sec && read_at.tv_nsec == swept.tv_nsec) ||
-		changer_inventory(tl_lib.ch, &inv) < 0) {
-		pthread_mutex_unlock(&sweep_lock);
+		changer_inventory(tl->ch, &inv) < 0) {
+		pthread_mutex_unlock(&tl->sweep_lock);
 		return;
 	}
 	labeled = inv.n_tapes - inv.n_unlabeled;
 	/* Tables in doubt: looked at again when they are read the next time */
 	if (! inv.ready || inv.stale) {
 		changer_inventory_free(&inv);
-		pthread_mutex_unlock(&sweep_lock);
+		pthread_mutex_unlock(&tl->sweep_lock);
 		return;
 	}
 
 	/* The labeled cartridges are sorted by barcode */
 #define IN_LIBRARY(name) (bsearch((name), inv.tapes, labeled, sizeof(inv.tapes[0]), barcode_cmp) != NULL)
-	pthread_mutex_lock(&tl_lib.lock);
+	pthread_mutex_lock(&tl->lock);
 	for (i = 0; i < TAPE_BUCKETS; i++) {
-		for (link = &tl_lib.tapes[i]; (r = *link) != NULL; ) {
+		for (link = &tl->tapes[i]; (r = *link) != NULL; ) {
 			if (IN_LIBRARY(r->barcode)) {
 				link = &r->next;
 			} else {
@@ -671,16 +670,16 @@ void tl_records_sweep(void)
 			}
 		}
 	}
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 
-	dir = tl_lib.state_dir ? opendir(tl_lib.state_dir) : NULL;
+	dir = tl->state_dir ? opendir(tl->state_dir) : NULL;
 	while (dir && (e = readdir(dir)) != NULL) {
 		len = strlen(e->d_name);
 		if (len <= 5 || len - 5 >= sizeof(barcode) || strcmp(e->d_name + len - 5, ".cond"))
 			continue;
 		memcpy(barcode, e->d_name, len - 5);
 		barcode[len - 5] = '\0';
-		if (IN_LIBRARY(barcode) || ! tl_condition_path(barcode, path, sizeof(path)))
+		if (IN_LIBRARY(barcode) || ! tl_condition_path(tl, barcode, path, sizeof(path)))
 			continue;
 		if (unlink(path) == 0)
 			ltfsmsg(ACL0024I, barcode);
@@ -691,7 +690,7 @@ void tl_records_sweep(void)
 
 	swept = inv.inventory_time;
 	changer_inventory_free(&inv);
-	pthread_mutex_unlock(&sweep_lock);
+	pthread_mutex_unlock(&tl->sweep_lock);
 }
 
 /*
@@ -701,29 +700,28 @@ void tl_records_sweep(void)
  */
 #define DECISIONS_FILE "decisions.jsonl"
 
-void tl_decisions_save(void)
+void tl_decisions_save(struct tapelib *tl)
 {
-	static pthread_mutex_t save_lock = PTHREAD_MUTEX_INITIALIZER;
 	char path[PATH_MAX], tmp[PATH_MAX];
 	struct text t = { NULL, 0, 0, false, false };
 	struct tape_out *o;
 	struct drive *d;
 	int fd, err = 0;
 
-	if (! tl_lib.state_dir ||
-		(size_t) snprintf(path, sizeof(path), "%s/%s", tl_lib.state_dir, DECISIONS_FILE) >= sizeof(path) ||
+	if (! tl->state_dir ||
+		(size_t) snprintf(path, sizeof(path), "%s/%s", tl->state_dir, DECISIONS_FILE) >= sizeof(path) ||
 		(size_t) snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= sizeof(tmp))
 		return;
 
-	pthread_mutex_lock(&save_lock);
+	pthread_mutex_lock(&tl->save_lock);
 	tl_text_add(&t, "{\"schema\":1}\n");
-	pthread_mutex_lock(&tl_lib.lock);
-	for (d = tl_lib.drives; d; d = d->next)
+	pthread_mutex_lock(&tl->lock);
+	for (d = tl->drives; d; d = d->next)
 		if (d->decided)
 			tl_text_add(&t, "{\"drive\":\"%s\",\"used\":%s}\n", d->serial, d->wanted ? "true" : "false");
-	for (o = tl_lib.tapes_out; o; o = o->next)
+	for (o = tl->tapes_out; o; o = o->next)
 		tl_text_add(&t, "{\"tape\":\"%s\",\"excluded\":true}\n", o->barcode);
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 
 	if (t.failed) {
 		err = ENOMEM;
@@ -744,18 +742,18 @@ void tl_decisions_save(void)
 	if (err)
 		ltfsmsg(ACL0043W, path, err);
 	free(t.buf);
-	pthread_mutex_unlock(&save_lock);
+	pthread_mutex_unlock(&tl->save_lock);
 }
 
 /* At the start, before a drive is opened. A line that is not understood is passed over. */
-void tl_decisions_load(void)
+void tl_decisions_load(struct tapelib *tl)
 {
 	char path[PATH_MAX], line[256], name[CHANGER_VOLTAG_MAX + 1], value[8];
 	struct drive *d;
 	FILE *f;
 
-	if (! tl_lib.state_dir ||
-		(size_t) snprintf(path, sizeof(path), "%s/%s", tl_lib.state_dir, DECISIONS_FILE) >= sizeof(path))
+	if (! tl->state_dir ||
+		(size_t) snprintf(path, sizeof(path), "%s/%s", tl->state_dir, DECISIONS_FILE) >= sizeof(path))
 		return;
 	f = fopen(path, "re");
 	if (! f)
@@ -763,14 +761,14 @@ void tl_decisions_load(void)
 	while (fgets(line, sizeof(line), f)) {
 		if (sscanf(line, "{\"drive\":\"%32[^\"]\",\"used\":%7[a-z]}", name, value) == 2 &&
 			strlen(name) < sizeof(d->serial)) {
-			d = tl_drive_record(name, true);
+			d = tl_drive_record(tl, name, true);
 			if (d) {
 				d->decided = true;
 				d->wanted = ! strcmp(value, "true");
 			}
 		} else if (sscanf(line, "{\"tape\":\"%32[^\"]\",\"excluded\":%7[a-z]}", name, value) == 2 &&
 				   ! strcmp(value, "true")) {
-			tape_out_add(name);
+			tape_out_add(tl, name);
 		}
 	}
 	fclose(f);

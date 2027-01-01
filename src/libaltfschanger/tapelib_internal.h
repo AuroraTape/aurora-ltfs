@@ -202,6 +202,7 @@ enum volume {
 /* A drive this mount uses, or was asked to use */
 struct drive {
 	struct drive *next;
+	struct tapelib *tl;       /* the library of the drive: a thread is given the drive only */
 	char serial[TAPE_SERIAL_LEN_MAX + 1];
 	bool used;                /* open and reserved by this mount */
 	enum action action;             /* the operation that runs on the drive */
@@ -316,9 +317,8 @@ struct overall {
 
 #define SEV_ERROR    "ERROR"
 
-/* One library for a process: the handle that tapelib_open() gives is this */
+/* A library that is open: the handle that tapelib_open() gives */
 struct tapelib {
-	bool started;
 	struct changer *ch;
 	uid_t owner;
 	struct tape_ops *tape_ops;
@@ -341,17 +341,19 @@ struct tapelib {
 
 	bool stop;
 	pthread_mutex_t lock;
+	pthread_mutex_t request_lock; /* from the options of a request to the start of its action */
+	pthread_mutex_t sum_lock;     /* one sum of the capacity at a time */
+	pthread_mutex_t sweep_lock;   /* one sweep of the records at a time */
+	pthread_mutex_t save_lock;    /* one write of the decisions at a time */
 };
 
-extern struct tapelib tl_lib;
-
 /* tapelib.c */
-struct drive *tl_drive_record(const char *serial, bool create);
-bool tl_drive_snapshot(const char *serial, struct drive *out, char *devname, size_t size);
-bool tl_drive_is_used(const char *serial);
-enum volume tl_volume_mode_of(const char *barcode, char *serial, size_t size, bool *read_only);
-enum volume tl_volume_of(const char *barcode, char *serial, size_t size);
-int tl_library_refresh(void);
+struct drive *tl_drive_record(struct tapelib *tl, const char *serial, bool create);
+bool tl_drive_snapshot(struct tapelib *tl, const char *serial, struct drive *out, char *devname, size_t size);
+bool tl_drive_is_used(struct tapelib *tl, const char *serial);
+enum volume tl_volume_mode_of(struct tapelib *tl, const char *barcode, char *serial, size_t size, bool *read_only);
+enum volume tl_volume_of(struct tapelib *tl, const char *barcode, char *serial, size_t size);
+int tl_library_refresh(struct tapelib *tl);
 
 /* tapelib_fsops.c */
 long tl_unlabeled_number(const char *name);

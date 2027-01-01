@@ -343,6 +343,34 @@
 #define LTFS_VOLUME_BUSY          6016  /* The volume is in use: a file is open or a process is inside */
 #define LTFS_VOLUME_SERVER_ENDED  6017  /* The process that served the volume ended on its own */
 
+/* Tape library (libaltfschanger, tapelib*.c) */
+#define LTFS_LIBRARY_STOPPING     6018  /* The tape library is stopping and takes no new action */
+#define LTFS_DRIVE_ACTION_RUNNING 6019  /* Another action runs on the drive */
+#define LTFS_TAPE_ACTION_RUNNING  6020  /* Another action runs on the cartridge */
+#define LTFS_DRIVE_NOT_USED       6021  /* The drive is not one that the tape library uses */
+#define LTFS_DRIVE_ALREADY_USED   6022  /* The tape library already uses the drive */
+#define LTFS_DRIVE_HAS_VOLUME     6023  /* The drive has a volume; unmount it first */
+#define LTFS_VOLUME_MOUNTED       6024  /* The drive already has a volume */
+#define LTFS_VOLUME_NOT_MOUNTED   6025  /* The volume of that cartridge is not mounted on the drive */
+#define LTFS_DRIVE_HAS_ERROR      6026  /* The drive has an error of its own and takes no cartridge */
+#define LTFS_DRIVE_READS_ONLY     6027  /* The drive reads this kind of cartridge and does not write it */
+#define LTFS_TAPE_EXCLUDED        6028  /* The cartridge is out of use */
+#define LTFS_TAPE_NOT_TAKEN_BACK  6029  /* Nothing that a request can lift keeps the cartridge out of use */
+#define LTFS_TAPE_NOT_IN_DRIVE    6030  /* The cartridge is not in that drive */
+#define LTFS_TAPE_ALREADY_IN_DRIVE 6031  /* The cartridge is already in that drive */
+#define LTFS_TAPE_MOVING          6032  /* The cartridge is being moved */
+#define LTFS_TAPE_NOT_IN_STORAGE  6033  /* The cartridge is not in a storage slot; move it to storage first */
+#define LTFS_TAPE_HAS_READ_ERRORS 6034  /* The cartridge has read errors and is neither written nor repaired */
+#define LTFS_ACTION_NOT_STARTED   6035  /* The action could not be started */
+#define LTFS_TAPELIB_NOT_PERMITTED 6036  /* Only root and the user who mounted the tape library may do this */
+#define LTFS_VOLUME_NOT_SERVED    6037  /* The volume of the cartridge is not served at the moment */
+#define LTFS_TAPELIB_OP_REFUSED   6038  /* The tree of the tape library does not take this operation */
+#define LTFS_TAPELIB_NAME_MISMATCH 6039  /* The two names do not name the same cartridge or drive */
+#define LTFS_TAPELIB_BAD_REQUEST  6040  /* The request is not understood */
+#define LTFS_TAPELIB_NO_OP        6041  /* The tree of the tape library has no such operation */
+#define LTFS_CHANGER_NO_ANSWER    6042  /* The medium changer did not tell what it holds */
+#define LTFS_TAPELIB_WRITE_ONLY   6043  /* The file takes requests and gives nothing to read */
+
 #define LTFS_ERR_MAX              19999
 
 /*

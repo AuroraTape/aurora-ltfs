@@ -48,14 +48,14 @@
 #include "libaltfschanger/tapelib_internal.h"
 
 int tl_copy_args(const struct fuse_args *from, struct fuse_args *to);
-int tl_drive_open(struct drive *d);
-int tl_drive_close(struct drive *d);
+int tl_drive_open(struct tapelib *tl, struct drive *d);
+int tl_drive_close(struct tapelib *tl, struct drive *d);
 bool tl_drive_action_has(const struct drive *d, const char *barcode);
-bool tl_action_possible(const char *serial, enum action action, const char *tape);
-int tl_action_start(const char *serial, enum action action, const char *tape);
+bool tl_action_possible(struct tapelib *tl, const char *serial, enum action action, const char *tape);
+int tl_action_start(struct tapelib *tl, const char *serial, enum action action, const char *tape);
 int tl_check_into_drive(const struct changer_tape *tape, const struct changer_drive *drive,
 							bool mount, int can_move);
-int tl_check_request(const char *serial, bool rollback, const char *text);
-int tl_format_request(const char *serial, bool unformat, const char *text);
+int tl_check_request(struct tapelib *tl, const char *serial, bool rollback, const char *text);
+int tl_format_request(struct tapelib *tl, const char *serial, bool unformat, const char *text);
 
 #endif /* __tapelib_action_h__ */

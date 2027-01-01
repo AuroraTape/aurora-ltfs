@@ -122,7 +122,7 @@ struct tapelib_opts {
 	struct tapelib_host host;
 };
 
-int tapelib_open(struct tapelib **tl, const struct tapelib_opts *opts);
+int tapelib_open(struct tapelib **handle, const struct tapelib_opts *opts);
 const char *tapelib_serial(const struct tapelib *tl);
 const char *tapelib_cache_dir(const struct tapelib *tl);
 
@@ -140,9 +140,53 @@ int tapelib_capacity(struct tapelib *tl, uint64_t *blocks, uint64_t *free_blocks
 void tapelib_stop(struct tapelib *tl);
 void tapelib_close(struct tapelib *tl);
 
+/*
+ * The actions. Each one checks what it is given against what the changer says now and
+ * starts the action on the drive; it does not wait for the end. tapelib_drive_wait()
+ * does, and gives the result. The tree of tapelib_fsops calls the same functions.
+ *
+ * They return 0 when the action started, or a negative code of ltfs_error.h that says why
+ * not: see "Tape library" and "Medium changer layer" there, for example
+ * -LTFS_BARCODE_NOT_FOUND, -LTFS_DRIVE_NOT_USED, -LTFS_DRIVE_ACTION_RUNNING,
+ * -LTFS_TAPE_NOT_IN_STORAGE or -LTFS_LIBRARY_STOPPING. No function of the tape library
+ * returns an errno: a front end turns the code into what it answers with.
+ */
+
+/** Ask the changer what it holds now. 0, -LTFS_CHANGER_NOT_READY or -LTFS_CHANGER_NO_ANSWER. */
+int tapelib_refresh(struct tapelib *tl);
+
+/** Take a drive of the changer into use: open and reserve it. */
+int tapelib_drive_use(struct tapelib *tl, const char *serial);
+/** Give a drive up. Refused while it has a volume. */
+int tapelib_drive_exclude(struct tapelib *tl, const char *serial);
+
+/** Take a cartridge back into use. Done at the return: there is no action to wait for. */
+int tapelib_tape_use(struct tapelib *tl, const char *barcode);
+/** Take a cartridge out of use. Done at the return. Refused while it is in a drive. */
+int tapelib_tape_exclude(struct tapelib *tl, const char *barcode);
+
+/** Move a cartridge from storage into a drive and load it. */
+int tapelib_tape_move(struct tapelib *tl, const char *barcode, const char *serial);
+/** Move the cartridge in a drive back to storage. Its volume is unmounted first. */
+int tapelib_tape_return(struct tapelib *tl, const char *barcode, const char *serial);
+/** Put the cartridge next, from storage, in the place of the one in the drive. */
+int tapelib_tape_exchange(struct tapelib *tl, const char *serial, const char *barcode, const char *next);
+
+/** Mount the volume of a cartridge with a drive. The cartridge is moved there if needed. */
+int tapelib_volume_mount(struct tapelib *tl, const char *barcode, const char *serial);
+/** Unmount the volume of the cartridge in a drive. The cartridge stays in the drive. */
+int tapelib_volume_unmount(struct tapelib *tl, const char *barcode, const char *serial);
+
+/**
+ * Wait until no action runs on a drive.
+ * @param result out: 0, or the LTFS error code of the action that ended last. May be NULL.
+ * @return 0, or -LTFS_DRIVE_NOT_USED for a drive that no action was ever started on
+ */
+int tapelib_drive_wait(struct tapelib *tl, const char *serial, int *result);
+
 /**
  * The tree of the library as file system operations: tapes/, drives/, a read gives JSON,
- * a rename is an action. ctx is not used: one library is open in a process.
+ * a rename is an action. ctx is the handle of the library.
  */
 extern const struct ltfs_fsops tapelib_fsops;
 
