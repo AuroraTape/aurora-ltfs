@@ -56,7 +56,7 @@ void tl_json_str(struct text *t, const char *key, const char *value);
 void tl_json_int(struct text *t, const char *key, long long value);
 void tl_json_null(struct text *t, const char *key);
 void tl_json_time(struct text *t, const char *key, const struct ltfs_timespec *ts);
-int tl_make_text(const struct where *w, struct text *t);
+int tl_make_text(struct tapelib *tl, const struct where *w, struct text *t);
 int tl_format_parse(const char *p, bool unformat, char *tape, size_t tape_size, struct format_opts *o);
 int tl_check_parse(const char *p, bool rollback, char *tape, size_t tape_size, struct check_opts *o);
 

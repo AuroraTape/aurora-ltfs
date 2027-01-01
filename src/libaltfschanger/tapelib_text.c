@@ -226,32 +226,32 @@ static void json_overall(struct text *t, struct overall o)
 }
 
 /* "available_actions": the operations that a rename would be taken for now */
-static void text_drive_available(struct text *t, const struct changer_drive *d, const struct drive *rec,
+static void text_drive_available(struct tapelib *tl, struct text *t, const struct changer_drive *d, const struct drive *rec,
 							   const struct changer_inventory *inv)
 {
 	const char *names[7];
 	bool volume = d->full && d->barcode[0];
 
-	names[0] = tl_action_possible(d->serial, ACTION_USE, NULL) ? "use" : NULL;
-	names[1] = tl_action_possible(d->serial, ACTION_EXCLUDE, NULL) ? "exclude" : NULL;
+	names[0] = tl_action_possible(tl, d->serial, ACTION_USE, NULL) ? "use" : NULL;
+	names[1] = tl_action_possible(tl, d->serial, ACTION_EXCLUDE, NULL) ? "exclude" : NULL;
 	/* It can take a cartridge */
 	names[2] = rec->used && ! d->full && tl_library_can_move(inv) == 0 &&
-		tl_action_possible(d->serial, ACTION_MOVE, NULL) ? "load" : NULL;
+		tl_action_possible(tl, d->serial, ACTION_MOVE, NULL) ? "load" : NULL;
 	/* The cartridge in it can be formatted; the text of the cartridge says whether it may */
-	names[3] = volume && tl_action_possible(d->serial, ACTION_FORMAT, d->barcode) ? "format" : NULL;
-	names[4] = volume && tl_action_possible(d->serial, ACTION_CHECK, d->barcode) ? "check" : NULL;
-	names[5] = volume && tl_action_possible(d->serial, ACTION_ROLLBACK, d->barcode) ? "rollback" : NULL;
-	names[6] = volume && tl_action_possible(d->serial, ACTION_UNFORMAT, d->barcode) ? "unformat" : NULL;
+	names[3] = volume && tl_action_possible(tl, d->serial, ACTION_FORMAT, d->barcode) ? "format" : NULL;
+	names[4] = volume && tl_action_possible(tl, d->serial, ACTION_CHECK, d->barcode) ? "check" : NULL;
+	names[5] = volume && tl_action_possible(tl, d->serial, ACTION_ROLLBACK, d->barcode) ? "rollback" : NULL;
+	names[6] = volume && tl_action_possible(tl, d->serial, ACTION_UNFORMAT, d->barcode) ? "unformat" : NULL;
 	json_names(t, "available_actions", names, 7);
 }
 
-static void text_tape_available(struct text *t, const struct changer_tape *tape,
+static void text_tape_available(struct tapelib *tl, struct text *t, const struct changer_tape *tape,
 							  const struct changer_inventory *inv, const struct ltfs_condition *cond)
 {
 	const char *names[11] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 	bool read_error = cond->media_observed.tv_sec && cond->read_errors;
 	int can_move = tl_library_can_move(inv);
-	bool excluded = tl_tape_is_excluded(tape), by_drive = false, busy;
+	bool excluded = tl_tape_is_excluded(tl, tape), by_drive = false, busy;
 	const struct changer_drive *d;
 	struct drive *rec;
 	size_t i;
@@ -259,67 +259,67 @@ static void text_tape_available(struct text *t, const struct changer_tape *tape,
 	/* A barcode that two cartridges carry names neither of them */
 	for (i = 0; i < inv->n_drives && tape->barcode[0] && tape->state != CHANGER_TAPE_DUPLICATE; i++) {
 		d = &inv->drives[i];
-		if (! d->serial[0] || ! tl_drive_is_used(d->serial))
+		if (! d->serial[0] || ! tl_drive_is_used(tl, d->serial))
 			continue;
 		/* What is excluded goes into no drive; out of one it still does */
 		if (! excluded && tl_check_into_drive(tape, d, false, can_move) == 0 &&
-			tl_action_possible(d->serial, ACTION_MOVE, tape->barcode))
+			tl_action_possible(tl, d->serial, ACTION_MOVE, tape->barcode))
 			names[0] = "move";
 		if (! excluded && tl_check_into_drive(tape, d, true, can_move) == 0 &&
-			tl_action_possible(d->serial, ACTION_MOUNT, tape->barcode))
+			tl_action_possible(tl, d->serial, ACTION_MOUNT, tape->barcode))
 			names[1] = "mount";
 		/* Into the place of the cartridge that a drive holds */
 		if (! excluded && can_move == 0 && d->full && d->barcode[0] &&
 			tape->where == CHANGER_ELEMENT_STORAGE && tape->state == CHANGER_TAPE_AVAILABLE &&
-			tl_action_possible(d->serial, ACTION_EXCHANGE, d->barcode))
+			tl_action_possible(tl, d->serial, ACTION_EXCHANGE, d->barcode))
 			names[7] = "exchange";
 		if (tape->where == CHANGER_ELEMENT_DATA_TRANSFER && tape->address == d->address) {
-			if (tl_action_possible(d->serial, ACTION_UNMOUNT, tape->barcode))
+			if (tl_action_possible(tl, d->serial, ACTION_UNMOUNT, tape->barcode))
 				names[2] = "unmount";
-			if (can_move == 0 && tl_action_possible(d->serial, ACTION_RETURN, tape->barcode))
+			if (can_move == 0 && tl_action_possible(tl, d->serial, ACTION_RETURN, tape->barcode))
 				names[3] = "return";
 			/* Not a cartridge with a read error: it is copied away, not used again */
-			if (! read_error && tl_action_possible(d->serial, ACTION_FORMAT, tape->barcode))
+			if (! read_error && tl_action_possible(tl, d->serial, ACTION_FORMAT, tape->barcode))
 				names[6] = "format";
-			if (! read_error && tl_action_possible(d->serial, ACTION_CHECK, tape->barcode))
+			if (! read_error && tl_action_possible(tl, d->serial, ACTION_CHECK, tape->barcode))
 				names[8] = "check";
-			if (! read_error && tl_action_possible(d->serial, ACTION_ROLLBACK, tape->barcode))
+			if (! read_error && tl_action_possible(tl, d->serial, ACTION_ROLLBACK, tape->barcode))
 				names[9] = "rollback";
-			if (! read_error && tl_action_possible(d->serial, ACTION_UNFORMAT, tape->barcode))
+			if (! read_error && tl_action_possible(tl, d->serial, ACTION_UNFORMAT, tape->barcode))
 				names[10] = "unformat";
 		}
 	}
 	/* Taken back into use: what a request left out, and what the barcode alone did */
 	if (tape->barcode[0] && ! tl_is_cleaning(tape) &&
-		(tl_tape_is_out(tape->barcode) || (tl_tape_is_unsupported(tape->barcode, &by_drive) && ! by_drive)))
+		(tl_tape_is_out(tl, tape->barcode) || (tl_tape_is_unsupported(tl, tape->barcode, &by_drive) && ! by_drive)))
 		names[4] = "use";
 	/* Left out by a request: from a slot, and not under an operation */
-	pthread_mutex_lock(&tl_lib.lock);
-	busy = tl_lib.stop;
-	for (rec = tl_lib.drives; rec && ! busy; rec = rec->next)
+	pthread_mutex_lock(&tl->lock);
+	busy = tl->stop;
+	for (rec = tl->drives; rec && ! busy; rec = rec->next)
 		busy = tl_drive_action_has(rec, tape->barcode);
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 	if (! excluded && ! busy && tape->where != CHANGER_ELEMENT_DATA_TRANSFER &&
 		tape->state != CHANGER_TAPE_DUPLICATE)
 		names[5] = "exclude";
 	json_names(t, "available_actions", names, 11);
 }
 
-static void text_library(struct text *t, const struct changer_inventory *inv)
+static void text_library(struct tapelib *tl, struct text *t, const struct changer_inventory *inv)
 {
 	const char *names[1];
 	unsigned actions, volumes;
 	bool stop;
 
-	pthread_mutex_lock(&tl_lib.lock);
-	actions = tl_lib.actions;
-	volumes = tl_lib.children;
-	stop = tl_lib.stop;
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_lock(&tl->lock);
+	actions = tl->actions;
+	volumes = tl->children;
+	stop = tl->stop;
+	pthread_mutex_unlock(&tl->lock);
 
 	tl_json_open(t, NULL);
 	tl_json_int(t, "schema", TEXT_SCHEMA);
-	json_overall(t, tl_library_overall(inv));
+	json_overall(t, tl_library_overall(tl, inv));
 	tl_json_str(t, "serial", inv->info.serial_number);
 
 	tl_json_open(t, "altfs");
@@ -354,12 +354,12 @@ static void text_library(struct text *t, const struct changer_inventory *inv)
 	tl_text_add(t, "\n");
 }
 
-static void text_drive(struct text *t, const struct changer_drive *d, const struct changer_inventory *inv)
+static void text_drive(struct tapelib *tl, struct text *t, const struct changer_drive *d, const struct changer_inventory *inv)
 {
 	char devname[PATH_MAX], alert[17];
 	struct drive rec;
 
-	tl_drive_snapshot(d->serial, &rec, devname, sizeof(devname));
+	tl_drive_snapshot(tl, d->serial, &rec, devname, sizeof(devname));
 	tl_json_open(t, NULL);
 	tl_json_int(t, "schema", TEXT_SCHEMA);
 	json_overall(t, tl_drive_overall(d, &rec, inv));
@@ -385,7 +385,7 @@ static void text_drive(struct text *t, const struct changer_drive *d, const stru
 	else
 		tl_json_null(t, "volume_pid");
 	text_checked(t, &rec);
-	text_drive_available(t, d, &rec, inv);
+	text_drive_available(tl, t, d, &rec, inv);
 	tl_json_close(t);
 
 	tl_json_open(t, "changer");
@@ -449,7 +449,7 @@ static const char *eod_name(int eod)
 /*
  * "check": how the last check or rollback of the cartridge ended, in the drive that ran
  * it; null when none ran in this life of the mount. What the operation found is as
- * libaltfs reports it. The drive is a copy, or tl_lib.lock is held.
+ * libaltfs reports it. The drive is a copy, or tl->lock is held.
  */
 static void text_checked(struct text *t, const struct drive *d)
 {
@@ -508,14 +508,14 @@ static void text_checked(struct text *t, const struct drive *d)
 	tl_json_close(t);
 }
 
-static void text_tape_action(struct text *t, const char *barcode)
+static void text_tape_action(struct tapelib *tl, struct text *t, const char *barcode)
 {
 	static const struct ltfs_timespec never;
 	struct drive *d, *last = NULL, *checked = NULL;
 	const char *action = "", *action_drive = "";
 
-	pthread_mutex_lock(&tl_lib.lock);
-	for (d = tl_lib.drives; d && barcode[0]; d = d->next) {
+	pthread_mutex_lock(&tl->lock);
+	for (d = tl->drives; d && barcode[0]; d = d->next) {
 		if (tl_drive_action_has(d, barcode)) {
 			action = tl_action_name(d->action);
 			action_drive = d->serial;
@@ -541,18 +541,18 @@ static void text_tape_action(struct text *t, const char *barcode)
 		tl_json_null(t, "last_result");
 	tl_json_time(t, "last_finished", last ? &last->last_finished : &never);
 	text_checked(t, checked);
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 }
 
 /* What is worked out from more than one layer */
-static void text_tape_judgments(struct text *t, const struct changer_tape *tape,
+static void text_tape_judgments(struct tapelib *tl, struct text *t, const struct changer_tape *tape,
 								const struct ltfs_condition *cond, bool unsupported)
 {
 	const char *reasons[4], *format;
 	unsigned cart_type = 0, density = 0;
 
 	/* The kind of the cartridge: what a drive said, and the barcode until one did */
-	if (tl_tape_kind(tape->barcode, &cart_type, &density)) {
+	if (tl_tape_kind(tl, tape->barcode, &cart_type, &density)) {
 		format = tl_format_of_medium(cart_type, density);
 		tl_json_str(t, "format_id", format);
 		tl_json_str(t, "format_id_source", format ? "drive" : NULL);
@@ -578,7 +578,7 @@ static void text_tape_judgments(struct text *t, const struct changer_tape *tape,
 	/* No drive that this mount uses can handle a cartridge of this kind */
 	reasons[2] = unsupported ? "unsupported" : NULL;
 	/* A request took it out of use */
-	reasons[3] = tape->barcode[0] && tl_tape_is_out(tape->barcode) ? "user" : NULL;
+	reasons[3] = tape->barcode[0] && tl_tape_is_out(tl, tape->barcode) ? "user" : NULL;
 	json_names(t, "excluded_reasons", reasons, 4);
 }
 
@@ -586,7 +586,7 @@ static void text_tape_judgments(struct text *t, const struct changer_tape *tape,
  * @param name  the name of the cartridge in the tree: its barcode, or unlabeled<n>, which
  *              is the rank by element address at this moment and changes with the inventory
  */
-static void text_tape(struct text *t, const char *name, const struct changer_tape *tape,
+static void text_tape(struct tapelib *tl, struct text *t, const char *name, const struct changer_tape *tape,
 					  const struct changer_inventory *inv)
 {
 	char mountpoint[PATH_MAX] = "", record[2048];
@@ -595,14 +595,14 @@ static void text_tape(struct text *t, const char *name, const struct changer_tap
 	enum volume volume;
 
 	volume = tape->where == CHANGER_ELEMENT_DATA_TRANSFER
-		? tl_volume_mode_of(tape->barcode, NULL, 0, &read_only) : VOL_NONE;
-	tl_tape_condition(tape->barcode, volume, &cond);
+		? tl_volume_mode_of(tl, tape->barcode, NULL, 0, &read_only) : VOL_NONE;
+	tl_tape_condition(tl, tape->barcode, volume, &cond);
 	/* A cleaning cartridge is of no kind that a drive handles as a volume */
-	unsupported = tape->barcode[0] && ! tl_is_cleaning(tape) && tl_tape_is_unsupported(tape->barcode, NULL);
+	unsupported = tape->barcode[0] && ! tl_is_cleaning(tape) && tl_tape_is_unsupported(tl, tape->barcode, NULL);
 
 	tl_json_open(t, NULL);
 	tl_json_int(t, "schema", TEXT_SCHEMA);
-	json_overall(t, tl_tape_overall(tape, &cond, unsupported || (tape->barcode[0] && tl_tape_is_out(tape->barcode))));
+	json_overall(t, tl_tape_overall(tape, &cond, unsupported || (tape->barcode[0] && tl_tape_is_out(tl, tape->barcode))));
 	tl_json_str(t, "name", name);
 	json_bool(t, "name_is_stable", tape->barcode[0] != '\0');
 	tl_json_str(t, "barcode", tape->barcode);
@@ -611,13 +611,13 @@ static void text_tape(struct text *t, const char *name, const struct changer_tap
 	/* Where the files are, while the volume is mounted */
 	tl_json_str(t, "volume", tl_volume_name(volume));
 	if (volume == VOL_MOUNTED)
-		snprintf(mountpoint, sizeof(mountpoint), "%s/%s", tl_lib.mountpoint ? tl_lib.mountpoint : "", tape->barcode);
+		snprintf(mountpoint, sizeof(mountpoint), "%s/%s", tl->mountpoint ? tl->mountpoint : "", tape->barcode);
 	tl_json_str(t, "mountpoint", mountpoint);
 	/* Read-only on request, or because a read of the cartridge failed once */
 	tl_json_str(t, "mount_mode", volume == VOL_NONE ? NULL : read_only ? "ro" : "rw");
-	text_tape_action(t, tape->barcode);
-	text_tape_judgments(t, tape, &cond, unsupported);
-	text_tape_available(t, tape, inv, &cond);
+	text_tape_action(tl, t, tape->barcode);
+	text_tape_judgments(tl, t, tape, &cond, unsupported);
+	text_tape_available(tl, t, tape, inv, &cond);
 	tl_json_close(t);
 
 	tl_json_open(t, "changer");
@@ -645,9 +645,9 @@ static void text_tape(struct text *t, const char *name, const struct changer_tap
 
 /*
  * Make the text of a file from one snapshot of the tables.
- * @return 0, -ENOENT when the object is gone, or another negative errno
+ * @return 0, -LTFS_NO_DENTRY when the object is gone, or another negative LTFS error code
  */
-static int make_text_once(const struct where *w, struct text *t)
+static int make_text_once(struct tapelib *tl, const struct where *w, struct text *t)
 {
 	struct changer_inventory inv;
 	struct drive *d;
@@ -656,29 +656,29 @@ static int make_text_once(const struct where *w, struct text *t)
 	bool found = false;
 	long n;
 
-	if (changer_inventory(tl_lib.ch, &inv) < 0)
-		return -EIO;
+	if (changer_inventory(tl->ch, &inv) < 0)
+		return -LTFS_CHANGER_NO_ANSWER;
 	first_unlabeled = inv.n_tapes - inv.n_unlabeled;
-	tl_drives_records_read();
+	tl_drives_records_read(tl);
 
 	switch (w->node) {
 		case NODE_LIBRARY_STATUS:
-			text_library(t, &inv);
+			text_library(tl, t, &inv);
 			found = true;
 			break;
 		case NODE_TAPES_LIST:
 			for (i = 0; i < first_unlabeled; i++)
-				if (! tl_tape_is_excluded(&inv.tapes[i]))
-					text_tape(t, inv.tapes[i].barcode, &inv.tapes[i], &inv);
+				if (! tl_tape_is_excluded(tl, &inv.tapes[i]))
+					text_tape(tl, t, inv.tapes[i].barcode, &inv.tapes[i], &inv);
 			found = true;
 			break;
 		case NODE_EXCLUDED_TAPES_LIST:
 			for (i = 0; i < first_unlabeled; i++)
-				if (tl_tape_is_excluded(&inv.tapes[i]))
-					text_tape(t, inv.tapes[i].barcode, &inv.tapes[i], &inv);
+				if (tl_tape_is_excluded(tl, &inv.tapes[i]))
+					text_tape(tl, t, inv.tapes[i].barcode, &inv.tapes[i], &inv);
 			for (i = 0; i < inv.n_unlabeled; i++) {
 				snprintf(name, sizeof(name), UNLABELED "%zu", i);
-				text_tape(t, name, &inv.tapes[first_unlabeled + i], &inv);
+				text_tape(tl, t, name, &inv.tapes[first_unlabeled + i], &inv);
 			}
 			found = true;
 			break;
@@ -687,24 +687,24 @@ static int make_text_once(const struct where *w, struct text *t)
 			/* A drive the changer cannot name (no DVCID) is in no list */
 			for (i = 0; i < inv.n_drives; i++)
 				if (inv.drives[i].serial[0] &&
-					tl_drive_is_used(inv.drives[i].serial) == (w->node == NODE_DRIVES_LIST))
-					text_drive(t, &inv.drives[i], &inv);
+					tl_drive_is_used(tl, inv.drives[i].serial) == (w->node == NODE_DRIVES_LIST))
+					text_drive(tl, t, &inv.drives[i], &inv);
 			found = true;
 			break;
 		case NODE_DRIVE_POINTS:
 			/* Empty until a list has run on the drive */
-			pthread_mutex_lock(&tl_lib.lock);
-			d = tl_drive_record(w->drive, false);
+			pthread_mutex_lock(&tl->lock);
+			d = tl_drive_record(tl, w->drive, false);
 			if (d && d->points)
 				tl_text_add(t, "%s", d->points);
 			found = d != NULL;
-			pthread_mutex_unlock(&tl_lib.lock);
+			pthread_mutex_unlock(&tl->lock);
 			break;
 		case NODE_DRIVE_STATUS:
 		case NODE_EXCLUDED_DRIVE:
 			for (i = 0; i < inv.n_drives && ! found; i++) {
 				if (inv.drives[i].serial[0] && ! strcmp(inv.drives[i].serial, w->drive)) {
-					text_drive(t, &inv.drives[i], &inv);
+					text_drive(tl, t, &inv.drives[i], &inv);
 					found = true;
 				}
 			}
@@ -712,12 +712,12 @@ static int make_text_once(const struct where *w, struct text *t)
 		case NODE_EXCLUDED_TAPE:
 			n = tl_unlabeled_number(w->tape);
 			if (n >= 0 && (size_t) n < inv.n_unlabeled) {
-				text_tape(t, w->tape, &inv.tapes[first_unlabeled + n], &inv);
+				text_tape(tl, t, w->tape, &inv.tapes[first_unlabeled + n], &inv);
 				found = true;
 			}
 			for (i = 0; n < 0 && i < first_unlabeled; i++) {
-				if (! strcmp(inv.tapes[i].barcode, w->tape) && tl_tape_is_excluded(&inv.tapes[i])) {
-					text_tape(t, w->tape, &inv.tapes[i], &inv);
+				if (! strcmp(inv.tapes[i].barcode, w->tape) && tl_tape_is_excluded(tl, &inv.tapes[i])) {
+					text_tape(tl, t, w->tape, &inv.tapes[i], &inv);
 					found = true;
 				}
 			}
@@ -729,8 +729,8 @@ static int make_text_once(const struct where *w, struct text *t)
 			 * barcode are two lines. */
 			for (i = 0; i < first_unlabeled; i++) {
 				if (! strcmp(inv.tapes[i].barcode, w->tape) &&
-					(w->node != NODE_TAPE || ! tl_tape_is_excluded(&inv.tapes[i]))) {
-					text_tape(t, w->tape, &inv.tapes[i], &inv);
+					(w->node != NODE_TAPE || ! tl_tape_is_excluded(tl, &inv.tapes[i]))) {
+					text_tape(tl, t, w->tape, &inv.tapes[i], &inv);
 					found = true;
 				}
 			}
@@ -742,8 +742,8 @@ static int make_text_once(const struct where *w, struct text *t)
 	changer_inventory_free(&inv);
 
 	if (! found)
-		return -ENOENT;
-	return t->failed ? -ENOMEM : 0;
+		return -LTFS_NO_DENTRY;
+	return t->failed ? -LTFS_NO_MEMORY : 0;
 }
 
 /*
@@ -752,21 +752,21 @@ static int make_text_once(const struct where *w, struct text *t)
  * ended in between, the text would say that the operation is over and show the cartridge
  * where it was before. Such a text is made again.
  */
-int tl_make_text(const struct where *w, struct text *t)
+int tl_make_text(struct tapelib *tl, const struct where *w, struct text *t)
 {
 	unsigned before, after, tries = 0;
 	int ret;
 
 	do {
-		pthread_mutex_lock(&tl_lib.lock);
-		before = tl_lib.action_changes;
-		pthread_mutex_unlock(&tl_lib.lock);
+		pthread_mutex_lock(&tl->lock);
+		before = tl->action_changes;
+		pthread_mutex_unlock(&tl->lock);
 		t->len = 0;
 		t->failed = false;
-		ret = make_text_once(w, t);
-		pthread_mutex_lock(&tl_lib.lock);
-		after = tl_lib.action_changes;
-		pthread_mutex_unlock(&tl_lib.lock);
+		ret = make_text_once(tl, w, t);
+		pthread_mutex_lock(&tl->lock);
+		after = tl->action_changes;
+		pthread_mutex_unlock(&tl->lock);
 	} while (before != after && ++tries < 8);
 	return ret;
 }
@@ -829,7 +829,7 @@ static const char *request_string(const char *p, char *out, size_t size)
  * A request is one JSON object with members that are strings, numbers or true and false:
  *     {"tape":"<BARCODE>","volume_name":"...","force":true}
  * A member that is not known is an error: nothing is formatted on a guess.
- * @return 0 or -EINVAL
+ * @return 0 or -LTFS_TAPELIB_BAD_REQUEST
  */
 int tl_format_parse(const char *p, bool unformat, char *tape, size_t tape_size, struct format_opts *o)
 {
@@ -841,15 +841,15 @@ int tl_format_parse(const char *p, bool unformat, char *tape, size_t tape_size, 
 	tape[0] = '\0';
 	p = request_space(p);
 	if (*p++ != '{')
-		return -EINVAL;
+		return -LTFS_TAPELIB_BAD_REQUEST;
 	p = request_space(p);
 	while (*p != '}') {
 		p = request_string(p, key, sizeof(key));
 		if (! p)
-			return -EINVAL;
+			return -LTFS_TAPELIB_BAD_REQUEST;
 		p = request_space(p);
 		if (*p++ != ':')
-			return -EINVAL;
+			return -LTFS_TAPELIB_BAD_REQUEST;
 		p = request_space(p);
 
 		if (! strcmp(key, "tape")) {
@@ -859,10 +859,10 @@ int tl_format_parse(const char *p, bool unformat, char *tape, size_t tape_size, 
 			target = ! strcmp(key, "long_wipe") ? &o->long_wipe
 				: ! strcmp(key, "destructive") ? &o->destructive : NULL;
 			if (! target)
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 			flag = ! strncmp(p, "true", 4);
 			if (! flag && strncmp(p, "false", 5))
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 			*target = flag;
 			p += flag ? 4 : 5;
 		} else if (! strcmp(key, "volume_name")) {
@@ -872,13 +872,13 @@ int tl_format_parse(const char *p, bool unformat, char *tape, size_t tape_size, 
 		} else if (! strcmp(key, "density")) {
 			p = request_string(p, word, sizeof(word));
 			if (p && (o->density = density_of_name(word)) < 0)
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 		} else if (! strcmp(key, "blocksize")) {
 			if (*p < '0' || *p > '9')
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 			o->blocksize = strtoul(p, &end, 10);
 			if (! o->blocksize)
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 			p = end;
 		} else {
 			target = ! strcmp(key, "force") ? &o->force
@@ -886,24 +886,24 @@ int tl_format_parse(const char *p, bool unformat, char *tape, size_t tape_size, 
 				: ! strcmp(key, "keep_capacity") ? &o->keep_capacity
 				: ! strcmp(key, "destructive") ? &o->destructive : NULL;
 			if (! target)
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 			flag = ! strncmp(p, "true", 4);
 			if (! flag && strncmp(p, "false", 5))
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 			*target = flag;
 			p += flag ? 4 : 5;
 		}
 		if (! p)
-			return -EINVAL;
+			return -LTFS_TAPELIB_BAD_REQUEST;
 
 		p = request_space(p);
 		if (*p == ',')
 			p = request_space(p + 1);
 		else if (*p != '}')
-			return -EINVAL;
+			return -LTFS_TAPELIB_BAD_REQUEST;
 	}
 	p = request_space(p + 1);
-	return *p || ! tape[0] ? -EINVAL : 0;
+	return *p || ! tape[0] ? -LTFS_TAPELIB_BAD_REQUEST : 0;
 }
 
 /*
@@ -911,7 +911,7 @@ int tl_format_parse(const char *p, bool unformat, char *tape, size_t tape_size, 
  *     {"tape":"<BARCODE>"[,"deep_recovery":true][,"full_recovery":true]}
  *     {"tape":"<BARCODE>","generation":<n>[,"erase_history":true][,"dry_run":true]}
  * A rollback has to say the generation.
- * @return 0 or -EINVAL
+ * @return 0 or -LTFS_TAPELIB_BAD_REQUEST
  */
 int tl_check_parse(const char *p, bool rollback, char *tape, size_t tape_size, struct check_opts *o)
 {
@@ -923,29 +923,29 @@ int tl_check_parse(const char *p, bool rollback, char *tape, size_t tape_size, s
 	tape[0] = '\0';
 	p = request_space(p);
 	if (*p++ != '{')
-		return -EINVAL;
+		return -LTFS_TAPELIB_BAD_REQUEST;
 	p = request_space(p);
 	while (*p != '}') {
 		p = request_string(p, key, sizeof(key));
 		if (! p)
-			return -EINVAL;
+			return -LTFS_TAPELIB_BAD_REQUEST;
 		p = request_space(p);
 		if (*p++ != ':')
-			return -EINVAL;
+			return -LTFS_TAPELIB_BAD_REQUEST;
 		p = request_space(p);
 
 		if (! strcmp(key, "tape")) {
 			p = request_string(p, tape, tape_size);
 			if (! p)
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 		} else if (rollback && ! strcmp(key, "generation")) {
 			unsigned long generation;
 
 			if (*p < '0' || *p > '9')
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 			generation = strtoul(p, &end, 10);
 			if (! generation || generation > UINT_MAX)
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 			o->generation = (unsigned int) generation;
 			p = end;
 		} else {
@@ -957,10 +957,10 @@ int tl_check_parse(const char *p, bool rollback, char *tape, size_t tape_size, s
 				target = ! strcmp(key, "deep_recovery") ? &o->deep_recovery
 					: ! strcmp(key, "full_recovery") ? &o->full_recovery : NULL;
 			if (! target)
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 			flag = ! strncmp(p, "true", 4);
 			if (! flag && strncmp(p, "false", 5))
-				return -EINVAL;
+				return -LTFS_TAPELIB_BAD_REQUEST;
 			*target = flag;
 			p += flag ? 4 : 5;
 		}
@@ -969,13 +969,13 @@ int tl_check_parse(const char *p, bool rollback, char *tape, size_t tape_size, s
 		if (*p == ',')
 			p = request_space(p + 1);
 		else if (*p != '}')
-			return -EINVAL;
+			return -LTFS_TAPELIB_BAD_REQUEST;
 	}
 	p = request_space(p + 1);
 	if (*p || ! tape[0])
-		return -EINVAL;
+		return -LTFS_TAPELIB_BAD_REQUEST;
 	/* A list goes nowhere: it takes no generation and none of the ways to go there */
 	if (o->list)
-		return o->generation || o->erase_history || o->dry_run ? -EINVAL : 0;
-	return rollback && ! o->generation ? -EINVAL : 0;
+		return o->generation || o->erase_history || o->dry_run ? -LTFS_TAPELIB_BAD_REQUEST : 0;
+	return rollback && ! o->generation ? -LTFS_TAPELIB_BAD_REQUEST : 0;
 }

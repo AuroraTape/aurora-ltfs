@@ -88,18 +88,12 @@
 #include "libaltfschanger/tapelib_cond.h"
 #include "libaltfschanger/tapelib_action.h"
 
-struct tapelib tl_lib = {
-	.lock = PTHREAD_MUTEX_INITIALIZER,
-	.action_cond = PTHREAD_COND_INITIALIZER,
-	.child_cond = PTHREAD_COND_INITIALIZER,
-};
-
 /* The record of a drive. Call with the lock held. */
-struct drive *tl_drive_record(const char *serial, bool create)
+struct drive *tl_drive_record(struct tapelib *tl, const char *serial, bool create)
 {
 	struct drive *d;
 
-	for (d = tl_lib.drives; d; d = d->next)
+	for (d = tl->drives; d; d = d->next)
 		if (! strcmp(d->serial, serial))
 			return d;
 	if (! create || strlen(serial) >= sizeof(d->serial))
@@ -108,26 +102,27 @@ struct drive *tl_drive_record(const char *serial, bool create)
 	if (! d)
 		return NULL;
 	strcpy(d->serial, serial);
-	d->next = tl_lib.drives;
-	tl_lib.drives = d;
+	d->tl = tl;
+	d->next = tl->drives;
+	tl->drives = d;
 	return d;
 }
 
 /* A copy of the record to make text from. false when the drive was never touched. */
-bool tl_drive_snapshot(const char *serial, struct drive *out, char *devname, size_t size)
+bool tl_drive_snapshot(struct tapelib *tl, const char *serial, struct drive *out, char *devname, size_t size)
 {
 	struct drive *d;
 
 	memset(out, 0, sizeof(*out));
 	devname[0] = '\0';
-	pthread_mutex_lock(&tl_lib.lock);
-	d = tl_drive_record(serial, false);
+	pthread_mutex_lock(&tl->lock);
+	d = tl_drive_record(tl, serial, false);
 	if (d) {
 		*out = *d;
 		if (d->used && d->devname)
 			snprintf(devname, size, "%s", d->devname);
 	}
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 	out->next = NULL;
 	out->devname = NULL;
 	out->vol = NULL;
@@ -136,28 +131,28 @@ bool tl_drive_snapshot(const char *serial, struct drive *out, char *devname, siz
 }
 
 /* Does this mount use the drive? */
-bool tl_drive_is_used(const char *serial)
+bool tl_drive_is_used(struct tapelib *tl, const char *serial)
 {
 	struct drive *d;
 	bool used;
 
-	pthread_mutex_lock(&tl_lib.lock);
-	d = tl_drive_record(serial, false);
+	pthread_mutex_lock(&tl->lock);
+	d = tl_drive_record(tl, serial, false);
 	used = d && d->used;
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 	return used;
 }
 
 /* The volume of a cartridge, VOL_NONE when it has none. serial and read_only may be NULL. */
-enum volume tl_volume_mode_of(const char *barcode, char *serial, size_t size, bool *read_only)
+enum volume tl_volume_mode_of(struct tapelib *tl, const char *barcode, char *serial, size_t size, bool *read_only)
 {
 	enum volume volume = VOL_NONE;
 	struct drive *d;
 
 	if (serial)
 		serial[0] = '\0';
-	pthread_mutex_lock(&tl_lib.lock);
-	for (d = tl_lib.drives; d && barcode[0]; d = d->next) {
+	pthread_mutex_lock(&tl->lock);
+	for (d = tl->drives; d && barcode[0]; d = d->next) {
 		if (d->volume != VOL_NONE && ! strcmp(d->vol_tape, barcode)) {
 			volume = d->volume;
 			if (read_only)
@@ -167,13 +162,13 @@ enum volume tl_volume_mode_of(const char *barcode, char *serial, size_t size, bo
 			break;
 		}
 	}
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 	return volume;
 }
 
-enum volume tl_volume_of(const char *barcode, char *serial, size_t size)
+enum volume tl_volume_of(struct tapelib *tl, const char *barcode, char *serial, size_t size)
 {
-	return tl_volume_mode_of(barcode, serial, size, NULL);
+	return tl_volume_mode_of(tl, barcode, serial, size, NULL);
 }
 
 /* How long the sums of statfs are good for while no operation ends: they cost a look at
@@ -192,7 +187,6 @@ enum volume tl_volume_of(const char *barcode, char *serial, size_t size)
  */
 int tapelib_capacity(struct tapelib *tl, uint64_t *blocks, uint64_t *free_blocks, uint64_t *writable_blocks)
 {
-	static pthread_mutex_t sum_lock = PTHREAD_MUTEX_INITIALIZER;
 	static uint64_t total, left, writable;
 	static time_t summed;
 	static unsigned summed_at;
@@ -204,20 +198,20 @@ int tapelib_capacity(struct tapelib *tl, uint64_t *blocks, uint64_t *free_blocks
 	size_t i;
 	(void) tl;
 
-	pthread_mutex_lock(&sum_lock);
-	pthread_mutex_lock(&tl_lib.lock);
-	changes = tl_lib.action_changes;
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_lock(&tl->sum_lock);
+	pthread_mutex_lock(&tl->lock);
+	changes = tl->action_changes;
+	pthread_mutex_unlock(&tl->lock);
 	/* The records change where an operation ends */
-	if ((changes != summed_at || time(NULL) - summed >= STATFS_AGE) && changer_inventory(tl_lib.ch, &inv) == 0) {
+	if ((changes != summed_at || time(NULL) - summed >= STATFS_AGE) && changer_inventory(tl->ch, &inv) == 0) {
 		total = left = writable = 0;
 		for (i = 0; i < inv.n_tapes - inv.n_unlabeled; i++) {
 			tape = &inv.tapes[i];
-			if (tl_tape_is_excluded(tape) || tape->state == CHANGER_TAPE_DUPLICATE)
+			if (tl_tape_is_excluded(tl, tape) || tape->state == CHANGER_TAPE_DUPLICATE)
 				continue;
 			volume = tape->where == CHANGER_ELEMENT_DATA_TRANSFER
-				? tl_volume_mode_of(tape->barcode, NULL, 0, NULL) : VOL_NONE;
-			tl_tape_condition(tape->barcode, volume, &cond);
+				? tl_volume_mode_of(tl, tape->barcode, NULL, 0, NULL) : VOL_NONE;
+			tl_tape_condition(tl, tape->barcode, volume, &cond);
 			if (! cond.media_observed.tv_sec || ! cond.capacity_known)
 				continue;
 			total += cond.total_dp;
@@ -232,7 +226,7 @@ int tapelib_capacity(struct tapelib *tl, uint64_t *blocks, uint64_t *free_blocks
 	*blocks = total;
 	*free_blocks = left;
 	*writable_blocks = writable;
-	pthread_mutex_unlock(&sum_lock);
+	pthread_mutex_unlock(&tl->sum_lock);
 	return 0;
 }
 
@@ -243,11 +237,11 @@ int tapelib_capacity(struct tapelib *tl, uint64_t *blocks, uint64_t *free_blocks
  * changer. The device keeps what was done at its panel as a unit attention for the next
  * command, so the first operation after a change finds out and reads the tables again.
  */
-int tl_library_refresh(void)
+int tl_library_refresh(struct tapelib *tl)
 {
-	int ret = changer_refresh_inventory(tl_lib.ch);
+	int ret = changer_refresh_inventory(tl->ch);
 
-	tl_records_sweep();
+	tl_records_sweep(tl);
 	return ret;
 }
 
@@ -257,25 +251,25 @@ void tapelib_stop(struct tapelib *tl)
 	(void) tl;
 
 	/* No new operation from here, and those that run are waited for */
-	pthread_mutex_lock(&tl_lib.lock);
-	tl_lib.stop = true;
-	while (tl_lib.actions)
-		pthread_cond_wait(&tl_lib.action_cond, &tl_lib.lock);
+	pthread_mutex_lock(&tl->lock);
+	tl->stop = true;
+	while (tl->actions)
+		pthread_cond_wait(&tl->action_cond, &tl->lock);
 	/*
 	 * The file system of the library is gone from the tree by now, and those of the
 	 * volumes went with it. Each child writes its index and ends; the signal is for one
 	 * that is kept by an open file.
 	 */
-	for (d = tl_lib.drives; d; d = d->next)
+	for (d = tl->drives; d; d = d->next)
 		if (d->child)
 			kill(d->child, SIGTERM);
-	while (tl_lib.children)
-		pthread_cond_wait(&tl_lib.child_cond, &tl_lib.lock);
-	for (d = tl_lib.drives; d; d = d->next) {
+	while (tl->children)
+		pthread_cond_wait(&tl->child_cond, &tl->lock);
+	for (d = tl->drives; d; d = d->next) {
 		d->volume = VOL_NONE;
 		d->vol_tape[0] = '\0';
 	}
-	pthread_mutex_unlock(&tl_lib.lock);
+	pthread_mutex_unlock(&tl->lock);
 
 	/*
 	 * The cartridges go back to storage: a drive that keeps one is not cleaned by the
@@ -283,20 +277,20 @@ void tapelib_stop(struct tapelib *tl)
 	 * list is read without the lock. A cartridge without a barcode is left alone, and a
 	 * return that fails leaves the cartridge in its drive.
 	 */
-	for (d = tl_lib.drives; d; d = d->next) {
+	for (d = tl->drives; d; d = d->next) {
 		struct changer_drive drive;
 		int ret;
 
-		if (! d->used || ! d->vol || changer_find_drive(tl_lib.ch, d->serial, &drive) < 0 ||
+		if (! d->used || ! d->vol || changer_find_drive(tl->ch, d->serial, &drive) < 0 ||
 			! drive.full || ! drive.barcode[0])
 			continue;
 		/* A changer that does not answer is not waited for at the end: the cartridge
 		 * stays loaded in its drive */
-		ret = tl_library_can_move_now() == 0 ? 0 : -LTFS_DEVICE_UNREADY;
+		ret = tl_library_can_move_now(tl) == 0 ? 0 : -LTFS_DEVICE_UNREADY;
 		if (ret == 0)
 			ret = ltfs_release_medium(d->vol);
 		if (ret == 0)
-			ret = changer_return(tl_lib.ch, d->serial);
+			ret = changer_return(tl->ch, d->serial);
 		if (ret < 0)
 			ltfsmsg(ACL0033W, drive.barcode, d->serial, ret);
 		else
@@ -306,19 +300,19 @@ void tapelib_stop(struct tapelib *tl)
 
 /* A drive that this mount uses from the start. One that cannot be opened stays out, and
  * the mount goes on without it. */
-static void open_drive(struct drive *d)
+static void open_drive(struct tapelib *tl, struct drive *d)
 {
 	int ret;
 
 	if (d->used)
 		return;
-	ret = tl_drive_open(d);
+	ret = tl_drive_open(tl, d);
 	d->last_action = ACTION_USE;
 	d->last_result = -ret;
 	get_current_timespec(&d->last_finished);
 	if (ret == 0) {
 		d->used = true;
-		tl_drive_observe(d, 0);
+		tl_drive_observe(tl, d, 0);
 	}
 }
 
@@ -327,19 +321,19 @@ static void open_drive(struct drive *d)
  * life of the mount, and those of -o drives=<serial>[:<serial>...] that no request took
  * out of use.
  */
-static int open_drives(const char *list)
+static int open_drives(struct tapelib *tl, const char *list)
 {
 	char *copy, *save = NULL, *tok;
 	struct changer_drive drive;
 	struct drive *d;
 
-	for (d = tl_lib.drives; d; d = d->next) {
+	for (d = tl->drives; d; d = d->next) {
 		if (! d->decided || ! d->wanted)
 			continue;
-		if (changer_find_drive(tl_lib.ch, d->serial, &drive) < 0)
+		if (changer_find_drive(tl->ch, d->serial, &drive) < 0)
 			ltfsmsg(ACL0028W, d->serial);
 		else
-			open_drive(d);
+			open_drive(tl, d);
 	}
 
 	if (! list || ! list[0])
@@ -350,11 +344,11 @@ static int open_drives(const char *list)
 		return -LTFS_NO_MEMORY;
 	}
 	for (tok = strtok_r(copy, ":", &save); tok; tok = strtok_r(NULL, ":", &save)) {
-		if (changer_find_drive(tl_lib.ch, tok, &drive) < 0) {
+		if (changer_find_drive(tl->ch, tok, &drive) < 0) {
 			ltfsmsg(ACL0028W, tok);
 			continue;
 		}
-		d = tl_drive_record(tok, true);
+		d = tl_drive_record(tl, tok, true);
 		if (! d) {
 			free(copy);
 			ltfsmsg(ALC0002E, "drives");
@@ -363,7 +357,7 @@ static int open_drives(const char *list)
 		if (d->decided && ! d->wanted)
 			ltfsmsg(ACL0042I, tok);
 		else
-			open_drive(d);
+			open_drive(tl, d);
 	}
 	free(copy);
 	return 0;
@@ -393,7 +387,7 @@ static int make_dirs(const char *path, mode_t mode)
 	return mkdir(buf, mode) < 0 && errno != EEXIST ? -1 : 0;
 }
 
-static int state_dir_make(const char *serial, const char *data_dir, bool index_cache)
+static int state_dir_make(struct tapelib *tl, const char *serial, const char *data_dir, bool index_cache)
 {
 	const char *base = data_dir && data_dir[0] ? data_dir : TAPELIB_DEFAULT_DATA_DIR;
 	char name[64];
@@ -403,14 +397,14 @@ static int state_dir_make(const char *serial, const char *data_dir, bool index_c
 	for (i = 0; name[i]; i++)
 		if (name[i] == '/' || name[i] == ' ')
 			name[i] = '_';
-	if (asprintf(&tl_lib.state_dir, "%s/%s/state", base, name) < 0) {
-		tl_lib.state_dir = NULL;
+	if (asprintf(&tl->state_dir, "%s/%s/state", base, name) < 0) {
+		tl->state_dir = NULL;
 		ltfsmsg(ALC0002E, "tapelib_data_dir");
 		return -LTFS_NO_MEMORY;
 	}
 	errno = 0;
-	if (make_dirs(tl_lib.state_dir, S_IRWXU | S_IRGRP | S_IXGRP) != 0 || access(tl_lib.state_dir, W_OK | X_OK) < 0) {
-		ltfsmsg(ACL0041E, tl_lib.state_dir, errno);
+	if (make_dirs(tl->state_dir, S_IRWXU | S_IRGRP | S_IXGRP) != 0 || access(tl->state_dir, W_OK | X_OK) < 0) {
+		ltfsmsg(ACL0041E, tl->state_dir, errno);
 		return -LTFS_BAD_ARG;
 	}
 
@@ -421,125 +415,132 @@ static int state_dir_make(const char *serial, const char *data_dir, bool index_c
 	 */
 	if (! index_cache)
 		return 0;
-	if (asprintf(&tl_lib.cache_dir, "%s/%s/cache", base, name) < 0) {
-		tl_lib.cache_dir = NULL;
+	if (asprintf(&tl->cache_dir, "%s/%s/cache", base, name) < 0) {
+		tl->cache_dir = NULL;
 		return 0;
 	}
 	errno = 0;
-	if (make_dirs(tl_lib.cache_dir, S_IRWXU | S_IRGRP | S_IXGRP) != 0 || access(tl_lib.cache_dir, W_OK | X_OK) < 0) {
-		ltfsmsg(ACL0063W, tl_lib.cache_dir, errno);
-		free(tl_lib.cache_dir);
-		tl_lib.cache_dir = NULL;
+	if (make_dirs(tl->cache_dir, S_IRWXU | S_IRGRP | S_IXGRP) != 0 || access(tl->cache_dir, W_OK | X_OK) < 0) {
+		ltfsmsg(ACL0063W, tl->cache_dir, errno);
+		free(tl->cache_dir);
+		tl->cache_dir = NULL;
 		return 0;
 	}
-	ltfsmsg(ACL0062I, tl_lib.cache_dir);
+	ltfsmsg(ACL0062I, tl->cache_dir);
 	return 0;
 }
 
-static void close_drives(void)
+static void close_drives(struct tapelib *tl)
 {
 	struct drive *d;
 
-	while ((d = tl_lib.drives)) {
-		tl_lib.drives = d->next;
-		tl_drive_close(d);
-		if (d->mount && tl_lib.host.forget)
-			tl_lib.host.forget(d->mount, tl_lib.host.priv);
+	while ((d = tl->drives)) {
+		tl->drives = d->next;
+		tl_drive_close(tl, d);
+		if (d->mount && tl->host.forget)
+			tl->host.forget(d->mount, tl->host.priv);
 		free(d->devname);
 		free(d->points);
 		free(d);
 	}
-	while (tl_lib.tapes_out) {
-		struct tape_out *o = tl_lib.tapes_out;
+	while (tl->tapes_out) {
+		struct tape_out *o = tl->tapes_out;
 
-		tl_lib.tapes_out = o->next;
+		tl->tapes_out = o->next;
 		free(o);
 	}
 }
 
 /**
  * Open a tape library: its medium changer and the drives it uses from the start.
- * One library can be open in a process.
- * @param tl on success, the library
+ * @param handle on success, the library. tapelib_close() frees it.
  * @param opts what to open and how, see struct tapelib_opts. The backend of the changer and
  *             the one of the drives take their options out of opts->args.
  * @return 0 on success or a negative value on error, which was reported
  */
-int tapelib_open(struct tapelib **tl, const struct tapelib_opts *opts)
+int tapelib_open(struct tapelib **handle, const struct tapelib_opts *opts)
 {
+	struct tapelib *tl;
 	struct changer_inventory inv;
 	struct changer_opts copts;
 	int ret;
 
-	if (tl_lib.started)
-		return -LTFS_BAD_ARG;
+	*handle = NULL;
+	tl = calloc(1, sizeof(*tl));
+	if (! tl) {
+		ltfsmsg(ALC0002E, "tapelib");
+		return -LTFS_NO_MEMORY;
+	}
+	pthread_mutex_init(&tl->lock, NULL);
+	pthread_mutex_init(&tl->request_lock, NULL);
+	pthread_mutex_init(&tl->sum_lock, NULL);
+	pthread_mutex_init(&tl->sweep_lock, NULL);
+	pthread_mutex_init(&tl->save_lock, NULL);
+	pthread_cond_init(&tl->action_cond, NULL);
+	pthread_cond_init(&tl->child_cond, NULL);
 
-	ret = changer_load_messages(&tl_lib.layer_messages);
+	ret = changer_load_messages(&tl->layer_messages);
 	if (ret < 0) {
 		ltfsmsg(ACL0021E, opts->devname, ret);
 		return ret;
 	}
 	memset(&copts, 0, sizeof(copts));
-	ret = changer_open(&tl_lib.ch, opts->devname, opts->changer_ops, &copts);
+	ret = changer_open(&tl->ch, opts->devname, opts->changer_ops, &copts);
 	if (ret < 0) {
 		ltfsmsg(ACL0021E, opts->devname, ret);
 		goto out_messages;
 	}
-	tl_lib.started = true;
-	tl_lib.owner = getuid();
-	tl_lib.tape_ops = opts->tape_ops;
-	tl_lib.host = opts->host;
-	tl_lib.read_only = opts->read_only;
+	tl->owner = getuid();
+	tl->tape_ops = opts->tape_ops;
+	tl->host = opts->host;
+	tl->read_only = opts->read_only;
 
 	/* The backend takes its own options out of the arguments */
-	ret = opts->changer_ops->parse_opts(changer_backend_handle(tl_lib.ch), opts->args);
+	ret = opts->changer_ops->parse_opts(changer_backend_handle(tl->ch), opts->args);
 	if (ret < 0) {
 		ltfsmsg(ACL0023E, ret);
 		goto out_close;
 	}
-	ret = changer_inventory(tl_lib.ch, &inv);
+	ret = changer_inventory(tl->ch, &inv);
 	if (ret < 0) {
 		ltfsmsg(ACL0021E, opts->devname, ret);
 		goto out_close;
 	}
 	ltfsmsg(ACL0022I, inv.info.vendor, inv.info.model, inv.info.serial_number, inv.n_drives, inv.n_tapes);
-	snprintf(tl_lib.serial, sizeof(tl_lib.serial), "%s", inv.info.serial_number);
-	ret = state_dir_make(inv.info.serial_number, opts->data_dir, opts->index_cache);
+	snprintf(tl->serial, sizeof(tl->serial), "%s", inv.info.serial_number);
+	ret = state_dir_make(tl, inv.info.serial_number, opts->data_dir, opts->index_cache);
 	changer_inventory_free(&inv);
 	if (ret < 0)
 		goto out_close;
 
 	ret = -LTFS_NO_MEMORY;
-	if (opts->mountpoint && ! (tl_lib.mountpoint = strdup(opts->mountpoint))) {
+	if (opts->mountpoint && ! (tl->mountpoint = strdup(opts->mountpoint))) {
 		ltfsmsg(ALC0002E, "mountpoint");
 		goto out_close;
 	}
-	if (tl_copy_args(opts->args, &tl_lib.tape_args) < 0) {
+	if (tl_copy_args(opts->args, &tl->tape_args) < 0) {
 		ltfsmsg(ALC0002E, "arguments");
 		goto out_close;
 	}
 	/* Each drive reads the options of the tape backend from the copy when it is opened.
 	 * Here they only leave the arguments, for the front end knows none of them. */
-	ret = ltfs_parse_library_backend_opts(opts->args, tl_lib.tape_ops);
+	ret = ltfs_parse_library_backend_opts(opts->args, tl->tape_ops);
 	if (ret < 0) {
 		ltfsmsg(ACL0067E);
 		goto out_close;
 	}
 
-	tl_decisions_load();
-	ret = open_drives(opts->drives);
+	tl_decisions_load(tl);
+	ret = open_drives(tl, opts->drives);
 	if (ret < 0)
 		goto out_close;
-	tl_records_sweep();
-	*tl = &tl_lib;
+	tl_records_sweep(tl);
+	*handle = tl;
 	return 0;
 
 out_close:
-	tapelib_close(&tl_lib);
-	return ret;
 out_messages:
-	changer_unload_messages(tl_lib.layer_messages);
-	tl_lib.layer_messages = NULL;
+	tapelib_close(tl);
 	return ret;
 }
 
@@ -561,20 +562,33 @@ const char *tapelib_cache_dir(const struct tapelib *tl)
  */
 void tapelib_close(struct tapelib *tl)
 {
-	if (! tl || ! tl->started)
+	size_t i;
+
+	if (! tl)
 		return;
-	close_drives();
-	fuse_opt_free_args(&tl_lib.tape_args);
-	free(tl_lib.mountpoint);
-	tl_lib.mountpoint = NULL;
-	free(tl_lib.state_dir);
-	tl_lib.state_dir = NULL;
-	free(tl_lib.cache_dir);
-	tl_lib.cache_dir = NULL;
-	changer_close(tl_lib.ch);
-	tl_lib.ch = NULL;
-	changer_unload_messages(tl_lib.layer_messages);
-	tl_lib.layer_messages = NULL;
-	tl_lib.stop = false;
-	tl_lib.started = false;
+	close_drives(tl);
+	for (i = 0; i < TAPE_BUCKETS; i++) {
+		while (tl->tapes[i]) {
+			struct tape_rec *r = tl->tapes[i];
+
+			tl->tapes[i] = r->next;
+			free(r);
+		}
+	}
+	fuse_opt_free_args(&tl->tape_args);
+	free(tl->mountpoint);
+	free(tl->state_dir);
+	free(tl->cache_dir);
+	if (tl->ch)
+		changer_close(tl->ch);
+	if (tl->layer_messages)
+		changer_unload_messages(tl->layer_messages);
+	pthread_cond_destroy(&tl->child_cond);
+	pthread_cond_destroy(&tl->action_cond);
+	pthread_mutex_destroy(&tl->save_lock);
+	pthread_mutex_destroy(&tl->sweep_lock);
+	pthread_mutex_destroy(&tl->sum_lock);
+	pthread_mutex_destroy(&tl->request_lock);
+	pthread_mutex_destroy(&tl->lock);
+	free(tl);
 }
