@@ -64,15 +64,15 @@ int tl_tape_use(struct tapelib *tl, const char *barcode);
 void tl_drive_observe(struct tapelib *tl, struct drive *d, int result);
 int tl_library_can_move(const struct changer_inventory *inv);
 int tl_library_can_move_now(struct tapelib *tl);
-struct overall tl_library_overall(struct tapelib *tl, const struct changer_inventory *inv);
-struct overall tl_drive_overall(const struct changer_drive *d, const struct drive *rec,
+enum tapelib_library_status tl_library_overall(struct tapelib *tl, const struct changer_inventory *inv);
+enum tapelib_drive_status tl_drive_overall(const struct changer_drive *d, const struct drive *rec,
 									const struct changer_inventory *inv);
 bool tl_is_cleaning(const struct changer_tape *tape);
-struct overall tl_tape_overall(const struct changer_tape *tape, const struct ltfs_condition *c,
+enum tapelib_tape_status tl_tape_overall(const struct changer_tape *tape, const struct ltfs_condition *c,
 								   bool unsupported);
 const char *tl_format_of_medium(unsigned cart_type, unsigned density);
 const char *tl_format_of_barcode(const char *barcode);
-void tl_tape_condition(struct tapelib *tl, const char *barcode, enum volume volume, struct ltfs_condition *cond);
+void tl_tape_condition(struct tapelib *tl, const char *barcode, enum tapelib_volume volume, struct ltfs_condition *cond);
 void tl_records_sweep(struct tapelib *tl);
 void tl_decisions_save(struct tapelib *tl);
 void tl_decisions_load(struct tapelib *tl);

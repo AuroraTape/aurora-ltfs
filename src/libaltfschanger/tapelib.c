@@ -143,17 +143,17 @@ bool tl_drive_is_used(struct tapelib *tl, const char *serial)
 	return used;
 }
 
-/* The volume of a cartridge, VOL_NONE when it has none. serial and read_only may be NULL. */
-enum volume tl_volume_mode_of(struct tapelib *tl, const char *barcode, char *serial, size_t size, bool *read_only)
+/* The volume of a cartridge, TAPELIB_VOL_NONE when it has none. serial and read_only may be NULL. */
+enum tapelib_volume tl_volume_mode_of(struct tapelib *tl, const char *barcode, char *serial, size_t size, bool *read_only)
 {
-	enum volume volume = VOL_NONE;
+	enum tapelib_volume volume = TAPELIB_VOL_NONE;
 	struct drive *d;
 
 	if (serial)
 		serial[0] = '\0';
 	pthread_mutex_lock(&tl->lock);
 	for (d = tl->drives; d && barcode[0]; d = d->next) {
-		if (d->volume != VOL_NONE && ! strcmp(d->vol_tape, barcode)) {
+		if (d->volume != TAPELIB_VOL_NONE && ! strcmp(d->vol_tape, barcode)) {
 			volume = d->volume;
 			if (read_only)
 				*read_only = d->vol_read_only;
@@ -166,7 +166,7 @@ enum volume tl_volume_mode_of(struct tapelib *tl, const char *barcode, char *ser
 	return volume;
 }
 
-enum volume tl_volume_of(struct tapelib *tl, const char *barcode, char *serial, size_t size)
+enum tapelib_volume tl_volume_of(struct tapelib *tl, const char *barcode, char *serial, size_t size)
 {
 	return tl_volume_mode_of(tl, barcode, serial, size, NULL);
 }
@@ -194,7 +194,7 @@ int tapelib_capacity(struct tapelib *tl, uint64_t *blocks, uint64_t *free_blocks
 	unsigned changes;
 	struct ltfs_condition cond;
 	const struct changer_tape *tape;
-	enum volume volume;
+	enum tapelib_volume volume;
 	size_t i;
 	(void) tl;
 
@@ -210,13 +210,13 @@ int tapelib_capacity(struct tapelib *tl, uint64_t *blocks, uint64_t *free_blocks
 			if (tl_tape_is_excluded(tl, tape) || tape->state == CHANGER_TAPE_DUPLICATE)
 				continue;
 			volume = tape->where == CHANGER_ELEMENT_DATA_TRANSFER
-				? tl_volume_mode_of(tl, tape->barcode, NULL, 0, NULL) : VOL_NONE;
+				? tl_volume_mode_of(tl, tape->barcode, NULL, 0, NULL) : TAPELIB_VOL_NONE;
 			tl_tape_condition(tl, tape->barcode, volume, &cond);
 			if (! cond.media_observed.tv_sec || ! cond.capacity_known)
 				continue;
 			total += cond.total_dp;
 			left += cond.remaining_dp;
-			if (! strcmp(tl_tape_overall(tape, &cond, false).status, "WRITABLE"))
+			if (tl_tape_overall(tape, &cond, false) == TAPELIB_TAPE_WRITABLE)
 				writable += cond.remaining_dp;
 		}
 		changer_inventory_free(&inv);
@@ -266,7 +266,7 @@ void tapelib_stop(struct tapelib *tl)
 	while (tl->children)
 		pthread_cond_wait(&tl->child_cond, &tl->lock);
 	for (d = tl->drives; d; d = d->next) {
-		d->volume = VOL_NONE;
+		d->volume = TAPELIB_VOL_NONE;
 		d->vol_tape[0] = '\0';
 	}
 	pthread_mutex_unlock(&tl->lock);
@@ -307,7 +307,7 @@ static void open_drive(struct tapelib *tl, struct drive *d)
 	if (d->used)
 		return;
 	ret = tl_drive_open(tl, d);
-	d->last_action = ACTION_USE;
+	d->last_action = TAPELIB_ACTION_USE;
 	d->last_result = -ret;
 	get_current_timespec(&d->last_finished);
 	if (ret == 0) {

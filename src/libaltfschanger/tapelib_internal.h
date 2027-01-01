@@ -173,43 +173,17 @@ struct check_opts {
 	bool list;                /* rollback: list the indexes to go back to, and change nothing */
 };
 
-/* The operations on a drive */
-enum action {
-	ACTION_NONE,
-	ACTION_USE,        /* open and reserve the drive */
-	ACTION_EXCLUDE,    /* release and close it */
-	ACTION_MOVE,       /* move a cartridge into the drive and load it */
-	ACTION_RETURN,     /* unload the cartridge and move it back to storage */
-	ACTION_MOUNT,      /* mount the volume of the cartridge, after moving it into the drive */
-	ACTION_UNMOUNT,    /* unmount the volume; the cartridge stays in the drive */
-	ACTION_FORMAT,     /* format the cartridge in the drive; it stays there, not mounted */
-	ACTION_UNFORMAT,   /* take the volume off the cartridge in the drive; it stays there */
-	ACTION_CHECK,      /* check the volume of the cartridge in the drive, and repair it */
-	ACTION_ROLLBACK,   /* take the volume of the cartridge in the drive back to an earlier index */
-	ACTION_LIST,       /* list the indexes that the volume of the cartridge in the drive can go back to */
-	ACTION_EXCHANGE,   /* the cartridge in the drive goes back and another one takes its place */
-	ACTION_SERVE,      /* not started by a request: the child that served a volume ended on its own */
-};
-
-/* The volume of the cartridge in a drive */
-enum volume {
-	VOL_NONE,
-	VOL_MOUNTING,   /* <BARCODE> is in the root, and ENXIO is all there is inside */
-	VOL_MOUNTED,    /* the child serves it */
-	VOL_UNMOUNTING,
-};
-
 /* A drive this mount uses, or was asked to use */
 struct drive {
 	struct drive *next;
 	struct tapelib *tl;       /* the library of the drive: a thread is given the drive only */
 	char serial[TAPE_SERIAL_LEN_MAX + 1];
 	bool used;                /* open and reserved by this mount */
-	enum action action;             /* the operation that runs on the drive */
+	enum tapelib_action action;             /* the operation that runs on the drive */
 	char action_tape[CHANGER_VOLTAG_MAX + 1];  /* the cartridge of action, "" when it has none */
 	char action_other[CHANGER_VOLTAG_MAX + 1]; /* the second cartridge of an exchange: the one that
 	                                         * comes, and the one that went once it is done */
-	enum action last_action;        /* the operation that ended last */
+	enum tapelib_action last_action;        /* the operation that ended last */
 	char last_tape[CHANGER_VOLTAG_MAX + 1]; /* the cartridge of last_action */
 	char last_other[CHANGER_VOLTAG_MAX + 1]; /* the second cartridge of last_action */
 	int last_result;          /* 0, or the LTFS error code of last_action */
@@ -217,7 +191,7 @@ struct drive {
 	char *devname;            /* what the tape backend opened */
 	struct ltfs_volume *vol;  /* holds the open device */
 
-	enum volume volume;       /* the volume of the cartridge in the drive */
+	enum tapelib_volume volume;       /* the volume of the cartridge in the drive */
 	bool vol_read_only;       /* it is mounted read-only */
 	char vol_tape[CHANGER_VOLTAG_MAX + 1];  /* its barcode, "" without a volume */
 	pid_t child;              /* the process that serves the volume, 0 when there is none */
@@ -229,7 +203,7 @@ struct drive {
 
 	/* How the last check or rollback in this drive ended */
 	struct {
-		enum action action;         /* ACTION_NONE: there was none */
+		enum tapelib_action action;         /* TAPELIB_ACTION_NONE: there was none */
 		char tape[CHANGER_VOLTAG_MAX + 1];
 		int code;             /* 0, or the libaltfs error */
 		struct ltfs_check_opts opts;
@@ -298,25 +272,6 @@ struct text {
  */
 #define TEXT_SCHEMA 1
 
-/*
- * The overall status: one value worked out from what the layers say, the first condition
- * that holds in a fixed order. It is never kept: every text works it out again.
- */
-struct overall {
-	const char *status;
-	const char *severity;
-};
-
-#define SEV_OK       "OK"
-
-#define SEV_INFO     "INFO"
-
-#define SEV_WARNING  "WARNING"
-
-#define SEV_DEGRADED "DEGRADED"
-
-#define SEV_ERROR    "ERROR"
-
 /* A library that is open: the handle that tapelib_open() gives */
 struct tapelib {
 	struct changer *ch;
@@ -351,8 +306,8 @@ struct tapelib {
 struct drive *tl_drive_record(struct tapelib *tl, const char *serial, bool create);
 bool tl_drive_snapshot(struct tapelib *tl, const char *serial, struct drive *out, char *devname, size_t size);
 bool tl_drive_is_used(struct tapelib *tl, const char *serial);
-enum volume tl_volume_mode_of(struct tapelib *tl, const char *barcode, char *serial, size_t size, bool *read_only);
-enum volume tl_volume_of(struct tapelib *tl, const char *barcode, char *serial, size_t size);
+enum tapelib_volume tl_volume_mode_of(struct tapelib *tl, const char *barcode, char *serial, size_t size, bool *read_only);
+enum tapelib_volume tl_volume_of(struct tapelib *tl, const char *barcode, char *serial, size_t size);
 int tl_library_refresh(struct tapelib *tl);
 
 /* tapelib_fsops.c */
