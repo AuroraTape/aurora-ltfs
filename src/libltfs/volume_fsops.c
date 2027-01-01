@@ -59,7 +59,7 @@
 #include "ltfs.h"
 #include "ltfs_internal.h"
 #include "volume_fsops.h"
-#include "volume_fsops_raw.h"
+#include "volume_access.h"
 #include "fs.h"
 #include "iosched.h"
 #include "tape.h"
@@ -102,7 +102,7 @@ int volume_fsops_open(const char *path, bool open_write, bool use_iosched, struc
 	if (use_iosched)
 		ret = iosched_open(path_norm, open_write, d, vol);
 	else
-		ret = ltfs_fsraw_open(path_norm, open_write, d, vol);
+		ret = volume_access_open(path_norm, open_write, d, vol);
 
 	if (!ret) {
 		if ( open_write && (**d).isslink ) {
@@ -177,7 +177,7 @@ int volume_fsops_open_combo(const char *path, bool open_write, bool use_iosched,
 	if (use_iosched)
 		ret = iosched_open(path_norm, open_write, d, vol);
 	else
-		ret = ltfs_fsraw_open(path_norm, open_write, d, vol);
+		ret = volume_access_open(path_norm, open_write, d, vol);
 
 	if (*d && ret == 0)
 		*is_readonly = (*d)->readonly;
@@ -215,7 +215,7 @@ int volume_fsops_close(struct dentry *d, bool dirty, bool open_write, bool use_i
 	if (use_iosched && ! d->isdir)
 		ret = iosched_close(d, dirty, vol);
 	else
-		ret = ltfs_fsraw_close(d);
+		ret = volume_access_close(d);
 
 	if ( !ret && ret_u)
 		ret = ret_u;
@@ -1823,7 +1823,7 @@ int volume_fsops_write(struct dentry *d, const char *buf, size_t count, off_t of
 		return -LTFS_WORM_ENABLED;
 	}
 
-	/* We don't check for device read-only here because the I/O scheduler and ltfs_fsraw_write()
+	/* We don't check for device read-only here because the I/O scheduler and volume_access_write()
 	 * both know to do that themselves.
 	 * We don't check for unit ready here because this call guarantees a write request later,
 	 * which will catch the unready condition. */

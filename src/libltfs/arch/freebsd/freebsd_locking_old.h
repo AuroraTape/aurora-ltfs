@@ -142,10 +142,10 @@ writetoread_mrsw(MultiReaderSingleWriter *mrsw)
 	 * to read lock with higher priority than incoming write
 	 * locks. pthread_rwlock doesn't provide this semantic,so we just
 	 * release the lock and reacquire a reader lock on it. This demotion is
-	 * only used by _ltfs_fsraw_write_data_unlocked() to release the write
+	 * only used by _volume_access_write_data_unlocked() to release the write
 	 * lock before returning. If there are pending writers on the volume
 	 * lock at this point, they could prevent
-	 * _ltfs_fsraw_write_data_unlocked)_ from returning immediately.
+	 * _volume_access_write_data_unlocked)_ from returning immediately.
 	 */
 	pthread_rwlock_unlock(mrsw);
 	pthread_rwlock_rdlock(mrsw);

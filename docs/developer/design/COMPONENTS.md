@@ -60,9 +60,9 @@ serves file operations.
   |  write requests queued per file in cache blocks of one tape block;       |
   |  a writer thread writes them in order; reads pass through                |
   +--------------------------------------------------------------------------+
-       |  ltfs_fsraw_read/write()
+       |  volume_access_read/write()
   +--------------------------------------------------------------------------+
-  |  libaltfs: raw format layer               src/libltfs/volume_fsops_raw.c   |
+  |  libaltfs: volume access layer              src/libltfs/volume_access.c  |
   |  extents <-> tape blocks: seek to the block of an extent, read it;       |
   |  append a block, record the extent in the dentry, mark the index dirty   |
   +--------------------------------------------------------------------------+
@@ -167,7 +167,7 @@ to 1 MiB that may arrive out of order. The interface is
 `REQUEST_DP` when full and ready for the data partition, and `REQUEST_IP`
 once written to the data partition when the file also goes to the index
 partition. A background writer thread (`_unified_writer_thread()`) takes
-the queues in that order and calls `ltfs_fsraw_write()` for each block,
+the queues in that order and calls `volume_access_write()` for each block,
 so the tape sees full blocks in file order whatever order FUSE delivered.
 Files whose name and size match the volume's data placement policy
 (`index_criteria.c`, the `-o rules` option and the policy stored in the
@@ -176,7 +176,7 @@ partition afterwards, so that small files can be read from the index
 partition without a long locate.
 
 Reads are not cached: `unified_read()` serves the bytes that are still in
-queued write requests from memory and asks `ltfs_fsraw_read()` for the
+queued write requests from memory and asks `volume_access_read()` for the
 rest, after releasing the dentry's scheduler lock so that a long tape read
 does not block other operations on the file.
 
@@ -184,15 +184,15 @@ does not block other operations on the file.
 for reference; `altfs.conf` registers it and `-o iosched_backend=fcfs`
 selects it, but every write then becomes a tape block of its own.
 
-### The raw format layer and the tape layer
+### The volume access layer and the tape layer
 
-`volume_fsops_raw.c` maps between a file's extents and tape blocks. For a
+`volume_access.c` maps between a file's extents and tape blocks. For a
 read, it walks the dentry's `extentlist`, fills holes with zeros, and for
 each extent computes the block that holds the next byte, seeks there if the
 drive is not already positioned on it (`tape_seek()`), and reads one block
 (`tape_read()`); `vol->last_block` is a one-block cache so that two reads
 inside the same block cost one tape read. For a write,
-`ltfs_fsraw_write()` positions at the append point of the partition
+`volume_access_write()` positions at the append point of the partition
 (`tape_seek_append_position()`), writes the block (`tape_write()`), and
 adds the resulting `struct extent_info` to the dentry under its
 `contents_lock`. The tape device lock is held across each seek-and-read
@@ -420,8 +420,8 @@ tree until each layer has been carved out.
 - **The I/O scheduler plugin** is the data path: it takes the reads and
   writes of the object layer, moves blocks through the tape layer, and
   records the resulting extents in the metadata layer. Today that is
-  `unified.c` with its `alt_extentlist`, and `ltfs_fsraw_add_extent()` in
-  `volume_fsops_raw.c`, which this layer absorbs.
+  `unified.c` with its `alt_extentlist`, and `volume_access_add_extent()` in
+  `volume_access.c`, which this layer absorbs.
 - **The metadata layer** is what the index describes, in memory: the
   attributes and extents of every dentry, the extended attributes, and the
   state of the index generation (dirty flags, counters, the journal of an
