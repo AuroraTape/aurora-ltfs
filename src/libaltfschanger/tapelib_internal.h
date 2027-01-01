@@ -51,6 +51,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <time.h>
 #include <unistd.h>
 #include <pthread.h>
@@ -296,6 +297,12 @@ struct tapelib {
 	pthread_cond_t action_cond;      /* an operation ended */
 	unsigned children;            /* processes that serve a volume, under lock */
 	pthread_cond_t child_cond;    /* one of them ended */
+	/*
+	 * A pipe that nothing is written to. This process keeps the writing end until it is
+	 * gone, however it goes; a child keeps the reading end only, and the end of the file
+	 * there tells it that no one is left to ask for its unmount. -1 without a pipe.
+	 */
+	int alive[2];
 
 	bool stop;
 	pthread_mutex_t lock;
