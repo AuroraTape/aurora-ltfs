@@ -188,12 +188,12 @@ root:table {
 		AEI1135E:string { "Salvage list is valid only for WORM cartridge" }
 		AEI1136E:string { "Cartridge is already formatted" }
 		AEI1137E:string { "Placement policy cannot be set to WORM cartridge" }
-		AEI1138E:string { "Specified block size is not correct" }
+		//unused AEI1138E:string { "Specified block size is not correct" }
 		AEI1139E:string { "Specified volume name is not correct" }
 		AEI1140E:string { "Specified placement policy is not correct" }
 		AEI1141E:string { "Need to specify a generation to be rollbacked" }
 		AEI1142E:string { "Specified generation is not correct" }
-		AEI1143E:string { "Rollback target generation is not specified" }
+		//unused AEI1143E:string { "Rollback target generation is not specified" }
 		AEI1144E:string { "Multiple target indexes were found on the cartridge" }
 		AEI1145E:string { "Salvage list is not required for this cartridge" }
 		AEI1146E:string { "This operation is not allowed for worm enabled entry" }

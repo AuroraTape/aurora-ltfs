@@ -745,7 +745,7 @@ static int volume_format(struct tapelib *tl, struct drive *d)
 		ret = index_criteria_set_allow_update(! is_worm, vol);
 	/* A WORM cartridge takes no rules, as with mkaltfs */
 	if (ret == 0 && o->rules[0])
-		ret = is_worm ? -LTFS_POLICY_IMMUTABLE : ltfs_override_policy(o->rules, true, vol);
+		ret = is_worm ? -LTFS_RULES_WORM : ltfs_override_policy(o->rules, true, vol);
 	/* The density is for the cartridges that take more than one; the drive is asked
 	 * whether it writes this one on this cartridge */
 	if (ret == 0)
@@ -1415,8 +1415,11 @@ int tapelib_volume_format(struct tapelib *tl, const char *barcode, const char *s
 
 	memset(&o, 0, sizeof(o));
 	if (opts) {
-		if ((opts->volume_name && strlen(opts->volume_name) >= sizeof(o.volume_name)) ||
-			(opts->rules && strlen(opts->rules) >= sizeof(o.rules)) || opts->density < 0)
+		if (opts->volume_name && strlen(opts->volume_name) >= sizeof(o.volume_name))
+			return -LTFS_BAD_VOLNAME;
+		if (opts->rules && strlen(opts->rules) >= sizeof(o.rules))
+			return -LTFS_BAD_RULES;
+		if (opts->density < 0)
 			return -LTFS_BAD_ARG;
 		if (opts->volume_name)
 			strcpy(o.volume_name, opts->volume_name);
@@ -1464,7 +1467,7 @@ int tapelib_volume_rollback(struct tapelib *tl, const char *barcode, const char 
 	struct check_opts o;
 
 	if (! opts || ! opts->generation)
-		return -LTFS_BAD_ARG;
+		return -LTFS_GEN_NEEDED;
 	memset(&o, 0, sizeof(o));
 	o.generation = opts->generation;
 	o.erase_history = opts->erase_history;
