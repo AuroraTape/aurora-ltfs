@@ -208,7 +208,7 @@ static int tape_return(struct tapelib *tl, struct drive *d)
 	int ret;
 
 	pthread_mutex_lock(&tl->lock);
-	mounted = d->volume != VOL_NONE;
+	mounted = d->volume != TAPELIB_VOL_NONE;
 	pthread_mutex_unlock(&tl->lock);
 	if (mounted) {
 		ret = tape_unmount(tl, d);
@@ -292,9 +292,9 @@ static void *child_main(void *arg)
 	d->child = 0;
 	d->child_status = status;
 	tl->children--;
-	cleanup = d->volume == VOL_MOUNTED && ! d->action && ! tl->stop;
+	cleanup = d->volume == TAPELIB_VOL_MOUNTED && ! d->action && ! tl->stop;
 	if (cleanup) {
-		d->action = ACTION_SERVE;
+		d->action = TAPELIB_ACTION_SERVE;
 		strcpy(d->action_tape, d->vol_tape);
 		tl->actions++;
 		tl->action_changes++;
@@ -310,7 +310,7 @@ static void *child_main(void *arg)
 		if (is_served(tl, d->action_tape))
 			release_served(tl, d->action_tape, true);
 		pthread_mutex_lock(&tl->lock);
-		d->volume = VOL_NONE;
+		d->volume = TAPELIB_VOL_NONE;
 		d->vol_tape[0] = '\0';
 		pthread_mutex_unlock(&tl->lock);
 		action_done(tl, d, ret);
@@ -339,11 +339,11 @@ bool tl_drive_action_has(const struct drive *d, const char *barcode)
 	return d->action && barcode[0] && (! strcmp(d->action_tape, barcode) || ! strcmp(d->action_other, barcode));
 }
 
-static void volume_set(struct tapelib *tl, struct drive *d, enum volume volume)
+static void volume_set(struct tapelib *tl, struct drive *d, enum tapelib_volume volume)
 {
 	pthread_mutex_lock(&tl->lock);
 	d->volume = volume;
-	if (volume == VOL_NONE)
+	if (volume == TAPELIB_VOL_NONE)
 		d->vol_tape[0] = '\0';
 	pthread_mutex_unlock(&tl->lock);
 }
@@ -490,10 +490,10 @@ static int tape_mount(struct tapelib *tl, struct drive *d)
 
 out:
 	if (ret < 0) {
-		volume_set(tl, d, VOL_NONE);
+		volume_set(tl, d, TAPELIB_VOL_NONE);
 		ltfsmsg(ACL0035W, d->action_tape, d->serial, ret);
 	} else {
-		volume_set(tl, d, VOL_MOUNTED);
+		volume_set(tl, d, TAPELIB_VOL_MOUNTED);
 		snprintf(record, sizeof(record), "%s/%s", tl->mountpoint ? tl->mountpoint : "", d->action_tape);
 		ltfsmsg(ACL0034I, d->action_tape, record, d->serial);
 	}
@@ -519,10 +519,10 @@ static int tape_unmount(struct tapelib *tl, struct drive *d)
 	}
 
 	if (ret < 0) {
-		volume_set(tl, d, VOL_MOUNTED);
+		volume_set(tl, d, TAPELIB_VOL_MOUNTED);
 		ltfsmsg(ACL0037W, d->action_tape, d->serial, ret);
 	} else {
-		volume_set(tl, d, VOL_NONE);
+		volume_set(tl, d, TAPELIB_VOL_NONE);
 		ltfsmsg(ACL0036I, d->action_tape, d->serial);
 	}
 	return ret;
@@ -541,7 +541,7 @@ static int tape_exchange(struct tapelib *tl, struct drive *d)
 	int ret;
 
 	pthread_mutex_lock(&tl->lock);
-	mounted = d->volume != VOL_NONE;
+	mounted = d->volume != TAPELIB_VOL_NONE;
 	strcpy(old, d->action_tape);
 	strcpy(next, d->action_other);
 	pthread_mutex_unlock(&tl->lock);
@@ -567,7 +567,7 @@ static int tape_exchange(struct tapelib *tl, struct drive *d)
 		return ret;
 
 	pthread_mutex_lock(&tl->lock);
-	d->volume = VOL_MOUNTING;
+	d->volume = TAPELIB_VOL_MOUNTING;
 	strcpy(d->vol_tape, next);
 	pthread_mutex_unlock(&tl->lock);
 	return tape_mount(tl, d);
@@ -791,7 +791,7 @@ out:
  */
 static int volume_check(struct tapelib *tl, struct drive *d)
 {
-	bool rollback = d->action == ACTION_ROLLBACK, list = d->action == ACTION_LIST;
+	bool rollback = d->action == TAPELIB_ACTION_ROLLBACK, list = d->action == TAPELIB_ACTION_LIST;
 	struct text points;
 	struct ltfs_index_info *point;
 	unsigned int n_points = 0;
@@ -924,8 +924,8 @@ out:
 static void action_done(struct tapelib *tl, struct drive *d, int ret)
 {
 	pthread_mutex_lock(&tl->lock);
-	if (ret == 0 && (d->action == ACTION_USE || d->action == ACTION_EXCLUDE)) {
-		d->used = d->action == ACTION_USE;
+	if (ret == 0 && (d->action == TAPELIB_ACTION_USE || d->action == TAPELIB_ACTION_EXCLUDE)) {
+		d->used = d->action == TAPELIB_ACTION_USE;
 		tl_tape_judge_all(tl);
 	}
 
@@ -936,7 +936,7 @@ static void action_done(struct tapelib *tl, struct drive *d, int ret)
 	d->last_action = d->action;
 	d->last_result = ret < 0 ? -ret : ret;
 	get_current_timespec(&d->last_finished);
-	d->action = ACTION_NONE;
+	d->action = TAPELIB_ACTION_NONE;
 	tl->actions--;
 	tl->action_changes++;
 	pthread_cond_broadcast(&tl->action_cond);
@@ -947,32 +947,32 @@ static void *action_main(void *arg)
 {
 	struct tapelib *tl = ((struct drive *) arg)->tl;
 	struct drive *d = arg;
-	enum action action = d->action;
+	enum tapelib_action action = d->action;
 	int ret;
 
 	switch (d->action) {
-		case ACTION_USE:     ret = tl_drive_open(tl, d); break;
-		case ACTION_EXCLUDE: ret = tl_drive_close(tl, d); break;
-		case ACTION_MOVE:    ret = tape_move(tl, d); break;
-		case ACTION_RETURN:  ret = tape_return(tl, d); break;
-		case ACTION_MOUNT:   ret = tape_mount(tl, d); break;
-		case ACTION_UNMOUNT: ret = tape_unmount(tl, d); break;
-		case ACTION_FORMAT:  ret = volume_format(tl, d); break;
-		case ACTION_UNFORMAT: ret = volume_unformat(tl, d); break;
-		case ACTION_CHECK:
-		case ACTION_ROLLBACK:
-		case ACTION_LIST:     ret = volume_check(tl, d); break;
-		case ACTION_EXCHANGE: ret = tape_exchange(tl, d); break;
+		case TAPELIB_ACTION_USE:     ret = tl_drive_open(tl, d); break;
+		case TAPELIB_ACTION_EXCLUDE: ret = tl_drive_close(tl, d); break;
+		case TAPELIB_ACTION_MOVE:    ret = tape_move(tl, d); break;
+		case TAPELIB_ACTION_RETURN:  ret = tape_return(tl, d); break;
+		case TAPELIB_ACTION_MOUNT:   ret = tape_mount(tl, d); break;
+		case TAPELIB_ACTION_UNMOUNT: ret = tape_unmount(tl, d); break;
+		case TAPELIB_ACTION_FORMAT:  ret = volume_format(tl, d); break;
+		case TAPELIB_ACTION_UNFORMAT: ret = volume_unformat(tl, d); break;
+		case TAPELIB_ACTION_CHECK:
+		case TAPELIB_ACTION_ROLLBACK:
+		case TAPELIB_ACTION_LIST:     ret = volume_check(tl, d); break;
+		case TAPELIB_ACTION_EXCHANGE: ret = tape_exchange(tl, d); break;
 		default:          ret = -LTFS_UNSUPPORTED; break;
 	}
 	tl_drive_observe(tl, d, ret);
 	/* What was asked for is kept, before the operation shows as ended: a drive that could
 	 * not be opened is tried again by the next life of the mount. A drive that could not
 	 * be closed is still in use. */
-	if (action == ACTION_USE || (action == ACTION_EXCLUDE && ret == 0)) {
+	if (action == TAPELIB_ACTION_USE || (action == TAPELIB_ACTION_EXCLUDE && ret == 0)) {
 		pthread_mutex_lock(&tl->lock);
 		d->decided = true;
-		d->wanted = action == ACTION_USE;
+		d->wanted = action == TAPELIB_ACTION_USE;
 		pthread_mutex_unlock(&tl->lock);
 		tl_decisions_save(tl);
 	}
@@ -988,7 +988,7 @@ static void *action_main(void *arg)
  * @param d  the record of the drive, NULL for a drive that was never touched
  * @return 0 or a negative LTFS error code
  */
-static int action_check(struct tapelib *tl, const struct drive *d, enum action action, const char *tape)
+static int action_check(struct tapelib *tl, const struct drive *d, enum tapelib_action action, const char *tape)
 {
 	const struct drive *other;
 
@@ -996,34 +996,34 @@ static int action_check(struct tapelib *tl, const struct drive *d, enum action a
 		return -LTFS_LIBRARY_STOPPING;
 	if (d && d->action)
 		return -LTFS_DRIVE_ACTION_RUNNING;
-	if ((d && d->used) == (action == ACTION_USE))
-		return action == ACTION_USE ? -LTFS_DRIVE_ALREADY_USED : -LTFS_DRIVE_NOT_USED;
+	if ((d && d->used) == (action == TAPELIB_ACTION_USE))
+		return action == TAPELIB_ACTION_USE ? -LTFS_DRIVE_ALREADY_USED : -LTFS_DRIVE_NOT_USED;
 	/* A drive with a volume is not given up, and a volume is mounted once */
-	if (action == ACTION_EXCLUDE && d->volume != VOL_NONE)
+	if (action == TAPELIB_ACTION_EXCLUDE && d->volume != TAPELIB_VOL_NONE)
 		return -LTFS_DRIVE_HAS_VOLUME;
-	if (action == ACTION_MOUNT && d->volume != VOL_NONE)
+	if (action == TAPELIB_ACTION_MOUNT && d->volume != TAPELIB_VOL_NONE)
 		return -LTFS_VOLUME_MOUNTED;
 	/* A drive with an error of its own takes no cartridge and mounts none: what is in it
 	 * can go back */
-	if ((action == ACTION_MOUNT || action == ACTION_MOVE) && d->dev_error)
+	if ((action == TAPELIB_ACTION_MOUNT || action == TAPELIB_ACTION_MOVE) && d->dev_error)
 		return -LTFS_DRIVE_HAS_ERROR;
-	if (action == ACTION_UNMOUNT && (d->volume != VOL_MOUNTED || ! tape || strcmp(d->vol_tape, tape)))
+	if (action == TAPELIB_ACTION_UNMOUNT && (d->volume != TAPELIB_VOL_MOUNTED || ! tape || strcmp(d->vol_tape, tape)))
 		return -LTFS_VOLUME_NOT_MOUNTED;
-	if (action == ACTION_MOVE && d->volume != VOL_NONE)
+	if (action == TAPELIB_ACTION_MOVE && d->volume != TAPELIB_VOL_NONE)
 		return -LTFS_DRIVE_HAS_VOLUME;
 	/* A cartridge comes into the drive, as with a move; the one in it may be mounted */
-	if (action == ACTION_EXCHANGE && d->dev_error)
+	if (action == TAPELIB_ACTION_EXCHANGE && d->dev_error)
 		return -LTFS_DRIVE_HAS_ERROR;
-	if (action == ACTION_EXCHANGE && d->volume != VOL_NONE && d->volume != VOL_MOUNTED)
+	if (action == TAPELIB_ACTION_EXCHANGE && d->volume != TAPELIB_VOL_NONE && d->volume != TAPELIB_VOL_MOUNTED)
 		return -LTFS_DRIVE_HAS_VOLUME;
 	/* The cartridge is in the drive and not mounted, and the drive is sound */
-	if ((action == ACTION_FORMAT || action == ACTION_UNFORMAT || action == ACTION_CHECK || action == ACTION_ROLLBACK || action == ACTION_LIST) && d->volume != VOL_NONE)
+	if ((action == TAPELIB_ACTION_FORMAT || action == TAPELIB_ACTION_UNFORMAT || action == TAPELIB_ACTION_CHECK || action == TAPELIB_ACTION_ROLLBACK || action == TAPELIB_ACTION_LIST) && d->volume != TAPELIB_VOL_NONE)
 		return -LTFS_DRIVE_HAS_VOLUME;
-	if ((action == ACTION_FORMAT || action == ACTION_UNFORMAT || action == ACTION_CHECK || action == ACTION_ROLLBACK || action == ACTION_LIST) && d->dev_error)
+	if ((action == TAPELIB_ACTION_FORMAT || action == TAPELIB_ACTION_UNFORMAT || action == TAPELIB_ACTION_CHECK || action == TAPELIB_ACTION_ROLLBACK || action == TAPELIB_ACTION_LIST) && d->dev_error)
 		return -LTFS_DRIVE_HAS_ERROR;
 	/* A cartridge that this drive reads and does not write takes none of what writes. The
 	 * backend answers from its table of drives and cartridges: no command is sent. */
-	if (action == ACTION_FORMAT || action == ACTION_UNFORMAT || action == ACTION_CHECK || action == ACTION_ROLLBACK) {
+	if (action == TAPELIB_ACTION_FORMAT || action == TAPELIB_ACTION_UNFORMAT || action == TAPELIB_ACTION_CHECK || action == TAPELIB_ACTION_ROLLBACK) {
 		struct tape_rec *r = tape && tape[0] ? tl_tape_record(tl, tape) : NULL;
 
 		if (r && r->cart_type && d->vol && d->vol->device &&
@@ -1038,7 +1038,7 @@ static int action_check(struct tapelib *tl, const struct drive *d, enum action a
 	return 0;
 }
 
-bool tl_action_possible(struct tapelib *tl, const char *serial, enum action action, const char *tape)
+bool tl_action_possible(struct tapelib *tl, const char *serial, enum tapelib_action action, const char *tape)
 {
 	bool possible;
 
@@ -1053,7 +1053,7 @@ bool tl_action_possible(struct tapelib *tl, const char *serial, enum action acti
  * result; how the operation itself ends is in the text of the drive.
  * @return 0 or a negative LTFS error code
  */
-int tl_action_start(struct tapelib *tl, const char *serial, enum action action, const char *tape)
+int tl_action_start(struct tapelib *tl, const char *serial, enum tapelib_action action, const char *tape)
 {
 	pthread_attr_t attr;
 	pthread_t thread;
@@ -1071,23 +1071,23 @@ int tl_action_start(struct tapelib *tl, const char *serial, enum action action, 
 		tl->actions++;
 		tl->action_changes++;
 		/* <BARCODE> is in the root from now on: the mount needs the directory */
-		if (action == ACTION_MOUNT) {
-			d->volume = VOL_MOUNTING;
+		if (action == TAPELIB_ACTION_MOUNT) {
+			d->volume = TAPELIB_VOL_MOUNTING;
 			strcpy(d->vol_tape, d->action_tape);
-		} else if (d->volume == VOL_MOUNTED && (action == ACTION_UNMOUNT || action == ACTION_RETURN || action == ACTION_EXCHANGE)) {
-			d->volume = VOL_UNMOUNTING;
+		} else if (d->volume == TAPELIB_VOL_MOUNTED && (action == TAPELIB_ACTION_UNMOUNT || action == TAPELIB_ACTION_RETURN || action == TAPELIB_ACTION_EXCHANGE)) {
+			d->volume = TAPELIB_VOL_UNMOUNTING;
 		}
 		ret = pthread_create(&thread, &attr, action_main, d);
 		pthread_attr_destroy(&attr);
 		if (ret) {
-			ltfsmsg(ACL0029E, tl_action_name(action), serial, ret);
-			if (action == ACTION_MOUNT) {
-				d->volume = VOL_NONE;
+			ltfsmsg(ACL0029E, tapelib_action_name(action), serial, ret);
+			if (action == TAPELIB_ACTION_MOUNT) {
+				d->volume = TAPELIB_VOL_NONE;
 				d->vol_tape[0] = '\0';
-			} else if (d->volume == VOL_UNMOUNTING) {
-				d->volume = VOL_MOUNTED;
+			} else if (d->volume == TAPELIB_VOL_UNMOUNTING) {
+				d->volume = TAPELIB_VOL_MOUNTED;
 			}
-			d->action = ACTION_NONE;
+			d->action = TAPELIB_ACTION_NONE;
 			d->action_tape[0] = '\0';
 			tl->actions--;
 			ret = -LTFS_ACTION_NOT_STARTED;
@@ -1182,7 +1182,7 @@ static int request_check(struct tapelib *tl, const char *serial, const char *bar
  * the cartridge tells what the operation found.
  */
 /* Start a check, a rollback or a list of the volume in a drive, with what was asked of it */
-static int check_start(struct tapelib *tl, const char *serial, const char *barcode, enum action action,
+static int check_start(struct tapelib *tl, const char *serial, const char *barcode, enum tapelib_action action,
 					  const struct check_opts *opts)
 {
 	struct drive *d;
@@ -1214,7 +1214,7 @@ int tl_check_request(struct tapelib *tl, const char *serial, bool rollback, cons
 	ret = tl_check_parse(text, rollback, barcode, sizeof(barcode), &opts);
 	if (ret < 0)
 		return ret;
-	return check_start(tl, serial, barcode, opts.list ? ACTION_LIST : rollback ? ACTION_ROLLBACK : ACTION_CHECK,
+	return check_start(tl, serial, barcode, opts.list ? TAPELIB_ACTION_LIST : rollback ? TAPELIB_ACTION_ROLLBACK : TAPELIB_ACTION_CHECK,
 					   &opts);
 }
 
@@ -1237,7 +1237,7 @@ static int format_start(struct tapelib *tl, const char *serial, const char *barc
 		d->format = *opts;
 	pthread_mutex_unlock(&tl->lock);
 	if (ret == 0)
-		ret = tl_action_start(tl, serial, unformat ? ACTION_UNFORMAT : ACTION_FORMAT, barcode);
+		ret = tl_action_start(tl, serial, unformat ? TAPELIB_ACTION_UNFORMAT : TAPELIB_ACTION_FORMAT, barcode);
 	pthread_mutex_unlock(&tl->request_lock);
 	return ret;
 }
@@ -1262,7 +1262,7 @@ int tl_format_request(struct tapelib *tl, const char *serial, bool unformat, con
 }
 
 /* A move or a mount of a cartridge with a drive: the checks, on the tables as they are now */
-static int into_drive(struct tapelib *tl, const char *barcode, const char *serial, enum action action)
+static int into_drive(struct tapelib *tl, const char *barcode, const char *serial, enum tapelib_action action)
 {
 	struct changer_drive drive;
 	struct changer_tape tape;
@@ -1273,7 +1273,7 @@ static int into_drive(struct tapelib *tl, const char *barcode, const char *seria
 		ret = tape_check(tl, barcode, &tape);
 	if (ret < 0)
 		return ret;
-	ret = tl_check_into_drive(&tape, &drive, action == ACTION_MOUNT, tl_library_can_move_now(tl));
+	ret = tl_check_into_drive(&tape, &drive, action == TAPELIB_ACTION_MOUNT, tl_library_can_move_now(tl));
 	if (ret < 0)
 		return ret;
 	return tl_action_start(tl, serial, action, barcode);
@@ -1311,7 +1311,7 @@ static int exchange(struct tapelib *tl, const char *old, const char *next, const
 		snprintf(d->action_other, sizeof(d->action_other), "%s", next);
 	pthread_mutex_unlock(&tl->lock);
 	if (ret == 0) {
-		ret = tl_action_start(tl, serial, ACTION_EXCHANGE, old);
+		ret = tl_action_start(tl, serial, TAPELIB_ACTION_EXCHANGE, old);
 		if (ret < 0) {
 			pthread_mutex_lock(&tl->lock);
 			if (! d->action)
@@ -1346,7 +1346,7 @@ int tapelib_drive_use(struct tapelib *tl, const char *serial)
 	look(tl);
 	if (changer_find_drive(tl->ch, serial, &drive) < 0)
 		return -LTFS_DRIVE_NOT_IN_LIBRARY;
-	return tl_action_start(tl, serial, ACTION_USE, NULL);
+	return tl_action_start(tl, serial, TAPELIB_ACTION_USE, NULL);
 }
 
 int tapelib_drive_exclude(struct tapelib *tl, const char *serial)
@@ -1356,7 +1356,7 @@ int tapelib_drive_exclude(struct tapelib *tl, const char *serial)
 
 	look(tl);
 	ret = drive_check(tl, serial, &drive);
-	return ret < 0 ? ret : tl_action_start(tl, serial, ACTION_EXCLUDE, NULL);
+	return ret < 0 ? ret : tl_action_start(tl, serial, TAPELIB_ACTION_EXCLUDE, NULL);
 }
 
 int tapelib_tape_use(struct tapelib *tl, const char *barcode)
@@ -1374,7 +1374,7 @@ int tapelib_tape_exclude(struct tapelib *tl, const char *barcode)
 int tapelib_tape_move(struct tapelib *tl, const char *barcode, const char *serial)
 {
 	look(tl);
-	return into_drive(tl, barcode, serial, ACTION_MOVE);
+	return into_drive(tl, barcode, serial, TAPELIB_ACTION_MOVE);
 }
 
 int tapelib_tape_return(struct tapelib *tl, const char *barcode, const char *serial)
@@ -1385,7 +1385,7 @@ int tapelib_tape_return(struct tapelib *tl, const char *barcode, const char *ser
 	ret = drive_holds(tl, serial, barcode);
 	if (ret == 0)
 		ret = tl_library_can_move_now(tl);
-	return ret < 0 ? ret : tl_action_start(tl, serial, ACTION_RETURN, barcode);
+	return ret < 0 ? ret : tl_action_start(tl, serial, TAPELIB_ACTION_RETURN, barcode);
 }
 
 int tapelib_tape_exchange(struct tapelib *tl, const char *serial, const char *barcode, const char *next)
@@ -1400,7 +1400,7 @@ int tapelib_tape_exchange(struct tapelib *tl, const char *serial, const char *ba
 int tapelib_volume_mount(struct tapelib *tl, const char *barcode, const char *serial)
 {
 	look(tl);
-	return into_drive(tl, barcode, serial, ACTION_MOUNT);
+	return into_drive(tl, barcode, serial, TAPELIB_ACTION_MOUNT);
 }
 
 int tapelib_volume_unmount(struct tapelib *tl, const char *barcode, const char *serial)
@@ -1409,7 +1409,7 @@ int tapelib_volume_unmount(struct tapelib *tl, const char *barcode, const char *
 
 	look(tl);
 	ret = drive_holds(tl, serial, barcode);
-	return ret < 0 ? ret : tl_action_start(tl, serial, ACTION_UNMOUNT, barcode);
+	return ret < 0 ? ret : tl_action_start(tl, serial, TAPELIB_ACTION_UNMOUNT, barcode);
 }
 
 int tapelib_volume_format(struct tapelib *tl, const char *barcode, const char *serial,
@@ -1459,7 +1459,7 @@ int tapelib_volume_check(struct tapelib *tl, const char *barcode, const char *se
 		o.deep_recovery = opts->deep_recovery;
 		o.full_recovery = opts->full_recovery;
 	}
-	return check_start(tl, serial, barcode, ACTION_CHECK, &o);
+	return check_start(tl, serial, barcode, TAPELIB_ACTION_CHECK, &o);
 }
 
 int tapelib_volume_rollback(struct tapelib *tl, const char *barcode, const char *serial,
@@ -1473,7 +1473,7 @@ int tapelib_volume_rollback(struct tapelib *tl, const char *barcode, const char 
 	o.generation = opts->generation;
 	o.erase_history = opts->erase_history;
 	o.dry_run = opts->dry_run;
-	return check_start(tl, serial, barcode, ACTION_ROLLBACK, &o);
+	return check_start(tl, serial, barcode, TAPELIB_ACTION_ROLLBACK, &o);
 }
 
 int tapelib_volume_list_rollback_points(struct tapelib *tl, const char *barcode, const char *serial)
@@ -1482,7 +1482,7 @@ int tapelib_volume_list_rollback_points(struct tapelib *tl, const char *barcode,
 
 	memset(&o, 0, sizeof(o));
 	o.list = true;
-	return check_start(tl, serial, barcode, ACTION_LIST, &o);
+	return check_start(tl, serial, barcode, TAPELIB_ACTION_LIST, &o);
 }
 
 int tapelib_drive_wait(struct tapelib *tl, const char *serial, int *result)

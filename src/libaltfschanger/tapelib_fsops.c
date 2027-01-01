@@ -206,7 +206,7 @@ static bool node_exists(struct tapelib *tl, const struct where *w)
 			return false;
 		case NODE_VOLUME:
 		case NODE_VOLUME_INSIDE:
-			return tl_volume_of(tl, w->tape, NULL, 0) != VOL_NONE;
+			return tl_volume_of(tl, w->tape, NULL, 0) != TAPELIB_VOL_NONE;
 		case NODE_TAPE:
 			if (tl_unlabeled_number(w->tape) >= 0)
 				return false;
@@ -340,7 +340,7 @@ static int tree_readdir(void *handle, void *buf, ltfs_dir_filler filler, void *f
 		filler(buf, "excluded", filler_priv);
 		pthread_mutex_lock(&tl->lock);
 		for (d = tl->drives; d; d = d->next)
-			if (d->volume != VOL_NONE)
+			if (d->volume != TAPELIB_VOL_NONE)
 				filler(buf, d->vol_tape, filler_priv);
 		pthread_mutex_unlock(&tl->lock);
 		return 0;

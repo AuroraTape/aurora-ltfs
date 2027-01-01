@@ -370,7 +370,7 @@ void tl_drive_observe(struct tapelib *tl, struct drive *d, int result)
 	struct ltfs_volume *vol;
 	char path[PATH_MAX];
 	uint64_t alert = 0;
-	enum action action;
+	enum tapelib_action action;
 	bool ask, known, recorded, changed = false;
 
 	/* What the operation, or the volume that it ended, left in the record of the drive */
@@ -380,7 +380,7 @@ void tl_drive_observe(struct tapelib *tl, struct drive *d, int result)
 	pthread_mutex_lock(&tl->lock);
 	action = d->action;
 	vol = d->vol;
-	ask = vol && action != ACTION_EXCLUDE && d->volume == VOL_NONE && ! d->child;
+	ask = vol && action != TAPELIB_ACTION_EXCLUDE && d->volume == TAPELIB_VOL_NONE && ! d->child;
 	pthread_mutex_unlock(&tl->lock);
 
 	known = ask && tape_get_tape_alert(vol->device, &alert) == 0;
@@ -390,13 +390,13 @@ void tl_drive_observe(struct tapelib *tl, struct drive *d, int result)
 		d->dev_alert = alert;
 		get_current_timespec(&d->dev_observed);
 	}
-	if (action == ACTION_USE || action == ACTION_EXCLUDE) {
+	if (action == TAPELIB_ACTION_USE || action == TAPELIB_ACTION_EXCLUDE) {
 		/* Opened again, or given up: the place where somebody decides that it is well */
 		d->dev_error = 0;
 		memset(&d->dev_error_time, 0, sizeof(d->dev_error_time));
 		d->dev_read_errors = 0;
 		memset(&d->dev_last_read_error, 0, sizeof(d->dev_last_read_error));
-		if (action == ACTION_EXCLUDE || result < 0) {
+		if (action == TAPELIB_ACTION_EXCLUDE || result < 0) {
 			d->dev_alert = 0;
 			memset(&d->dev_observed, 0, sizeof(d->dev_observed));
 		}
@@ -437,7 +437,7 @@ int tl_library_can_move_now(struct tapelib *tl)
 	return ret;
 }
 
-struct overall tl_library_overall(struct tapelib *tl, const struct changer_inventory *inv)
+enum tapelib_library_status tl_library_overall(struct tapelib *tl, const struct changer_inventory *inv)
 {
 	bool stop;
 
@@ -445,32 +445,32 @@ struct overall tl_library_overall(struct tapelib *tl, const struct changer_inven
 	stop = tl->stop;
 	pthread_mutex_unlock(&tl->lock);
 	if (stop)
-		return (struct overall) { "STOPPING", SEV_INFO };
+		return TAPELIB_LIBRARY_STOPPING;
 	if (! inv->ready)
-		return (struct overall) { "NOT_READY", SEV_ERROR };
+		return TAPELIB_LIBRARY_NOT_READY;
 	if (inv->stale)
-		return (struct overall) { "STALE", SEV_WARNING };
-	return (struct overall) { "AVAILABLE", SEV_OK };
+		return TAPELIB_LIBRARY_STALE;
+	return TAPELIB_LIBRARY_AVAILABLE;
 }
 
-struct overall tl_drive_overall(const struct changer_drive *d, const struct drive *rec,
+enum tapelib_drive_status tl_drive_overall(const struct changer_drive *d, const struct drive *rec,
 									const struct changer_inventory *inv)
 {
 	size_t i, cleaners = 0;
 
-	bool open_failed = ! rec->used && rec->last_action == ACTION_USE && rec->last_result;
+	bool open_failed = ! rec->used && rec->last_action == TAPELIB_ACTION_USE && rec->last_result;
 
 	if (! rec->used && ! open_failed)
-		return (struct overall) { "EXCLUDED", SEV_INFO };
+		return TAPELIB_DRIVE_EXCLUDED;
 	if (! d->accessible || d->exception)
-		return (struct overall) { "INACCESSIBLE", SEV_WARNING };
+		return TAPELIB_DRIVE_INACCESSIBLE;
 	if (open_failed)
-		return (struct overall) { "OPEN_FAILED", SEV_ERROR };
+		return TAPELIB_DRIVE_OPEN_FAILED;
 	if (rec->dev_error)
-		return (struct overall) { "DEVICE_ERROR", SEV_ERROR };
+		return TAPELIB_DRIVE_DEVICE_ERROR;
 	/* The cartridge is still there after a return that failed */
-	if (d->full && rec->last_action == ACTION_RETURN && rec->last_result)
-		return (struct overall) { "STUCK", SEV_ERROR };
+	if (d->full && rec->last_action == TAPELIB_ACTION_RETURN && rec->last_result)
+		return TAPELIB_DRIVE_STUCK;
 	/*
 	 * Cleaning is left to the library, which does it when the drive is empty. The drive
 	 * stays in need of it only when the library has no cleaning cartridge.
@@ -479,8 +479,8 @@ struct overall tl_drive_overall(const struct changer_drive *d, const struct driv
 		if (tl_is_cleaning(&inv->tapes[i]))
 			cleaners++;
 	if (! d->full && (rec->dev_alert & ALERT_CLEAN) && ! cleaners)
-		return (struct overall) { "NEED_CLEANING", SEV_WARNING };
-	return (struct overall) { "AVAILABLE", SEV_OK };
+		return TAPELIB_DRIVE_NEED_CLEANING;
+	return TAPELIB_DRIVE_AVAILABLE;
 }
 
 bool tl_is_cleaning(const struct changer_tape *tape)
@@ -488,7 +488,7 @@ bool tl_is_cleaning(const struct changer_tape *tape)
 	return tape->base_state == CHANGER_TAPE_CLEANING;
 }
 
-struct overall tl_tape_overall(const struct changer_tape *tape, const struct ltfs_condition *c,
+enum tapelib_tape_status tl_tape_overall(const struct changer_tape *tape, const struct ltfs_condition *c,
 								   bool unsupported)
 {
 	bool format = c->format_observed.tv_sec != 0;
@@ -496,19 +496,19 @@ struct overall tl_tape_overall(const struct changer_tape *tape, const struct ltf
 
 	/* Not used at all, not reachable, not told apart */
 	if (! tape->barcode[0] || tl_is_cleaning(tape) || unsupported)
-		return (struct overall) { "EXCLUDED", SEV_INFO };
+		return TAPELIB_TAPE_EXCLUDED;
 	if (tape->base_state == CHANGER_TAPE_NOT_ACCESSIBLE)
-		return (struct overall) { "INACCESSIBLE", SEV_WARNING };
+		return TAPELIB_TAPE_INACCESSIBLE;
 	if (tape->state == CHANGER_TAPE_DUPLICATE)
-		return (struct overall) { "DUPLICATED", SEV_WARNING };
+		return TAPELIB_TAPE_DUPLICATED;
 
 	/* What was written cannot be read: worse than a tape that cannot be written */
 	if (c->media_observed.tv_sec && c->read_errors)
-		return (struct overall) { "READ_ERROR", SEV_DEGRADED };
+		return TAPELIB_TAPE_READ_ERROR;
 	if (format && ! mount && IS_DOUBLE_WRITE_PERM(c->lock))
-		return (struct overall) { "WRITE_ERROR", SEV_DEGRADED };
+		return TAPELIB_TAPE_WRITE_ERROR;
 	if (format && ! mount && IS_SINGLE_WRITE_PERM(c->lock))
-		return (struct overall) { "WRITE_FENCED", SEV_DEGRADED };
+		return TAPELIB_TAPE_WRITE_FENCED;
 
 	if (format && mount) {
 		switch (mount) {
@@ -517,34 +517,34 @@ struct overall tl_tape_overall(const struct changer_tape *tape, const struct ltf
 			case EDEV_KEY_SERVICE_ERROR:
 			case EDEV_KEY_CHANGE_DETECTED:
 			case EDEV_KEY_REQUIRED:
-				return (struct overall) { "UNDECRYPTABLE", SEV_ERROR };
+				return TAPELIB_TAPE_UNDECRYPTABLE;
 			case LTFS_LABEL_POSSIBLE_VALID:
-				return (struct overall) { "NEED_HBA_CHECK", SEV_ERROR };
+				return TAPELIB_TAPE_NEED_HBA_CHECK;
 			case LTFS_NOT_PARTITIONED:
 			case LTFS_LABEL_INVALID:
-				return (struct overall) { "NEED_FORMAT", SEV_INFO };
+				return TAPELIB_TAPE_NEED_FORMAT;
 			case LTFS_INDEX_INVALID:
 			case LTFS_INCONSISTENT:
 			case LTFS_BOTH_EOD_MISSING:
 			case LTFS_NO_INDEX:
-				return (struct overall) { "NEED_RECOVERY", SEV_ERROR };
+				return TAPELIB_TAPE_NEED_RECOVERY;
 			default:
-				return (struct overall) { "MOUNT_FAILED", SEV_ERROR };
+				return TAPELIB_TAPE_MOUNT_FAILED;
 		}
 	}
 	if (! format)
-		return (struct overall) { "NOT_MOUNTED_YET", SEV_OK };
+		return TAPELIB_TAPE_NOT_MOUNTED_YET;
 	/* The index in memory did not reach the tape */
 	if (c->write_failed || (c->unmounted && c->unmount_result))
-		return (struct overall) { "NEED_RECOVERY", SEV_ERROR };
+		return TAPELIB_TAPE_NEED_RECOVERY;
 
 	if (c->dp_space == CONDITION_SPACE_NONE)
-		return (struct overall) { "FULL", SEV_INFO };
+		return TAPELIB_TAPE_FULL;
 	if (c->dp_space == CONDITION_SPACE_LESS)
-		return (struct overall) { "METADATA_WRITABLE", SEV_INFO };
+		return TAPELIB_TAPE_METADATA_WRITABLE;
 	if (c->lock == LOCKED_MAM || c->lock == PERMLOCKED_MAM || c->write_protect)
-		return (struct overall) { "WRITE_PROTECTED", SEV_OK };
-	return (struct overall) { "WRITABLE", SEV_OK };
+		return TAPELIB_TAPE_WRITE_PROTECTED;
+	return TAPELIB_TAPE_WRITABLE;
 }
 
 /*
@@ -600,7 +600,7 @@ const char *tl_format_of_barcode(const char *barcode)
  * The condition record of the cartridge, which the process that held the drive wrote.
  * All zero, which is "not observed", for a cartridge that was never in a drive of this mount.
  */
-void tl_tape_condition(struct tapelib *tl, const char *barcode, enum volume volume, struct ltfs_condition *cond)
+void tl_tape_condition(struct tapelib *tl, const char *barcode, enum tapelib_volume volume, struct ltfs_condition *cond)
 {
 	char path[PATH_MAX];
 
@@ -608,7 +608,7 @@ void tl_tape_condition(struct tapelib *tl, const char *barcode, enum volume volu
 		memset(cond, 0, sizeof(*cond));
 	/* In service without a volume: the process ended without an unmount, and nobody has
 	 * looked at the format since. The next mount does. What is known of the medium stays. */
-	if (cond->in_service && volume == VOL_NONE)
+	if (cond->in_service && volume == TAPELIB_VOL_NONE)
 		memset(&cond->format_observed, 0, sizeof(cond->format_observed));
 }
 

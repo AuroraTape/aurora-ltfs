@@ -47,8 +47,6 @@
 
 #include "libaltfschanger/tapelib_internal.h"
 
-const char *tl_volume_name(enum volume volume);
-const char *tl_action_name(enum action action);
 void tl_text_add(struct text *t, const char *fmt, ...);
 void tl_json_open(struct text *t, const char *key);
 void tl_json_close(struct text *t);
