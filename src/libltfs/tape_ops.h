@@ -54,7 +54,8 @@
  * This file defines the interface which must be implemented by tape device backend plugins
  * for libltfs. The primary interface is the set of functions specified in struct tape_ops below.
  * To be used with libltfs, the backend library must implement all functions in that structure,
- * as well as the tape_dev_get_ops() and tape_dev_get_message_bundle_name() function.
+ * as well as the tape_dev_get_plugin_abi(), tape_dev_get_ops() and
+ * tape_dev_get_message_bundle_name() functions.
  */
 
 #ifndef __tape_ops_h
@@ -62,6 +63,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "plugin_abi.h"
 #include "ltfs_types.h"
 
 #define VENDOR_ID_LENGTH           (8)
@@ -964,6 +966,7 @@ struct tape_ops {
  * @return Pointer to a tape_ops structure containing the backend's operations.
  */
 struct tape_ops *tape_dev_get_ops(void);
+const struct ltfs_plugin_abi *tape_dev_get_plugin_abi(void);
 
 /**
  * Get the message bundle name for a backend.

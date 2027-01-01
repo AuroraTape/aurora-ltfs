@@ -125,6 +125,15 @@ struct changer_inventory {
 };
 
 struct changer;
+struct libltfs_plugin;
+struct config_file;
+
+/**
+ * Load a changer plugin. The plugin is rejected before its function table is
+ * asked for when its ABI descriptor does not describe the struct changer_ops
+ * this layer was built with. Unload it with plugin_unload().
+ */
+int changer_plugin_load(struct libltfs_plugin *pl, const char *name, struct config_file *config);
 
 /** Load the layer's message bundle; the caller keeps the handle for changer_unload_messages(). */
 int changer_load_messages(void **handle);

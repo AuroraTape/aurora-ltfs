@@ -354,21 +354,28 @@ given (`altfs.c`, after `fuse_main()` returns).
 `plugin.c` loads a plugin with `dlopen()` from the path that `altfs.conf`
 gives for its type and name (`config_file.c`; `plugin tape sg <path>`,
 `default tape sg`, and `altfs.conf.local` for site changes) and looks up
-two symbols: `<type>_get_ops()`, which returns the operation table, and
-`<type>_get_message_bundle_name()`, which names the plugin's message
-catalog so that its messages join the program's. The five types and their
-interfaces:
+three symbols: `<prefix>_get_plugin_abi()`, which returns the ABI descriptor
+(plugin type, ABI version and operation table size), `<prefix>_get_ops()`,
+which returns the operation table, and `<prefix>_get_message_bundle_name()`,
+which names the plugin's message catalog so that its messages join the
+program's. `plugin_load()` validates the descriptor before it calls
+`<prefix>_get_ops()` or reads the table; `BACKENDS.md` ("Plugin ABI") lists
+the checks and the migration rules. libaltfs does not include the changer
+table's header, so a changer plugin is loaded with `changer_plugin_load()`
+of libaltfschanger, which gives `sizeof(struct changer_ops)` to
+`plugin_load_table()`. The five types and their interfaces:
 
 | Type | Interface | Operations | Used by |
 |:--|:--|:--|:--|
 | `tape` | `src/libltfs/tape_ops.h`, `struct tape_ops` | 56, from `open` and `load` to `read`, `write`, `locate`, MAM and encryption | every command |
 | `iosched` | `src/libltfs/iosched_ops.h`, `struct iosched_ops` | 11 | `altfs` only |
 | `kmi` | `src/libltfs/kmi_ops.h`, `struct kmi_ops` | 5: `init`, `destroy`, `get_key`, `help_message`, `parse_opts` | every command, when `-o kmi_backend` names one; the tape layer asks it for the key when the drive needs one (`tape_load_tape()`, `tape_read()`) |
-| `changer` | `src/libaltfschanger/changer_ops.h`, `struct changer_ops` | 16: `open`, `close`, `is_connected`, `test_unit_ready`, `inquiry`, `get_serialnumber`, `get_info`, `get_device_list`, `get_elements`, `move`, `exchange`, `prevent_medium_removal`, `allow_medium_removal`, `scan`, `help_message`, `parse_opts` | libaltfschanger, and `altfschanger` for the plugin commands |
+| `changer` | `src/libaltfschanger/changer_ops.h`, `struct changer_ops` | 17: `open`, `close`, `is_connected`, `test_unit_ready`, `inquiry`, `get_serialnumber`, `get_info`, `get_device_list`, `get_elements`, `move`, `exchange`, `prevent_medium_removal`, `allow_medium_removal`, `scan`, `help_message`, `parse_opts`, `close_raw` | libaltfschanger, and `altfschanger` for the plugin commands |
 | `dcache` | `src/libltfs/dcache_ops.h`, `struct dcache_ops` | dormant, see above; becomes the dentry plugin in the target layering | nothing |
 
 `config_file.c` also accepts the type `crepos` in a configuration file;
-nothing in this tree loads it.
+nothing in this tree loads it, and `plugin_load()` rejects it as an
+unsupported plugin type.
 
 Each plugin parses its own `-o` options: libaltfs hands the FUSE option
 list to `tape_parse_opts()` and `kmi_parse_opts()`, which call the

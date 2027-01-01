@@ -3294,6 +3294,8 @@ struct tape_ops *tape_dev_get_ops(void)
 	return &filedebug_handler;
 }
 
+LTFS_DEFINE_PLUGIN_ABI(tape_dev_get_plugin_abi, LTFS_PLUGIN_TYPE_TAPE, struct tape_ops)
+
 #ifndef mingw_PLATFORM
 extern char tape_generic_file_dat[];
 #endif

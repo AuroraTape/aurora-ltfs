@@ -49,6 +49,7 @@
 #ifndef __kmi_ops_h
 #define __kmi_ops_h
 
+#include "plugin_abi.h"
 #include "ltfs.h"
 
 /**
@@ -64,6 +65,7 @@ struct kmi_ops {
 };
 
 struct kmi_ops *kmi_get_ops(void);
+const struct ltfs_plugin_abi *kmi_get_plugin_abi(void);
 const char *kmi_get_message_bundle_name(void ** const message_data);
 
 #endif /* __kmi_ops_h */

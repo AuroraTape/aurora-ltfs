@@ -265,6 +265,8 @@ struct iosched_ops *iosched_get_ops(void)
 	return &fcfs_ops;
 }
 
+LTFS_DEFINE_PLUGIN_ABI(iosched_get_plugin_abi, LTFS_PLUGIN_TYPE_IOSCHED, struct iosched_ops)
+
 #ifndef mingw_PLATFORM
 extern char iosched_fcfs_dat[];
 #endif

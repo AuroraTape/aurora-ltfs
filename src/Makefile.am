@@ -111,6 +111,7 @@ nobase_pkginclude_HEADERS = \
 	libltfs/uthash.h \
 	libltfs/uthash_ext.h \
 	libltfs/plugin.h \
+	libltfs/plugin_abi.h \
 	libltfs/tape.h \
 	libltfs/xml.h \
 	libltfs/arch/signal_internal.h \

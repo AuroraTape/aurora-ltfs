@@ -1012,3 +1012,5 @@ struct changer_ops *changer_get_ops(void)
 {
 	return &sg_changer_handler;
 }
+
+LTFS_DEFINE_PLUGIN_ABI(changer_get_plugin_abi, LTFS_PLUGIN_TYPE_CHANGER, struct changer_ops)
