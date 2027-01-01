@@ -190,6 +190,9 @@ $ ALTFS_PREFIX=$PWD/_install bash tests/fsapi/run.sh -v
   `tests/xplat/test_images.py`).
 - `tests/realdrive`: checks on a real tape drive, run by hand; see
   [tests/realdrive/README.md](../../tests/realdrive/README.md).
+- `tests/mhvtl`: the library check on mhVTL, a virtual tape library, in a
+  virtual machine, run by hand; see
+  [tests/mhvtl/README.md](../../tests/mhvtl/README.md).
 
 ## Building the packages
 
