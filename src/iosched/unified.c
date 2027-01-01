@@ -57,7 +57,7 @@
 
 #include "libltfs/ltfs.h"
 #include "libltfs/tape.h"
-#include "libltfs/ltfs_fsops_raw.h"
+#include "libltfs/volume_access.h"
 #include "libltfs/index_criteria.h"
 #include "libltfs/iosched_ops.h"
 #include "libltfs/arch/time_internal.h"
@@ -419,7 +419,7 @@ int unified_destroy(void *iosched_handle)
 /**
  * Open a file.
  * We allocate the dentry_priv structure on the first write, so this is just
- * a thin wrapper for ltfs_fsraw_open().
+ * a thin wrapper for volume_access_open().
  * @param path Path to open.
  * @param open_write true if opening the file for write.
  * @param dentry On success, contains a dentry pointer. Undefined on failure.
@@ -433,14 +433,14 @@ int unified_open(const char *path, bool open_write, struct dentry **dentry, void
 	CHECK_ARG_NULL(iosched_handle, -LTFS_NULL_ARG);
 
 	ltfs_profiler_add_entry(priv->profiler, &priv->proflock, IOSCHED_REQ_ENTER(REQ_IOS_OPEN));
-	ret = ltfs_fsraw_open(path, open_write, dentry, ((struct unified_data *)iosched_handle)->vol);
+	ret = volume_access_open(path, open_write, dentry, ((struct unified_data *)iosched_handle)->vol);
 	ltfs_profiler_add_entry(priv->profiler, &priv->proflock, IOSCHED_REQ_EXIT(REQ_IOS_OPEN));
 	return ret;
 }
 
 /**
  * Close a file.
- * This is equivalent to a flush followed by an ltfs_fsraw_close().
+ * This is equivalent to a flush followed by an volume_access_close().
  * @param d File to close.
  * @param write_index true if this file's data should be flushed before closing.
  * @param iosched_handle Handle to the I/O scheduler data.
@@ -466,7 +466,7 @@ int unified_close(struct dentry *d, bool flush, void *iosched_handle)
 
 	/* No need to hold any scheduler locks when closing the file. All writes which were
 	 * outstanding when the close request started have been issued. */
-	ltfs_fsraw_close(d);
+	volume_access_close(d);
 	ltfs_profiler_add_entry(priv->profiler, &priv->proflock, IOSCHED_REQ_EXIT(REQ_IOS_CLOSE));
 	return ret ? ret : write_error ? write_error : 0;
 }
@@ -474,7 +474,7 @@ int unified_close(struct dentry *d, bool flush, void *iosched_handle)
 /**
  * Read from a file.
  * This checks the outstanding write queue for any overlapping blocks. It issues
- * ltfs_fsraw_read() requests for any parts of the requested block which are not
+ * volume_access_read() requests for any parts of the requested block which are not
  * in the write queue.
  * @param d File to read.
  * @param buf Output buffer for data read from the file.
@@ -518,7 +518,7 @@ ssize_t unified_read(struct dentry *d, char *buf, size_t size, off_t offset, voi
 	dpr = d->iosched_priv;
 	if (! dpr) {
 		ltfs_mutex_unlock(&d->iosched_lock);
-		ret = ltfs_fsraw_read(d, buf, size, offset, priv->vol);
+		ret = volume_access_read(d, buf, size, offset, priv->vol);
 		goto out;
 	}
 
@@ -526,7 +526,7 @@ ssize_t unified_read(struct dentry *d, char *buf, size_t size, off_t offset, voi
 	if (TAILQ_EMPTY(&dpr->requests)) {
 		ltfs_mutex_lock(&dpr->io_lock);
 		ltfs_mutex_unlock(&d->iosched_lock);
-		ret = ltfs_fsraw_read(d, buf, size, offset, priv->vol);
+		ret = volume_access_read(d, buf, size, offset, priv->vol);
 		ltfs_mutex_unlock(&dpr->io_lock);
 		goto out;
 	}
@@ -592,7 +592,7 @@ ssize_t unified_read(struct dentry *d, char *buf, size_t size, off_t offset, voi
 
 			/* Read from tape */
 			if (! past_eof) {
-				nread = ltfs_fsraw_read(d, rreq->buf, to_read, rreq->offset, priv->vol);
+				nread = volume_access_read(d, rreq->buf, to_read, rreq->offset, priv->vol);
 				if (nread < 0) {
 					ltfs_mutex_unlock(&dpr->io_lock);
 					ret = nread;
@@ -624,7 +624,7 @@ ssize_t unified_read(struct dentry *d, char *buf, size_t size, off_t offset, voi
 			ltfs_mutex_lock(&dpr->io_lock);
 			ltfs_mutex_unlock(&d->iosched_lock);
 		}
-		nread = ltfs_fsraw_read(d, buf, size, offset, priv->vol);
+		nread = volume_access_read(d, buf, size, offset, priv->vol);
 		if (nread > 0)
 			ret += nread;
 		else if (nread < 0)
@@ -646,7 +646,7 @@ out:
  * Write to a file.
  * This function inserts data in to the request list of a given dentry. It allocates a
  * dentry_priv structure if necessary. It allocates cache blocks as needed, signaling the
- * background writer thread if cache pressure occurs. It does not call ltfs_fsraw_write() directly.
+ * background writer thread if cache pressure occurs. It does not call volume_access_write() directly.
  * @param d File to write.
  * @param buf Input buffer containing the data to write.
  * @param size Number of bytes to write.
@@ -880,7 +880,7 @@ out:
                 d->change_time = d->modify_time;
                 releasewrite_mrsw(&d->meta_lock);
             }
-			/* Don't set index dirty flag here. Will be set later by ltfs_fsraw_add_extent. */
+			/* Don't set index dirty flag here. Will be set later by volume_access_add_extent. */
 			releaseread_mrsw(&priv->vol->lock);
 		}
 	}
@@ -999,7 +999,7 @@ int unified_truncate(struct dentry *d, off_t length, void *iosched_handle)
 
 		/* Tell libltfs about the truncate request */
 		ltfs_mutex_lock(&dpr->io_lock);
-		ret = ltfs_fsraw_truncate(d, length, priv->vol);
+		ret = volume_access_truncate(d, length, priv->vol);
 		ltfs_mutex_unlock(&dpr->io_lock);
 	}
 
@@ -1007,7 +1007,7 @@ int unified_truncate(struct dentry *d, off_t length, void *iosched_handle)
 	releaseread_mrsw(&priv->lock);
 
 	if (! dpr)
-		ret = ltfs_fsraw_truncate(d, length, priv->vol);
+		ret = volume_access_truncate(d, length, priv->vol);
 
 	ltfs_profiler_add_entry(priv->profiler, &priv->proflock, IOSCHED_REQ_EXIT(REQ_IOS_TRUNCATE));
 	return ret;
@@ -1189,7 +1189,7 @@ void _unified_process_index_queue(struct unified_data *priv)
 					break;
 				}
 
-				ret = ltfs_fsraw_write_data(partition_id, cache_obj, req->count, 1,
+				ret = volume_access_write_data(partition_id, cache_obj, req->count, 1,
 					&extent->start.block, priv->vol);
 				if (ret < 0) {
 					/* Index partition writer: failed to write data to the tape (%d) */
@@ -1283,7 +1283,7 @@ void _unified_process_data_queue(enum request_state queue, struct unified_data *
 			} else if (req->state == REQUEST_DP || queue == REQUEST_PARTIAL) {
 				if (dentry_priv->write_ip) {
 					char *cache_obj = cache_manager_get_object_data(req->write_cache);
-					ret = ltfs_fsraw_write(dentry, cache_obj, req->count, req->offset,
+					ret = volume_access_write(dentry, cache_obj, req->count, req->offset,
 						partition_id, false, priv->vol);
 					if (ret < 0) {
 						/* Data partition writer: failed to write data to the tape (%d) */
@@ -1314,7 +1314,7 @@ void _unified_process_data_queue(enum request_state queue, struct unified_data *
 		if (! TAILQ_EMPTY(&local_req_list)) {
 			TAILQ_FOREACH_SAFE(req, &local_req_list, list, req_aux) {
 				char *cache_obj = cache_manager_get_object_data(req->write_cache);
-				ret = ltfs_fsraw_write(dentry, cache_obj, req->count, req->offset,
+				ret = volume_access_write(dentry, cache_obj, req->count, req->offset,
 					partition_id, false, priv->vol);
 				if (ret < 0) {
 					/* Data partition writer: failed to write data to the tape (%d) */
@@ -1412,7 +1412,7 @@ int _unified_get_dentry_priv(struct dentry *d, struct dentry_priv **dentry_priv,
 		dpr->write_ip = false;
 
 	d->iosched_priv = dpr;
-	ltfs_fsraw_get_dentry(d, priv->vol);
+	volume_access_get_dentry(d, priv->vol);
 	*dentry_priv = dpr;
 	return 0;
 }
@@ -1526,7 +1526,7 @@ void _unified_clear_alt_extentlist(bool save, struct dentry_priv *dpr, struct un
 		if (save) {
 			TAILQ_FOREACH_SAFE(ext, &dpr->alt_extentlist, list, aux) {
 				TAILQ_REMOVE(&dpr->alt_extentlist, ext, list);
-				ret = ltfs_fsraw_add_extent(dpr->dentry, ext, false, priv->vol);
+				ret = volume_access_add_extent(dpr->dentry, ext, false, priv->vol);
 				if (ret < 0)
 					ltfsmsg(AIU0017W, ret);
 				free(ext);
@@ -1963,7 +1963,7 @@ int _unified_flush_unlocked(struct dentry *d, struct unified_data *priv)
 			_unified_merge_requests(TAILQ_PREV(req, req_struct, list), req, NULL, dpr, priv);
 		else {
 			req_cache = cache_manager_get_object_data(req->write_cache);
-			ret = ltfs_fsraw_write(d, req_cache, req->count, req->offset, dp_id, false, priv->vol);
+			ret = volume_access_write(d, req_cache, req->count, req->offset, dp_id, false, priv->vol);
 			if (ret < 0) {
 				ltfsmsg(AIU0015E, (int)ret);
 				(void)_unified_write_index_after_perm(ret, priv);
@@ -2059,7 +2059,7 @@ void _unified_free_dentry_priv_conditional(struct dentry *d, uint32_t target_han
 		ltfs_mutex_destroy(&dpr->io_lock);
 		free(dpr);
 		d->iosched_priv = NULL;
-		ltfs_fsraw_put_dentry(d, priv->vol);
+		volume_access_put_dentry(d, priv->vol);
 	}
 }
 
@@ -2093,7 +2093,7 @@ void _unified_free_dentry_priv(struct dentry *d, struct unified_data *priv)
 	ltfs_mutex_destroy(&dpr->io_lock);
 	free(dpr);
 	d->iosched_priv = NULL;
-	ltfs_fsraw_put_dentry(d, priv->vol);
+	volume_access_put_dentry(d, priv->vol);
 }
 
 /**
@@ -2166,7 +2166,7 @@ void _unified_unset_write_ip(struct dentry_priv *dpr, struct unified_data *priv)
  * TODO: there are a few error conditions that really are transient: ENOMEM from libltfs and
  *       maybe some types of device/driver errors. For these, it is desirable to keep the failed
  *       request around, at least for a few retries.
- * @param write_req Return code from ltfs_fsraw_write() or ltfs_fsraw_write_data().
+ * @param write_req Return code from volume_access_write() or volume_access_write_data().
  * @param req Request that could not be written.
  * @param dpr dentry_priv to which the request belongs.
  * @param priv I/O scheduler data.
@@ -2290,7 +2290,7 @@ int _unified_write_index_after_perm(int write_ret, struct unified_data *priv)
 	}
 
 	ltfsmsg(AIU0020I, (int)err_pos.partition, (unsigned long long)err_pos.block, blocksize);
-	ret = ltfs_fsraw_cleanup_extent(priv->vol->index->root, err_pos, blocksize, priv->vol);
+	ret = volume_access_cleanup_extent(priv->vol->index->root, err_pos, blocksize, priv->vol);
 	if (ret < 0) {
 		ltfsmsg(AIU0021E, "extent cleanup", ret);
 		return ret;
@@ -2371,6 +2371,8 @@ struct iosched_ops *iosched_get_ops(void)
 {
 	return &unified_ops;
 }
+
+LTFS_DEFINE_PLUGIN_ABI(iosched_get_plugin_abi, LTFS_PLUGIN_TYPE_IOSCHED, struct iosched_ops)
 
 #ifndef mingw_PLATFORM
 extern char iosched_unified_dat[];

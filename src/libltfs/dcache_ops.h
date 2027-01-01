@@ -49,6 +49,7 @@
 #ifndef __dcache_ops_h
 #define __dcache_ops_h
 
+#include "plugin_abi.h"
 #include "ltfs.h"
 
 #include <sys/types.h>
@@ -260,6 +261,7 @@ struct dcache_ops {
 };
 
 struct dcache_ops *dcache_get_ops(void);
+const struct ltfs_plugin_abi *dcache_get_plugin_abi(void);
 const char *dcache_get_message_bundle_name(void **message_data);
 
 #endif /* __dcache_ops_h */

@@ -50,6 +50,8 @@
 #ifndef __PLUGIN_H__
 #define __PLUGIN_H__
 
+#include <stddef.h>
+
 #include "config_file.h"
 
 struct libltfs_plugin {
@@ -63,13 +65,28 @@ struct libltfs_plugin {
  * This function may be called multiple times for the same plugin.
  * It is not reentrant.
  * @param pl Plugin structure to populate.
- * @param type Plugin type, must be "iosched", "changer", "kmi" or "driver".
+ * @param type Plugin type, must be "iosched", "tape", "dcache" or "kmi". A "changer" plugin
+ *             is loaded with changer_plugin_load() of libaltfschanger.
  * @param name The name of the plugin to load.
  * @param config Configuration structure to search for the plugin path.
  * @return 0 on success or a negative value on error.
  */
 int plugin_load(struct libltfs_plugin *pl, const char *type, const char *name,
 				struct config_file *config);
+
+/**
+ * Load a plugin whose operation table is defined by a layer above libaltfs.
+ * libaltfs knows such a type by its symbol names only, so the caller gives the size of the
+ * table it was built with, and the plugin is rejected when its ABI descriptor has another size.
+ * @param pl Plugin structure to populate.
+ * @param type Plugin type, must be "changer".
+ * @param name The name of the plugin to load.
+ * @param config Configuration structure to search for the plugin path.
+ * @param table_size sizeof() of the operation table structure of the caller.
+ * @return 0 on success or a negative value on error.
+ */
+int plugin_load_table(struct libltfs_plugin *pl, const char *type, const char *name,
+					  struct config_file *config, size_t table_size);
 
 /**
  * Unload a previously loaded plugin. This should be called once for each call to @plugin_load.

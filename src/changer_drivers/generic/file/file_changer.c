@@ -89,6 +89,7 @@
 #define FILE_CHANGER_SLOTS       "slots"
 #define FILE_CHANGER_IE          "ie"
 #define FILE_CHANGER_DRIVES      "drives"
+#define FILE_CHANGER_DRIVE_DIR_ENV "ALTFS_FILE_DRIVE_DIR"
 #define FILE_CHANGER_CARTRIDGES  "cartridges"
 #define FILE_CHANGER_DRIVE_PREFIX "Drive_"
 #define FILE_CHANGER_DRIVE_LINK  (36)	/* BARCODE_SIZE of the tape file backend: the drive file is exactly this long */
@@ -102,6 +103,7 @@ struct file_changer {
 	bool                prevent_supported;
 	unsigned int        move_ms;
 	unsigned int        inventory_ms;
+	unsigned int        elements_ms;	/* READ ELEMENT STATUS of the whole library takes this long */
 	uint16_t            dt_start;	/* from the conf: drives are numbered from here in name order */
 	uint16_t            transport_start;
 	uint16_t            transport_count;
@@ -1035,6 +1037,11 @@ int file_changer_open(const char *devname, void **handle)
 		return -EDEV_NO_MEMORY;
 	}
 
+	/* The tape file backend of this process finds the drives of the library by serial
+	 * number in this directory (FILEDEBUG_DRIVE_DIR_ENV there) */
+	_path(conf, sizeof(conf), dir, FILE_CHANGER_DRIVES, NULL);
+	setenv(FILE_CHANGER_DRIVE_DIR_ENV, conf, 1);
+
 	_path(conf, sizeof(conf), dir, FILE_CHANGER_CONF, NULL);
 	_library_identity(dir, &priv->info);
 	priv->info.barcode_reader = _conf_bool(conf, "barcode_reader", true);
@@ -1044,6 +1051,7 @@ int file_changer_open(const char *devname, void **handle)
 	priv->prevent_supported   = _conf_bool(conf, "prevent_supported", true);
 	priv->move_ms             = (unsigned int)_conf_ulong(conf, "move_ms", 0);
 	priv->inventory_ms        = (unsigned int)_conf_ulong(conf, "inventory_ms", 0);
+	priv->elements_ms         = (unsigned int)_conf_ulong(conf, "elements_ms", 0);
 	priv->transport_start     = (uint16_t)_conf_ulong(conf, "transport_start", 1);
 	priv->transport_count     = (uint16_t)_conf_ulong(conf, "transport_count", 1);
 	priv->dt_start            = (uint16_t)_conf_ulong(conf, "dt_start", 257);
@@ -1185,6 +1193,9 @@ int file_changer_get_elements(void *handle, enum changer_element_type type, uint
 	ret = _enter(priv, "get_elements", NULL);
 	if (ret < 0)
 		return ret;
+	/* A large library needs minutes to report every element; one element is quick */
+	if (type == CHANGER_ELEMENT_ANY && !count)
+		_sleep_ms(priv->elements_ms);
 
 	ret = _load_elements(priv, &list, &total);
 	if (ret < 0)
@@ -1449,3 +1460,5 @@ struct changer_ops *changer_get_ops(void)
 {
 	return &file_changer_handler;
 }
+
+LTFS_DEFINE_PLUGIN_ABI(changer_get_plugin_abi, LTFS_PLUGIN_TYPE_CHANGER, struct changer_ops)

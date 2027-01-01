@@ -125,6 +125,15 @@ struct changer_inventory {
 };
 
 struct changer;
+struct libltfs_plugin;
+struct config_file;
+
+/**
+ * Load a changer plugin. The plugin is rejected before its function table is
+ * asked for when its ABI descriptor does not describe the struct changer_ops
+ * this layer was built with. Unload it with plugin_unload().
+ */
+int changer_plugin_load(struct libltfs_plugin *pl, const char *name, struct config_file *config);
 
 /** Load the layer's message bundle; the caller keeps the handle for changer_unload_messages(). */
 int changer_load_messages(void **handle);
@@ -154,6 +163,13 @@ int changer_rescan(struct changer *ch, bool deep);
 int changer_inventory(struct changer *ch, struct changer_inventory *out);
 void changer_inventory_free(struct changer_inventory *inv);
 
+/**
+ * When the whole library was last read. A cartridge leaves the tables at no other time, so
+ * a caller that keeps something for each cartridge looks for the ones that are gone when
+ * this changes. Nothing is copied and no command goes to the device.
+ */
+void changer_inventory_time(struct changer *ch, struct ltfs_timespec *when);
+
 /** Table lookups. -LTFS_BARCODE_AMBIGUOUS for a duplicate barcode. */
 int changer_find_tape(struct changer *ch, const char *barcode, struct changer_tape *out);
 int changer_find_drive(struct changer *ch, const char *serial, struct changer_drive *out);
@@ -163,6 +179,12 @@ int changer_element_at(struct changer *ch, uint16_t address, struct changer_elem
 
 /** First empty, accessible storage element at or after near (wrapping around), just read */
 int changer_free_slot(struct changer *ch, uint16_t near, uint16_t *address);
+
+/**
+ * In a process forked from the one that owns the changer: drop the descriptors of the
+ * device without a command to it. Nothing else of ch is to be used in this process.
+ */
+void changer_close_raw(struct changer *ch);
 
 /** Move the cartridge into the drive. 0 when it is already there. */
 int changer_load(struct changer *ch, const char *barcode, const char *serial);
@@ -187,10 +209,14 @@ int changer_import(struct changer *ch, const char *barcode);
 int changer_wait_ready(struct changer *ch, unsigned seconds);
 
 /**
- * TEST UNIT READY to collect a unit attention the device may be holding for
- * us, and re-read what it says has changed. A daemon calls it when idle.
+ * Bring the tables in line with the device: TEST UNIT READY, and when the device answers
+ * with a unit attention (a cartridge was put in or taken out at the panel, a door was
+ * closed), READ ELEMENT STATUS of what it says has changed, which is the whole library in
+ * most cases and may take minutes. Every operation of this layer starts with the same
+ * step. A caller runs it before it checks a request against the tables. Nothing else
+ * changes the tables: the functions that read them return what was committed last.
  */
-int changer_check_attention(struct changer *ch);
+int changer_refresh_inventory(struct changer *ch);
 
 const char *changer_tape_state_name(enum changer_tape_state state);
 

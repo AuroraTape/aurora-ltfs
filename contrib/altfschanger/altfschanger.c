@@ -536,7 +536,7 @@ int main(int argc, char **argv)
 		return ALTFSCHANGER_USAGE_ERROR;
 	}
 
-	ret = plugin_load(&plugin, "changer", opt.backend, opt.config);
+	ret = changer_plugin_load(&plugin, opt.backend, opt.config);
 	if (ret < 0) {
 		ltfsmsg(ACH0002E, opt.backend, ret);
 		return ALTFSCHANGER_OPERATIONAL_ERROR;

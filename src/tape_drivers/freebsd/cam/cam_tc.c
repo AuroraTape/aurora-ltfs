@@ -207,11 +207,12 @@ int camtape_parse_opts(void *device, void *opt_args)
 	struct camtape_data *softc = (struct camtape_data *)device;
 	int ret;
 
-	/* fuse_opt_parse can handle a NULL device parameter just fine */
+	/* The options are of the process, not of a device: device may be NULL */
 	ret = fuse_opt_parse(args, &global_data, camtape_global_opts, null_parser);
 	if (ret < 0) {
 		ltfsmsg(ATC0010I, ret);
-		ltfs_profiler_add_entry(softc->profiler, NULL, TAPEBEND_REQ_EXIT(REQ_TC_PARSEOPTS));
+		if (softc)
+			ltfs_profiler_add_entry(softc->profiler, NULL, TAPEBEND_REQ_EXIT(REQ_TC_PARSEOPTS));
 		return ret;
 	}
 
@@ -223,7 +224,8 @@ int camtape_parse_opts(void *device, void *opt_args)
 			global_data.crc_checking = 0;
 		else {
 			ltfsmsg(ATC0011E, global_data.str_crc_checking);
-			ltfs_profiler_add_entry(softc->profiler, NULL, TAPEBEND_REQ_EXIT(REQ_TC_PARSEOPTS));
+			if (softc)
+				ltfs_profiler_add_entry(softc->profiler, NULL, TAPEBEND_REQ_EXIT(REQ_TC_PARSEOPTS));
 			return -EINVAL;
 		}
 	} else
@@ -4194,6 +4196,8 @@ struct tape_ops *tape_dev_get_ops(void)
 
 	return &camtape_drive_handler;
 }
+
+LTFS_DEFINE_PLUGIN_ABI(tape_dev_get_plugin_abi, LTFS_PLUGIN_TYPE_TAPE, struct tape_ops)
 
 extern char tape_freebsd_cam_dat[];
 

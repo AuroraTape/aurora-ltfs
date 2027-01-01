@@ -2,7 +2,8 @@
 
 libaltfs talks to everything outside itself through plugins: shared
 libraries loaded at start that each implement one function table. There are
-four tables, declared in `src/libltfs/`:
+five tables, four declared in `src/libltfs/` and the medium changer table in
+`src/libaltfschanger/`:
 
 | Kind | Table | Declared in | Dispatch layer | Implementations |
 |:---|:---|:---|:---|:---|
@@ -10,14 +11,17 @@ four tables, declared in `src/libltfs/`:
 | I/O scheduler | `struct iosched_ops` | `iosched_ops.h` | `iosched.c` | `src/iosched/` (`unified`, `fcfs`) |
 | Dentry cache | `struct dcache_ops` | `dcache_ops.h` | `dcache.c` | none in this tree |
 | Key manager (KMI) | `struct kmi_ops` | `kmi_ops.h` | `kmi.c` | `src/kmi/` (`simple`, `flatfile`) |
+| Medium changer | `struct changer_ops` | `changer_ops.h` | `libaltfschanger/changer.c` | `src/changer_drivers/` (`sg`, `file`) |
 
 The dispatch layer is the only code that holds a pointer to the table. The
 rest of libaltfs calls `tape_*()`, `iosched_*()`, `dcache_*()` and `kmi_*()`
 functions, and that is where the locking, the retries and the state that is
-common to every implementation live. This document describes each table:
-when its operations are called, what they must return and what the dispatch
-layer does around them. How a FUSE request travels through these layers is
-the subject of the components design document (`COMPONENTS.md`).
+common to every implementation live. The medium changer layer wraps its table
+the same way; its operations are described in `COMPONENTS.md`. This document
+describes each libaltfs table: when its operations are called, what they must
+return and what the dispatch layer does around them. How a FUSE request
+travels through these layers is the subject of the components design document
+(`COMPONENTS.md`).
 
 ## Loading a plugin
 
@@ -26,31 +30,119 @@ names the default of each kind with `default TYPE NAME` (the file and its
 local companion are described in the
 [configuration guide](../../user/CONFIGURATION.md)). `plugin_load()` in
 `src/libltfs/plugin.c` looks the path up by type and name, `dlopen()`s it and
-resolves two symbols:
+resolves three symbols:
 
-| Type | Table symbol | Message bundle symbol |
-|:---|:---|:---|
-| `tape` | `tape_dev_get_ops` | `tape_dev_get_message_bundle_name` |
-| `iosched` | `iosched_get_ops` | `iosched_get_message_bundle_name` |
-| `dcache` | `dcache_get_ops` | `dcache_get_message_bundle_name` |
-| `kmi` | `kmi_get_ops` | `kmi_get_message_bundle_name` |
+| Type | ABI descriptor symbol | Table symbol | Message bundle symbol |
+|:---|:---|:---|:---|
+| `tape` | `tape_dev_get_plugin_abi` | `tape_dev_get_ops` | `tape_dev_get_message_bundle_name` |
+| `iosched` | `iosched_get_plugin_abi` | `iosched_get_ops` | `iosched_get_message_bundle_name` |
+| `changer` | `changer_get_plugin_abi` | `changer_get_ops` | `changer_get_message_bundle_name` |
+| `dcache` | `dcache_get_plugin_abi` | `dcache_get_ops` | `dcache_get_message_bundle_name` |
+| `kmi` | `kmi_get_plugin_abi` | `kmi_get_ops` | `kmi_get_message_bundle_name` |
 
-Both symbols are required; a missing one is `-LTFS_PLUGIN_LOAD`. The table
-function returns the address of a statically initialised `struct`. The
-message function returns the name of the plugin's ICU message bundle and a
-pointer to its compiled data (the `AT*`, `AIU*`, `AKS*`, ... messages under
-`messages/`), or `NULL` when the plugin has none; a bundle is registered with
-`ltfsprintf_load_plugin()` so that `ltfsmsg()` resolves the plugin's IDs.
-`plugin.c` also knows the names `changer` and `crepos`; nothing in this tree
-implements them.
+All three are required; a missing one is `-LTFS_PLUGIN_LOAD`. The descriptor
+function returns a pointer to a statically initialised
+`struct ltfs_plugin_abi`; the table function returns the address of a
+statically initialised `struct`; the message function returns the name of the
+plugin's ICU message bundle and a pointer to its compiled data (the `AT*`,
+`AIU*`, `AKS*`, ... messages under `messages/`), or `NULL` when the plugin has
+none. A bundle is registered with `ltfsprintf_load_plugin()` so that
+`ltfsmsg()` resolves the plugin's IDs. The configuration parser also accepts
+the type `crepos`; it has no operation table in this tree and `plugin_load()`
+rejects it as an unsupported plugin type.
 
-Every table is complete or the plugin is rejected: the dispatch layer walks
-the table as an array of pointers and fails with `-LTFS_PLUGIN_INCOMPLETE`
-when one is `NULL` (`tape_device_open()`, `iosched_init()`, `kmi_init()`,
-`dcache_init()`). A backend that does not support an operation implements it
-and returns an error code (`-EDEV_UNSUPPORTED_FUNCTION` for a drive
-operation), or does nothing and returns 0 where the interface says that is
-acceptable.
+Each of the tape, I/O scheduler, KMI and dentry cache tables is complete or
+the plugin is rejected: once the table layout has been validated, the
+dispatch layer walks the table as an array of pointers and fails with
+`-LTFS_PLUGIN_INCOMPLETE` when one is `NULL` (`tape_device_open()`,
+`iosched_init()`, `kmi_init()`, `dcache_init()`). The changer table is
+checked by `_check_ops()` in `src/libaltfschanger/changer.c`; see "Plugin
+ABI" below for the entries it checks. A backend that does not support an
+operation implements it and returns an error code
+(`-EDEV_UNSUPPORTED_FUNCTION` for a drive operation), or does nothing and
+returns 0 where the interface says that is acceptable.
+
+### Plugin ABI (version 2)
+
+The operation tables are C structures compiled into the plugin, so a plugin
+built from older headers may have a shorter table, and one built with changed
+members or signatures may have function pointers at the wrong offsets. The
+host must not scan or call the table until it has checked which layout the
+plugin provides. `src/libltfs/plugin_abi.h` defines the descriptor and
+`LTFS_PLUGIN_ABI_VERSION` (currently 2). Every version 2 plugin exports
+`<prefix>_get_plugin_abi()`, which returns a pointer to a static
+`struct ltfs_plugin_abi`:
+
+- `magic` is `LTFS_PLUGIN_ABI_MAGIC`.
+- `abi_version` is the `LTFS_PLUGIN_ABI_VERSION` the plugin was built against.
+- `type` is one of `enum ltfs_plugin_type_id`: `iosched`, `tape`, `changer`,
+  `dcache` or `kmi`, the five plugin types that have an operation table.
+- `table_size` is the `sizeof(struct X_ops)` the plugin was built against.
+- `reserved` must be zero in ABI version 2.
+
+`plugin_load()` resolves and calls the descriptor accessor first and
+validates the descriptor before it resolves or calls `<prefix>_get_ops()` or
+reads any entry of the table. It knows the size of the tape, I/O scheduler,
+dentry cache and KMI tables, which libaltfs declares. The changer table is
+declared by libaltfschanger, the layer above, so `plugin.c` does not include
+its header: a changer plugin is loaded with `changer_plugin_load()`
+(`src/libaltfschanger/changer.c`), which gives `sizeof(struct changer_ops)`
+to `plugin_load_table()`, and the same checks run with that size. A plugin
+rejected there is unloaded and the
+load returns `-LTFS_PLUGIN_LOAD` with a diagnostic naming the plugin type and
+name:
+
+| Condition | Message |
+|:---|:---|
+| descriptor symbol missing (a version 1 plugin) | `ALP0132E` |
+| NULL descriptor, bad magic or non-zero `reserved` | `ALP0133E` |
+| descriptor `type` is not the configured plugin type | `ALP0134E` |
+| `abi_version` is not `LTFS_PLUGIN_ABI_VERSION` | `ALP0135E` |
+| `table_size` is not `sizeof(struct X_ops)` | `ALP0136E` |
+| plugin type is unknown or `crepos`, or `changer` is given to `plugin_load()` | `ALP0137E` |
+
+Only a plugin that passes these checks is asked for its operation table; a
+missing table accessor (`ALP0007E`), a missing message bundle accessor
+(`ALP0009E`) or a `NULL` table (`ALP0008E`) is rejected as well.
+
+The table is a dense array of function pointers in the order its header
+declares. Every entry is required, except `close_raw` of the changer table,
+which may be `NULL` in a plugin that holds no descriptor. For the tape, I/O scheduler, KMI and dentry cache tables the
+dispatch layers reject `NULL` with `-LTFS_PLUGIN_INCOMPLETE`. The changer
+table is the exception: `_check_ops()` in `src/libaltfschanger/changer.c`
+checks only `open`, `close`, `test_unit_ready`, `get_info`, `get_elements`,
+`move`, `exchange`, `scan`, `prevent_medium_removal` and
+`allow_medium_removal`, so a `NULL` in any other entry (`is_connected`,
+`inquiry`, `get_serialnumber`, `get_device_list`, `help_message`,
+`parse_opts`, `close_raw`) passes the check. `altfschanger` calls some of
+those entries without a `NULL` check, and its direct path calls `ops->open`
+without `_check_ops()` at all, so a changer plugin must initialise every
+entry but `close_raw`. A
+backend that does not support an operation represents it as a required entry
+that returns the contract's unsupported error (usually
+`-EDEV_UNSUPPORTED_FUNCTION`) or does nothing where the contract allows it.
+Adding, removing, reordering or changing the signature of an operation
+changes the table layout or size and requires a new
+`LTFS_PLUGIN_ABI_VERSION` together with matching changes to the headers,
+descriptors and host check.
+
+**Migration from version 1.** Version 1 plugins export only
+`<prefix>_get_ops()` and `<prefix>_get_message_bundle_name()` and have no
+descriptor; `plugin_load()` cannot verify their table layout and rejects
+them with `ALP0132E`. There is no compatibility mode. Rebuild the plugin
+against the current headers:
+
+- Include the operations header (it includes `plugin_abi.h`) and declare
+  `<prefix>_get_plugin_abi()` next to `<prefix>_get_ops()` in the header.
+- In the plugin source, define it with one line:
+  `LTFS_DEFINE_PLUGIN_ABI(<prefix>_get_plugin_abi, LTFS_PLUGIN_TYPE_<TYPE>, struct X_ops)`.
+  An out-of-tree plugin can instead return its own static
+  `struct ltfs_plugin_abi` filled with the constants above.
+- The table contents and `X_get_ops()` do not change if the plugin already
+  implements every operation.
+- Rebuild and reinstall all plugins together with the commands and
+  `libaltfs` that load them. A mixed installation leaves old plugins that
+  are rejected at startup; version 2 does not accept version 1 tables.
 
 ### Who loads what, and when
 
@@ -74,7 +166,7 @@ treats the name `none` as "no scheduler" / "no key manager". Then, in order:
 
 `mkaltfs`, `altfsck` and `altfsindextool` load the tape plugin named by
 `-e` (`--backend`) and the KMI named by `--kmi-backend`, and never load an
-I/O scheduler: they write through `ltfs_fsraw_*` directly. The `-o` options
+I/O scheduler: they read and write no file data. The `-o` options
 of a backend are parsed with libfuse's `fuse_opt_parse()` in every command,
 which is why `fuse_opt` appears in the plugins and in `tape_ops.h`.
 
@@ -221,24 +313,22 @@ mechanism and the device enumeration; the SCSI knowledge is already there.
 
 ## I/O scheduler (`struct iosched_ops`)
 
-The scheduler sits between `ltfs_fsops.c` and `ltfs_fsraw.c`. Without one
-(`-o iosched_backend=none`, and always in `mkaltfs`, `altfsck` and
-`altfsindextool`), `ltfs_fsops_read()`, `ltfs_fsops_write()` and the others
-call `ltfs_fsraw_*` directly and every write becomes a tape block of its
-own. With one, every file operation that touches data goes through the
-table:
+The scheduler sits between `volume_fsops.c` and `volume_access.c`. The file
+operations need one: without it they return `-LTFS_IOSCHED_INIT`. Only the
+open and the close of a directory call `volume_access_*` directly. Every file
+operation that touches data goes through the table:
 
 | Operation | Called from | Must do |
 |:---|:---|:---|
 | `init(vol)` | FUSE `init`, after the mount | Return the scheduler handle, or `NULL`, after which every file system callback fails with `-LTFS_IOSCHED_INIT` until the volume is unmounted. The block size (`vol->label->blocksize`) and the cache limits (`ltfs_min_cache_size()`, `ltfs_max_cache_size()`, the `-o min_pool_size` / `-o max_pool_size` options in MiB) are known at this point. |
 | `destroy(handle)` | FUSE `destroy` | Flush everything and free. |
-| `open(path, open_write, &dentry, handle)` | `ltfs_fsops_open()` | Open through `ltfs_fsraw_open()` and set up per-file state. |
-| `close(dentry, flush, handle)` | `ltfs_fsops_close()` | Flush the file's pending data when `flush` is set, close through `ltfs_fsraw_close()`, report a write error that happened in the background. |
-| `read(dentry, buf, size, offset, handle)` | `ltfs_fsops_read()` | Return the bytes, serving what is still in the write queue from memory and the rest with `ltfs_fsraw_read()`. |
-| `write(dentry, buf, size, offset, isupdatetime, handle)` | `ltfs_fsops_write()` | Queue the bytes. Returns the number of bytes accepted; `iosched_write()` clips it to `size`. |
-| `flush(dentry or NULL, closeflag, handle)` | `ltfs_fsops_flush()`, and before an index is written | Write the pending data of one file, or of every file, to the tape. After a full flush no data partition request may be left. |
-| `truncate(dentry, length, handle)` | `ltfs_fsops_truncate()` | Cut or extend the queued data and the file. |
-| `get_filesize(dentry, handle)` | `ltfs_fsops_getattr()` | The size including the queued writes. |
+| `open(path, open_write, &dentry, handle)` | `volume_fsops_open()` | Open through `volume_access_open()` and set up per-file state. |
+| `close(dentry, flush, handle)` | `volume_fsops_close()` | Flush the file's pending data when `flush` is set, close through `volume_access_close()`, report a write error that happened in the background. |
+| `read(dentry, buf, size, offset, handle)` | `volume_fsops_read()` | Return the bytes, serving what is still in the write queue from memory and the rest with `volume_access_read()`. |
+| `write(dentry, buf, size, offset, isupdatetime, handle)` | `volume_fsops_write()` | Queue the bytes. Returns the number of bytes accepted; `iosched_write()` clips it to `size`. |
+| `flush(dentry or NULL, closeflag, handle)` | `volume_fsops_flush()`, and before an index is written | Write the pending data of one file, or of every file, to the tape. After a full flush no data partition request may be left. |
+| `truncate(dentry, length, handle)` | `volume_fsops_truncate()` | Cut or extend the queued data and the file. |
+| `get_filesize(dentry, handle)` | `volume_fsops_getattr()` | The size including the queued writes. |
 | `update_data_placement(dentry, handle)` | after a rename or an unlink | Re-evaluate whether the file's data belongs on the index partition: the rules match on the name, and a deleted file leaves it. |
 | `set_profiler(work_dir, enable, handle)` | `ltfs.vendor.Aurora.profiler` | Start or stop the scheduler profile (`prof_iosched_*.dat`); entries carry the `REQ_IOS_*` codes. |
 
@@ -270,8 +360,8 @@ partition as well.
   cache pressure it also flushes partial requests (the `working_set`), and
   it drains the index partition queue when it holds more than
   `IP_HIGH_WATERMARK` (60 %) of the cache blocks. Data goes to the tape
-  with `ltfs_fsraw_write()`, which appends the block and adds the extent to
-  the file; the index partition copy with `ltfs_fsraw_write_data()`, whose
+  with `volume_access_write()`, which appends the block and adds the extent to
+  the file; the index partition copy with `volume_access_write_data()`, whose
   extents are collected in an alternate extent list and swapped into the
   file when its last handle is closed, provided it still matches the rules.
 - **Errors.** A write error in the background is kept in the `dentry_priv`
@@ -283,7 +373,7 @@ partition as well.
   written to the index partition at once; the same error on the index
   partition is recorded in the MAM and left to the next index write.
 - **Reads** are served from the queued requests where they overlap and from
-  the tape (`ltfs_fsraw_read()`) elsewhere; the tape reads are issued after
+  the tape (`volume_access_read()`) elsewhere; the tape reads are issued after
   the dentry lock is released.
 - **Locking.** A reader-writer lock over the whole scheduler (`priv->lock`,
   taken for write by a full flush and by the index partition writer), a
@@ -293,7 +383,7 @@ partition as well.
   the innermost.
 
 `src/iosched/fcfs.c` is the sample: one mutex, and every operation passes
-straight to `ltfs_fsraw_*`. It shows the minimum a scheduler has to do and
+straight to `volume_access_*`. It shows the minimum a scheduler has to do and
 is not meant for use.
 
 ## Dentry cache (`struct dcache_ops`)
@@ -304,7 +394,7 @@ mounts: lifecycle and work directory, the validation metrics (volume UUID,
 index generation, dirty flag), a disk image, advisory locks, and a full set
 of file system operations (`open`, `openat`, `close`, `create`, `unlink`,
 `rename`, `flush`, `readdir`, the extended attribute operations). `dcache.c`
-is the dispatch layer, and `ltfs_fsops.c` and `ltfs_fsops_raw.c` call it
+is the dispatch layer, and `volume_fsops.c` and `volume_access.c` call it
 behind `dcache_initialized()` checks at every operation that changes a
 dentry.
 
@@ -353,9 +443,10 @@ so that a key can be looked up again after a drive power-on reset.
 
 ## Adding a backend
 
-1. Implement every function of the table and the two symbols; the `file`
-   backend is the most readable tape example, `fcfs` the scheduler one,
-   `simple` the KMI one.
+1. Implement every function of the table and the three symbols (the ABI
+   descriptor accessor through `LTFS_DEFINE_PLUGIN_ABI()`, the table and the
+   message bundle accessor); the `file` backend is the most readable tape
+   example, `fcfs` the scheduler one, `simple` the KMI one.
 2. Return the codes the dispatch layer understands: `-EDEV_*` from a tape
    backend (add a constant to `ltfs_error.h` and its `AED` message when no
    existing code fits), `-LTFS_*` elsewhere.

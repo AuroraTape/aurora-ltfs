@@ -67,22 +67,131 @@
 #include "plugin.h"
 #include "tape.h"
 #include "kmi.h"
+#include "iosched_ops.h"
+#include "dcache_ops.h"
 
-int plugin_load(struct libltfs_plugin *pl, const char *type, const char *name,
-	struct config_file *config)
+/** Static description of one plugin type known to plugin_load(). */
+struct plugin_type_info {
+	const char *symbol_abi;      /**< Exported ABI descriptor accessor */
+	const char *symbol_ops;      /**< Exported operation table accessor */
+	const char *symbol_messages; /**< Exported message bundle accessor */
+	uint32_t type;               /**< enum ltfs_plugin_type_id */
+	uint32_t table_size;         /**< sizeof(struct X_ops) expected by the host, 0 when the
+	                                  table belongs to a layer above libaltfs */
+};
+
+/**
+ * Describe a plugin type.
+ * @param type Plugin type name from altfs.conf.
+ * @param[out] info Filled on success.
+ * @return true when the type is supported, false otherwise.
+ *
+ * libaltfs knows a changer plugin by its symbol names only. The operation table
+ * is defined by libaltfschanger, which gives its size to plugin_load_table().
+ */
+static bool get_plugin_type_info(const char *type, struct plugin_type_info *info)
+{
+	if (! strcmp(type, "iosched")) {
+		info->symbol_abi = "iosched_get_plugin_abi";
+		info->symbol_ops = "iosched_get_ops";
+		info->symbol_messages = "iosched_get_message_bundle_name";
+		info->type = LTFS_PLUGIN_TYPE_IOSCHED;
+		info->table_size = (uint32_t)sizeof(struct iosched_ops);
+	} else if (! strcmp(type, "tape")) {
+		info->symbol_abi = "tape_dev_get_plugin_abi";
+		info->symbol_ops = "tape_dev_get_ops";
+		info->symbol_messages = "tape_dev_get_message_bundle_name";
+		info->type = LTFS_PLUGIN_TYPE_TAPE;
+		info->table_size = (uint32_t)sizeof(struct tape_ops);
+	} else if (! strcmp(type, "changer")) {
+		info->symbol_abi = "changer_get_plugin_abi";
+		info->symbol_ops = "changer_get_ops";
+		info->symbol_messages = "changer_get_message_bundle_name";
+		info->type = LTFS_PLUGIN_TYPE_CHANGER;
+		info->table_size = 0;
+	} else if (! strcmp(type, "dcache")) {
+		info->symbol_abi = "dcache_get_plugin_abi";
+		info->symbol_ops = "dcache_get_ops";
+		info->symbol_messages = "dcache_get_message_bundle_name";
+		info->type = LTFS_PLUGIN_TYPE_DCACHE;
+		info->table_size = (uint32_t)sizeof(struct dcache_ops);
+	} else if (! strcmp(type, "kmi")) {
+		info->symbol_abi = "kmi_get_plugin_abi";
+		info->symbol_ops = "kmi_get_ops";
+		info->symbol_messages = "kmi_get_message_bundle_name";
+		info->type = LTFS_PLUGIN_TYPE_KMI;
+		info->table_size = (uint32_t)sizeof(struct kmi_ops);
+	} else {
+		return false;
+	}
+
+	return true;
+}
+
+/**
+ * Check that a plugin ABI descriptor is compatible with the host before the
+ * operation table is accessed.
+ * @param type Plugin type name, for diagnostics.
+ * @param name Plugin name, for diagnostics.
+ * @param info Expected type and table size.
+ * @param abi Descriptor returned by the plugin.
+ * @return 0 when compatible, -LTFS_PLUGIN_LOAD otherwise.
+ */
+static int check_plugin_abi(const char *type, const char *name,
+	const struct plugin_type_info *info, const struct ltfs_plugin_abi *abi)
+{
+	if (! abi || abi->magic != LTFS_PLUGIN_ABI_MAGIC) {
+		ltfsmsg(ALP0133E, type, name);
+		return -LTFS_PLUGIN_LOAD;
+	}
+
+	/* Report an unsupported version before newer fields may have changed. */
+	if (abi->abi_version != LTFS_PLUGIN_ABI_VERSION) {
+		ltfsmsg(ALP0135E, type, name, (unsigned int)abi->abi_version,
+			(unsigned int)LTFS_PLUGIN_ABI_VERSION);
+		return -LTFS_PLUGIN_LOAD;
+	}
+
+	if (abi->reserved != 0) {
+		ltfsmsg(ALP0133E, type, name);
+		return -LTFS_PLUGIN_LOAD;
+	}
+
+	if (abi->type != info->type) {
+		ltfsmsg(ALP0134E, type, name, (unsigned int)abi->type,
+			(unsigned int)info->type);
+		return -LTFS_PLUGIN_LOAD;
+	}
+
+	if (abi->table_size != info->table_size) {
+		ltfsmsg(ALP0136E, type, name, (unsigned int)abi->table_size,
+			(unsigned int)info->table_size);
+		return -LTFS_PLUGIN_LOAD;
+	}
+
+	return 0;
+}
+
+/**
+ * Load a plugin and validate its ABI descriptor against type_info.
+ * @param pl Plugin structure to populate.
+ * @param type Plugin type name from altfs.conf.
+ * @param name The name of the plugin to load.
+ * @param config Configuration structure to search for the plugin path.
+ * @param type_info Symbols, type and table size the host expects.
+ * @return 0 on success or a negative value on error.
+ */
+static int load_plugin(struct libltfs_plugin *pl, const char *type, const char *name,
+	struct config_file *config, const struct plugin_type_info *info)
 {
 	int ret;
 	const char *lib_path, *message_bundle_name;
 	void *message_bundle_data;
+	struct plugin_type_info type_info = *info;
+	const struct ltfs_plugin_abi *abi;
+	const struct ltfs_plugin_abi *(*get_abi)(void) = NULL;
 	void *(*get_ops)(void) = NULL;
 	const char *(*get_messages)(void **) = NULL;
-
-	CHECK_ARG_NULL(pl, -LTFS_NULL_ARG);
-	CHECK_ARG_NULL(type, -LTFS_NULL_ARG);
-	CHECK_ARG_NULL(name, -LTFS_NULL_ARG);
-	CHECK_ARG_NULL(config, -LTFS_NULL_ARG);
-
-	memset(pl, 0, sizeof(*pl));
 
 	lib_path = config_file_get_lib(type, name, config);
 	if (! lib_path) {
@@ -99,21 +208,28 @@ int plugin_load(struct libltfs_plugin *pl, const char *type, const char *name,
 	/* Show loading plugins */
 	ltfsmsg(ALP0072I, name, type);
 
-	/* Make sure the plugin knows how to describe its supported operations */
-	if (! strcmp(type, "iosched"))
-		get_ops = dlsym(pl->lib_handle, "iosched_get_ops");
-	else if (! strcmp(type, "tape"))
-		get_ops = dlsym(pl->lib_handle, "tape_dev_get_ops");
-	else if (! strcmp(type, "changer"))
-		get_ops = dlsym(pl->lib_handle, "changer_get_ops");
-	else if (! strcmp(type, "dcache"))
-		get_ops = dlsym(pl->lib_handle, "dcache_get_ops");
-	else if (! strcmp(type, "kmi"))
-		get_ops = dlsym(pl->lib_handle, "kmi_get_ops");
-	else if (! strcmp(type, "crepos"))
-		get_ops = dlsym(pl->lib_handle, "crepos_get_ops");
-	/* config_file_get_lib already verified that "type" contains one of the values above */
+	/*
+	 * Obtain and validate the ABI descriptor before resolving or calling the
+	 * operation table accessor or reading any entry of the table.
+	 */
+	get_abi = dlsym(pl->lib_handle, type_info.symbol_abi);
+	if (! get_abi) {
+		ltfsmsg(ALP0132E, type, name);
+		dlclose(pl->lib_handle);
+		pl->lib_handle = NULL;
+		return -LTFS_PLUGIN_LOAD;
+	}
 
+	abi = get_abi();
+	ret = check_plugin_abi(type, name, &type_info, abi);
+	if (ret < 0) {
+		dlclose(pl->lib_handle);
+		pl->lib_handle = NULL;
+		return ret;
+	}
+
+	/* Make sure the plugin knows how to describe its supported operations */
+	get_ops = dlsym(pl->lib_handle, type_info.symbol_ops);
 	if (! get_ops) {
 		ltfsmsg(ALP0007E, dlerror());
 		dlclose(pl->lib_handle);
@@ -122,20 +238,7 @@ int plugin_load(struct libltfs_plugin *pl, const char *type, const char *name,
 	}
 
 	/* Make sure the plugin knows how to describe its message bundle (if any) */
-	if (! strcmp(type, "iosched"))
-		get_messages = dlsym(pl->lib_handle, "iosched_get_message_bundle_name");
-	else if (! strcmp(type, "tape"))
-		get_messages = dlsym(pl->lib_handle, "tape_dev_get_message_bundle_name");
-	else if (! strcmp(type, "changer"))
-		get_messages = dlsym(pl->lib_handle, "changer_get_message_bundle_name");
-	else if (! strcmp(type, "dcache"))
-		get_messages = dlsym(pl->lib_handle, "dcache_get_message_bundle_name");
-	else if (! strcmp(type, "kmi"))
-		get_messages = dlsym(pl->lib_handle, "kmi_get_message_bundle_name");
-	else if (! strcmp(type, "crepos"))
-		get_messages = dlsym(pl->lib_handle, "crepos_get_message_bundle_name");
-	/* config_file_get_lib already verified that "type" contains one of the values above */
-
+	get_messages = dlsym(pl->lib_handle, type_info.symbol_messages);
 	if (! get_messages) {
 		ltfsmsg(ALP0009E, dlerror());
 		dlclose(pl->lib_handle);
@@ -157,11 +260,58 @@ int plugin_load(struct libltfs_plugin *pl, const char *type, const char *name,
 		ret = ltfsprintf_load_plugin(message_bundle_name, message_bundle_data, &pl->messages);
 		if (ret < 0) {
 			ltfsmsg(ALP0010E, type, name, ret);
+			dlclose(pl->lib_handle);
+			pl->lib_handle = NULL;
+			pl->ops = NULL;
 			return ret;
 		}
 	}
 
 	return 0;
+}
+
+int plugin_load(struct libltfs_plugin *pl, const char *type, const char *name,
+	struct config_file *config)
+{
+	struct plugin_type_info type_info;
+
+	CHECK_ARG_NULL(pl, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(type, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(name, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(config, -LTFS_NULL_ARG);
+
+	memset(pl, 0, sizeof(*pl));
+
+	/* A type without a table size here is loaded with plugin_load_table() */
+	if (! get_plugin_type_info(type, &type_info) || type_info.table_size == 0) {
+		ltfsmsg(ALP0137E, type, name);
+		return -LTFS_PLUGIN_LOAD;
+	}
+
+	return load_plugin(pl, type, name, config, &type_info);
+}
+
+int plugin_load_table(struct libltfs_plugin *pl, const char *type, const char *name,
+	struct config_file *config, size_t table_size)
+{
+	struct plugin_type_info type_info;
+
+	CHECK_ARG_NULL(pl, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(type, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(name, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(config, -LTFS_NULL_ARG);
+
+	memset(pl, 0, sizeof(*pl));
+
+	/* Only for a type whose table libaltfs does not define, and with a size to compare */
+	if (! get_plugin_type_info(type, &type_info) || type_info.table_size != 0
+		|| table_size == 0 || table_size > UINT32_MAX) {
+		ltfsmsg(ALP0137E, type, name);
+		return -LTFS_PLUGIN_LOAD;
+	}
+	type_info.table_size = (uint32_t)table_size;
+
+	return load_plugin(pl, type, name, config, &type_info);
 }
 
 int plugin_unload(struct libltfs_plugin *pl)

@@ -53,6 +53,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "libltfs/plugin_abi.h"
 #include "libltfs/tape_ops.h"	/* struct tc_inq, struct tc_drive_info and the length limits */
 
 #ifdef __cplusplus
@@ -203,10 +204,18 @@ struct changer_ops {
 
 	/** Parse plugin specific options (a struct fuse_args *). */
 	int (*parse_opts)(void *handle, void *opt_args);
+
+	/**
+	 * Give up the descriptors of the device in this process and send it nothing: for a
+	 * process that was forked from the one that talks to the changer. The handle is of no
+	 * use afterwards. May be NULL in a plugin that holds no descriptor.
+	 */
+	void (*close_raw)(void *handle);
 };
 
-/** Every plugin exports these two. */
+/** Every plugin exports these three. */
 struct changer_ops *changer_get_ops(void);
+const struct ltfs_plugin_abi *changer_get_plugin_abi(void);
 const char *changer_get_message_bundle_name(void **message_data);
 
 /** Name of an element type for messages and listings. */

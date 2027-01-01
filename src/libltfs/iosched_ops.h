@@ -49,6 +49,7 @@
 #ifndef __iosched_ops_h
 #define __iosched_ops_h
 
+#include "plugin_abi.h"
 #include "ltfs.h"
 
 /**
@@ -80,6 +81,7 @@ struct iosched_ops {
 };
 
 struct iosched_ops *iosched_get_ops(void);
+const struct ltfs_plugin_abi *iosched_get_plugin_abi(void);
 const char *iosched_get_message_bundle_name(void **message_data);
 
 /**

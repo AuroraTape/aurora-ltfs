@@ -15,6 +15,7 @@ plugin tape itdtimg __LIBDIR__/altfs/libtape-itdtimg.so
 
 # Medium changer plugins
 # Syntax: plugin changer PLUGIN-NAME PLUGIN-PATH
+__PLATFORM_CHANGERS__
 plugin changer file __LIBDIR__/altfs/libchanger-file.so
 
 # I/O scheduler plugins
@@ -32,8 +33,8 @@ plugin kmi simple __LIBDIR__/altfs/libkmi-simple.so
 # Default plugins
 # Syntax: default PLUGIN-TYPE PLUGIN-NAME
 # The PLUGIN-NAME must be one of those defined using a "tape", "iosched" or "kmi" line.
-# For a PLUGIN-TYPE of iosched, the special "none" name may be used to indicate that
-# no I/O scheduler should be used by default.
+# For a PLUGIN-TYPE of kmi, the special "none" name means that no key manager is used by
+# default. An I/O scheduler is required: "none" is not a scheduler.
 default tape __DEFAULT_TAPE__
 default iosched __DEFAULT_IOSCHED__
 default kmi __DEFAULT_KMI__

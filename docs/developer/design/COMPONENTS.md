@@ -17,15 +17,15 @@ it at run time.
 |:--|:--|:--|
 | `altfs` | `src/cmd/altfs/` | The FUSE daemon: option parsing and start-up in `altfs.c`, the FUSE-to-libaltfs bridge in `ltfs_fuse.c` |
 | `mkaltfs` | `src/cmd/mkaltfs/` | Formats a cartridge: partitions, labels, the first index on both partitions (`ltfs_format_tape()`), or wipes it (`ltfs_unformat_tape()`) |
-| `altfsck` | `src/cmd/altfsck/` | Checks and repairs a volume: mounts with the recovery flags of `ltfs_mount()`, recovers a missing EOD, rolls back to an earlier index generation with `ltfs_traverse_index_*()` and `ltfs_write_index()` |
+| `altfsck` | `src/cmd/altfsck/` | Checks and repairs a volume, rolls it back to an earlier index generation and lists the rollback points. The command parses the options, prints the tables and maps the result to its exit code; the work is done by `ltfs_check.c` of libaltfs |
 | `altfsindextool` | `src/cmd/altfsindextool/` | Reads the indexes off a partition into files, or checks an index file against the volume, without mounting |
 | `altfschanger` | `contrib/altfschanger/` | Sends single operations to a tape library's medium changer: plugin operations by element address (element status, MOVE, EXCHANGE, re-inventory) and cartridge operations of the changer layer by barcode and drive serial (load, return, swap, export, import); a development tool for testing the plugins and the layer and driving a library by hand, built with the tree but not installed; no libaltfs volume involved |
 | `altfsctl` | `src/cmd/altfsctl/` | Python; sets up the Linux `altfs@<serial>.service` unit, no libaltfs involved |
 | `altfs_ordered_copy` | `src/cmd/altfs_ordered_copy/` | Python; copies files in tape order using the `ltfs.*` extended attributes of a mounted volume |
-| libaltfs | `src/libltfs/` | The library: volume, index and dentry structures, the file system operations, the tape layer, index XML, plugin loading, messages and tracing |
+| libaltfs | `src/libltfs/` | The library: volume, index and dentry structures, the file system operations, the tape layer, index XML, plugin loading, messages and tracing. `ltfs_check.c` holds the check, the rollback and the list of rollback points of a volume (`ltfs_check_volume()`, `ltfs_rollback()`, `ltfs_list_rollback_points()`, `ltfs_erase_history()`): it mounts with the recovery flags of `ltfs_mount()`, recovers a missing EOD, and rolls back with `ltfs_traverse_index_*()` and `ltfs_write_index()`. The functions return libaltfs error codes and a result structure and print nothing, so any program that holds a volume can call them |
 | tape backends | `src/tape_drivers/` | One plugin per operating system interface: `linux/sg`, `osx/iokit`, `freebsd/cam`, `netbsd/scsipi-ibmtape`, and the drive-less `generic/file` (a directory that emulates a cartridge) and `generic/itdtimg` (a drive dump image). Vendor-specific tables and helpers shared by all of them are in `ibm_tape.c`, `hp_tape.c`, `quantum_tape.c` and `vendor_compat.c` |
-| libaltfschanger | `src/libaltfschanger/` | The changer layer (`changer.c`): the only holder of a changer plugin's operation table. Keeps a table of the cartridges and drives of one library, rebuilt from a full READ ELEMENT STATUS, and moves cartridges by barcode and drive serial after reading the elements the move touches; re-reads what a unit attention reports and never repeats a move whose outcome is unknown. Knows nothing of volumes or tape drives |
-| changer backends | `src/changer_drivers/` | One plugin per changer interface: so far the drive-less `generic/file`, a tape library emulated on a directory whose drive files are the drive-link files of the `generic/file` tape backend. `smc_sense.c` maps SMC sense data to `EDEV_*` for all of them. The operation table is `src/libaltfschanger/changer_ops.h` |
+| libaltfschanger | `src/libaltfschanger/` | The changer layer (`changer.c`): the only holder of a changer plugin's operation table. Keeps a table of the cartridges and drives of one library, rebuilt from a full READ ELEMENT STATUS, and moves cartridges by barcode and drive serial after reading the elements the move touches; re-reads what a unit attention reports and never repeats a move whose outcome is unknown. It knows nothing of volumes or tape drives. On top of it, the tape library (`tapelib*.c`, Linux): which drives and cartridges are used, the actions on them (move, mount, format, check), what is known of each cartridge and drive, and the tree of files that shows all of this, offered as the operation table `tapelib_fsops`. The actions are also functions of their own (`tapelib_tape_move()`, `tapelib_volume_mount()` and the others in `tapelib.h`), which the tree calls and a front end without a tree can call. A front end gives it the functions that serve a mounted volume (`struct tapelib_host`) |
+| changer backends | `src/changer_drivers/` | One plugin per changer interface: `linux/sg` (SMC commands over `/dev/sg`, found by INQUIRY peripheral type 08h and opened by serial number, with path failover across the `/dev/sg` devices that reach the same changer), and the drive-less `generic/file`, a tape library emulated on a directory whose drive files are the drive-link files of the `generic/file` tape backend. `smc.c` builds the SMC command blocks and interprets their data for every OS interface; `smc_sense.c` maps SMC sense data to `EDEV_*` for all of them. The operation table is `src/libaltfschanger/changer_ops.h` |
 | I/O schedulers | `src/iosched/` | `unified.c`, the default scheduler, and `fcfs.c`, a minimal first-come-first-served implementation that `-o iosched_backend=fcfs` selects; it exists as a reference, not for use |
 | key managers | `src/kmi/` | `simple.c` (the key comes from the mount options) and `flatfile.c` (from a file) |
 
@@ -48,9 +48,9 @@ serves file operations.
   |  struct fuse_operations ltfs_ops; one handler per FUSE call;             |
   |  open-file table; errno conversion with errormap_fuse_error()            |
   +--------------------------------------------------------------------------+
-       |  ltfs_fsops_*()                       libaltfs error codes (-LTFS_*)
+       |  volume_fsops_*()                       libaltfs error codes (-LTFS_*)
   +--------------------------------------------------------------------------+
-  |  libaltfs: file system operations         src/libltfs/ltfs_fsops.c       |
+  |  libaltfs: file system operations         src/libltfs/volume_fsops.c       |
   |  path lookup, dentry tree, attributes, xattrs (xattr.c), rename, unlink; |
   |  takes the volume lock, waits for revalidation                           |
   +--------------------------------------------------------------------------+
@@ -60,9 +60,9 @@ serves file operations.
   |  write requests queued per file in cache blocks of one tape block;       |
   |  a writer thread writes them in order; reads pass through                |
   +--------------------------------------------------------------------------+
-       |  ltfs_fsraw_read/write()
+       |  volume_access_read/write()
   +--------------------------------------------------------------------------+
-  |  libaltfs: raw format layer               src/libltfs/ltfs_fsops_raw.c   |
+  |  libaltfs: volume access layer              src/libltfs/volume_access.c  |
   |  extents <-> tape blocks: seek to the block of an extent, read it;       |
   |  append a block, record the extent in the dentry, mark the index dirty   |
   +--------------------------------------------------------------------------+
@@ -93,11 +93,20 @@ operation the daemon supports (plus `setattr_x` and `fsetattr_x` on macOS).
 Each handler fetches the daemon's state,
 `struct ltfs_fuse_data`, from `fuse_get_context()->private_data`, converts
 the FUSE arguments (paths, `struct stat`, open flags), calls one or a few
-`ltfs_fsops_*()` functions, and converts the result at the boundary with
+functions of the operation table it was given (`struct ltfs_fsops`,
+`src/libltfs/ltfs_fsops.h`), and converts the result at the boundary with
 `errormap_fuse_error()` (`src/libltfs/arch/errormap.c`): a libaltfs code
 such as `-LTFS_RDONLY_FILE` becomes `-EACCES`, an unknown code `-EIO`, and
 a value that already looks like an errno is passed through. The bridge
 itself never returns `-errno` from libaltfs paths.
+
+The table is `volume_fsops` for a volume, whose functions are the
+`volume_fsops_*()` described below, and `tapelib_fsops` of libaltfschanger
+for the mount of a tape library. The bridge knows which of the two it
+serves: mount, unmount and `statfs` are not in the table, and the handlers
+branch on it for the owner of the files and for direct I/O. `altfs.c` has
+the sequence up to `fuse_main()` for both, and for a tape library the
+functions that serve each mounted volume in a child process.
 
 The bridge keeps the only state that FUSE needs and libaltfs does not: a
 hash table of open file handles (`file_table`, one `struct file_info` per
@@ -113,7 +122,7 @@ file) and calls `ltfs_unmount()`, which writes the final index.
 
 ### File system operations
 
-`ltfs_fsops.c` is libaltfs's own file system API, independent of FUSE; the
+`volume_fsops.c` is libaltfs's own file system API, independent of FUSE; the
 commands use parts of it too (`altfsck`, `altfsindextool`). Every
 operation:
 
@@ -125,11 +134,11 @@ operation:
 3. does the work on the dentry and marks the index dirty
    (`ltfs_set_index_dirty()`) when metadata changed.
 
-Data goes through the scheduler: `ltfs_fsops_write()` and
-`ltfs_fsops_read()` call `iosched_write()` and `iosched_read()`;
-`ltfs_fsops_open()` takes a `use_iosched` flag, and the bridge passes
-`false` only for directories (`opendir`). `ltfs_fsops_close()` counts the
-file's blocks (`ltfs_fsops_update_used_blocks()`) before `iosched_close()`
+Data goes through the scheduler: `volume_fsops_write()` and
+`volume_fsops_read()` call `iosched_write()` and `iosched_read()`;
+`volume_fsops_open()` takes a `use_iosched` flag, and the bridge passes
+`false` only for directories (`opendir`). `volume_fsops_close()` counts the
+file's blocks (`volume_fsops_update_used_blocks()`) before `iosched_close()`
 hands the last partial request to the tape, so the figure the index gets
 is the one the scheduler saw.
 
@@ -158,7 +167,7 @@ to 1 MiB that may arrive out of order. The interface is
 `REQUEST_DP` when full and ready for the data partition, and `REQUEST_IP`
 once written to the data partition when the file also goes to the index
 partition. A background writer thread (`_unified_writer_thread()`) takes
-the queues in that order and calls `ltfs_fsraw_write()` for each block,
+the queues in that order and calls `volume_access_write()` for each block,
 so the tape sees full blocks in file order whatever order FUSE delivered.
 Files whose name and size match the volume's data placement policy
 (`index_criteria.c`, the `-o rules` option and the policy stored in the
@@ -167,7 +176,7 @@ partition afterwards, so that small files can be read from the index
 partition without a long locate.
 
 Reads are not cached: `unified_read()` serves the bytes that are still in
-queued write requests from memory and asks `ltfs_fsraw_read()` for the
+queued write requests from memory and asks `volume_access_read()` for the
 rest, after releasing the dentry's scheduler lock so that a long tape read
 does not block other operations on the file.
 
@@ -175,15 +184,15 @@ does not block other operations on the file.
 for reference; `altfs.conf` registers it and `-o iosched_backend=fcfs`
 selects it, but every write then becomes a tape block of its own.
 
-### The raw format layer and the tape layer
+### The volume access layer and the tape layer
 
-`ltfs_fsops_raw.c` maps between a file's extents and tape blocks. For a
+`volume_access.c` maps between a file's extents and tape blocks. For a
 read, it walks the dentry's `extentlist`, fills holes with zeros, and for
 each extent computes the block that holds the next byte, seeks there if the
 drive is not already positioned on it (`tape_seek()`), and reads one block
 (`tape_read()`); `vol->last_block` is a one-block cache so that two reads
 inside the same block cost one tape read. For a write,
-`ltfs_fsraw_write()` positions at the append point of the partition
+`volume_access_write()` positions at the append point of the partition
 (`tape_seek_append_position()`), writes the block (`tape_write()`), and
 adds the resulting `struct extent_info` to the dentry under its
 `contents_lock`. The tape device lock is held across each seek-and-read
@@ -208,7 +217,7 @@ revalidation.
 
 `dcache_ops.h` describes a fourth plugin type, a dentry cache that would
 keep the directory tree on disk instead of in memory, with a disk image,
-advisory locks and per-name caches. `ltfs_fsops.c` calls it wherever a
+advisory locks and per-name caches. `volume_fsops.c` calls it wherever a
 dentry is opened, created, renamed or flushed, but always behind
 `dcache_initialized()`, and nothing in this tree initialises it: there is
 no dcache backend under `src/`, `altfs` has no option to name one, and
@@ -330,7 +339,7 @@ The syncs that happen on their own are chosen by the `sync_type` mount
 option in the bridge: `time` (the default, every 5 minutes by the thread of
 `periodic_sync.c`), `close` (after a file written through was released) or
 `unmount` (none until unmount). The `ltfs.sync` attribute and
-`ltfs_fsops_volume_sync()` flush the scheduler and sync on request.
+`volume_fsops_volume_sync()` flush the scheduler and sync on request.
 
 **Unmount** (`ltfs_unmount()`): with the volume locked for write, a full
 index is written to the index partition if the index is dirty or the last
@@ -345,21 +354,28 @@ given (`altfs.c`, after `fuse_main()` returns).
 `plugin.c` loads a plugin with `dlopen()` from the path that `altfs.conf`
 gives for its type and name (`config_file.c`; `plugin tape sg <path>`,
 `default tape sg`, and `altfs.conf.local` for site changes) and looks up
-two symbols: `<type>_get_ops()`, which returns the operation table, and
-`<type>_get_message_bundle_name()`, which names the plugin's message
-catalog so that its messages join the program's. The five types and their
-interfaces:
+three symbols: `<prefix>_get_plugin_abi()`, which returns the ABI descriptor
+(plugin type, ABI version and operation table size), `<prefix>_get_ops()`,
+which returns the operation table, and `<prefix>_get_message_bundle_name()`,
+which names the plugin's message catalog so that its messages join the
+program's. `plugin_load()` validates the descriptor before it calls
+`<prefix>_get_ops()` or reads the table; `BACKENDS.md` ("Plugin ABI") lists
+the checks and the migration rules. libaltfs does not include the changer
+table's header, so a changer plugin is loaded with `changer_plugin_load()`
+of libaltfschanger, which gives `sizeof(struct changer_ops)` to
+`plugin_load_table()`. The five types and their interfaces:
 
 | Type | Interface | Operations | Used by |
 |:--|:--|:--|:--|
 | `tape` | `src/libltfs/tape_ops.h`, `struct tape_ops` | 56, from `open` and `load` to `read`, `write`, `locate`, MAM and encryption | every command |
 | `iosched` | `src/libltfs/iosched_ops.h`, `struct iosched_ops` | 11 | `altfs` only |
 | `kmi` | `src/libltfs/kmi_ops.h`, `struct kmi_ops` | 5: `init`, `destroy`, `get_key`, `help_message`, `parse_opts` | every command, when `-o kmi_backend` names one; the tape layer asks it for the key when the drive needs one (`tape_load_tape()`, `tape_read()`) |
-| `changer` | `src/libaltfschanger/changer_ops.h`, `struct changer_ops` | 16: `open`, `close`, `is_connected`, `test_unit_ready`, `inquiry`, `get_serialnumber`, `get_info`, `get_device_list`, `get_elements`, `move`, `exchange`, `prevent_medium_removal`, `allow_medium_removal`, `scan`, `help_message`, `parse_opts` | libaltfschanger, and `altfschanger` for the plugin commands |
+| `changer` | `src/libaltfschanger/changer_ops.h`, `struct changer_ops` | 17: `open`, `close`, `is_connected`, `test_unit_ready`, `inquiry`, `get_serialnumber`, `get_info`, `get_device_list`, `get_elements`, `move`, `exchange`, `prevent_medium_removal`, `allow_medium_removal`, `scan`, `help_message`, `parse_opts`, `close_raw` | libaltfschanger, and `altfschanger` for the plugin commands |
 | `dcache` | `src/libltfs/dcache_ops.h`, `struct dcache_ops` | dormant, see above; becomes the dentry plugin in the target layering | nothing |
 
 `config_file.c` also accepts the type `crepos` in a configuration file;
-nothing in this tree loads it.
+nothing in this tree loads it, and `plugin_load()` rejects it as an
+unsupported plugin type.
 
 Each plugin parses its own `-o` options: libaltfs hands the FUSE option
 list to `tape_parse_opts()` and `kmi_parse_opts()`, which call the
@@ -395,13 +411,13 @@ tree until each layer has been carved out.
 ```
 
 - **File system operations** stay the API that the bridge and the
-  commands call, today `ltfs_fsops.c`: path semantics, the read-only
+  commands call, today `volume_fsops.c`: path semantics, the read-only
   flag, extended attributes, the volume lock and the wait for
   revalidation. A second front end, such as an S3 interface, calls this
   layer exactly as the FUSE bridge does.
 - **The object layer** is a file, a directory or a symbolic link as an
   object: lookup, create, open, rename, unlink, readdir. Today this is
-  spread over `ltfs_fsops.c` and `fs.c`. It asks the dentry plugin for the
+  spread over `volume_fsops.c` and `fs.c`. It asks the dentry plugin for the
   tree and hands reads and writes to the I/O scheduler.
 - **The dentry plugin** holds the directory tree. The in-memory tree of
   today, `struct dentry` with its `child_list` hash table, becomes the
@@ -411,8 +427,8 @@ tree until each layer has been carved out.
 - **The I/O scheduler plugin** is the data path: it takes the reads and
   writes of the object layer, moves blocks through the tape layer, and
   records the resulting extents in the metadata layer. Today that is
-  `unified.c` with its `alt_extentlist`, and `ltfs_fsraw_add_extent()` in
-  `ltfs_fsops_raw.c`, which this layer absorbs.
+  `unified.c` with its `alt_extentlist`, and `volume_access_add_extent()` in
+  `volume_access.c`, which this layer absorbs.
 - **The metadata layer** is what the index describes, in memory: the
   attributes and extents of every dentry, the extended attributes, and the
   state of the index generation (dirty flags, counters, the journal of an
