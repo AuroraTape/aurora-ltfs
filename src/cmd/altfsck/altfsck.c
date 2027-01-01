@@ -443,7 +443,7 @@ int main(int argc, char **argv)
 	ltfs_set_log_level(log_level);
 	ltfs_set_syslog_level(syslog_level);
 
-	/* Starting ltfsck */
+	/* Starting altfsck */
 	ltfsmsg(ACK0001I, PACKAGE_NAME, PACKAGE_VERSION, log_level);
 
 	/* Show command line arguments */
@@ -697,7 +697,7 @@ int check_ltfs_volume(struct ltfs_volume *vol, struct other_check_opts *opt)
 		} else if (ret == -LTFS_UNSUPPORTED_INDEX_VERSION) {
 			ltfsmsg(ACK0077E);
 			ltfsmsg(ACK0078E);
-		} else /* Could not mount. Please format (mkltfs) or check (ltfsck). */
+		} else /* Could not mount. Please format (mkaltfs) or check (altfsck). */
 			ltfsmsg(ACK0018E);
 		return LTFSCK_UNCORRECTED;
 	} else {
