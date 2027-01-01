@@ -73,6 +73,8 @@
 **                    mv drives/<serial>/<BARCODE> drives/<serial>/mount  (moving it first, if
 **                                                                        it is in storage)
 **                    mv drives/<serial>/<BARCODE> drives/<serial>/unmount
+**                    mv drives/<serial>/<BARCODE> drives/<serial>/unmount-force  (open files
+**                                                                        do not stop it)
 **
 **                  A mounted volume is the directory <BARCODE> in the root. The front end
 **                  prepares the volume in this process (struct tapelib_host), which forks;

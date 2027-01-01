@@ -87,6 +87,8 @@
 
 #define UNMOUNT   "unmount"
 
+#define UNMOUNT_FORCE "unmount-force"  /* the unmount that does not wait for open files */
+
 #define FORMAT    "format"      /* drives/<serial>/format: a write formats the cartridge in the drive */
 
 #define UNFORMAT  "unformat"    /* drives/<serial>/unformat: a write takes the volume off the cartridge */
@@ -198,6 +200,7 @@ struct drive {
 	int child_status;         /* wait status of the last child */
 	void *mount;              /* what the front end keeps for the volumes of this drive */
 
+	bool unmount_force;          /* the unmount that runs or is about to does not wait for open files */
 	struct format_opts format;   /* of the format that runs or is about to */
 	struct check_opts check;     /* of the check or the rollback that runs or is about to */
 

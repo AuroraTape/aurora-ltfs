@@ -105,5 +105,6 @@ root:table {
 		ACL0065I:string { "Cartridge %s in drive %s has no volume any more" }
 		ACL0066E:string { "Cannot take the volume off cartridge %s in drive %s (%d)" }
 		ACL0067E:string { "Cannot parse the options of the tape backend for the drives of the library" }
+		ACL0068I:string { "Unmounting the volume of the cartridge %s in the drive %s by force: open files are cut off" }
 	}
 }

@@ -49,7 +49,7 @@
 #include "libaltfschanger/tapelib_text.h"
 
 static void parent_forget_volume(struct ltfs_volume *vol);
-static int tape_unmount(struct tapelib *tl, struct drive *d);
+static int tape_unmount(struct tapelib *tl, struct drive *d, bool force);
 static void action_done(struct tapelib *tl, struct drive *d, int ret);
 
 int tl_copy_args(const struct fuse_args *from, struct fuse_args *to)
@@ -211,7 +211,7 @@ static int tape_return(struct tapelib *tl, struct drive *d)
 	mounted = d->volume != TAPELIB_VOL_NONE;
 	pthread_mutex_unlock(&tl->lock);
 	if (mounted) {
-		ret = tape_unmount(tl, d);
+		ret = tape_unmount(tl, d, false);
 		if (ret < 0)
 			return ret;
 	}
@@ -504,12 +504,29 @@ out:
  * Unmount the volume. A plain unmount, which the kernel refuses while a file is open or a
  * process is inside; when it goes through, the child writes the index and ends. The
  * cartridge stays in the drive.
+ *
+ * With force, the volume leaves the tree whatever is open, and the child is told to end,
+ * as at the end of the mount: an open file would keep it. The child writes what it holds
+ * and the index. The files that were open fail from then on.
  */
-static int tape_unmount(struct tapelib *tl, struct drive *d)
+static int tape_unmount(struct tapelib *tl, struct drive *d, bool force)
 {
 	int ret = 0;
 
-	if (is_served(tl, d->action_tape) && ! release_served(tl, d->action_tape, false) && is_served(tl, d->action_tape)) {
+	if (force) {
+		ltfsmsg(ACL0068I, d->action_tape, d->serial);
+		release_served(tl, d->action_tape, true);
+		pthread_mutex_lock(&tl->lock);
+		if (d->child)
+			kill(d->child, SIGTERM);
+		while (d->child)
+			pthread_cond_wait(&tl->child_cond, &tl->lock);
+		/* The child ends with 0 after it wrote the index */
+		if (! WIFEXITED(d->child_status) || WEXITSTATUS(d->child_status) != 0)
+			ret = -LTFS_VOLUME_SERVER_ENDED;
+		pthread_mutex_unlock(&tl->lock);
+	} else if (is_served(tl, d->action_tape) && ! release_served(tl, d->action_tape, false)
+			   && is_served(tl, d->action_tape)) {
 		ret = -LTFS_VOLUME_BUSY;
 	} else {
 		pthread_mutex_lock(&tl->lock);
@@ -546,7 +563,7 @@ static int tape_exchange(struct tapelib *tl, struct drive *d)
 	strcpy(next, d->action_other);
 	pthread_mutex_unlock(&tl->lock);
 
-	ret = mounted ? tape_unmount(tl, d) : 0;
+	ret = mounted ? tape_unmount(tl, d, false) : 0;
 	if (ret == 0)
 		ret = ltfs_release_medium(d->vol);
 	if (ret == 0)
@@ -952,7 +969,7 @@ static void *action_main(void *arg)
 		case TAPELIB_ACTION_MOVE:    ret = tape_move(tl, d); break;
 		case TAPELIB_ACTION_RETURN:  ret = tape_return(tl, d); break;
 		case TAPELIB_ACTION_MOUNT:   ret = tape_mount(tl, d); break;
-		case TAPELIB_ACTION_UNMOUNT: ret = tape_unmount(tl, d); break;
+		case TAPELIB_ACTION_UNMOUNT: ret = tape_unmount(tl, d, d->unmount_force); break;
 		case TAPELIB_ACTION_FORMAT:  ret = volume_format(tl, d); break;
 		case TAPELIB_ACTION_UNFORMAT: ret = volume_unformat(tl, d); break;
 		case TAPELIB_ACTION_CHECK:
@@ -1399,13 +1416,26 @@ int tapelib_volume_mount(struct tapelib *tl, const char *barcode, const char *se
 	return into_drive(tl, barcode, serial, TAPELIB_ACTION_MOUNT);
 }
 
-int tapelib_volume_unmount(struct tapelib *tl, const char *barcode, const char *serial)
+int tapelib_volume_unmount(struct tapelib *tl, const char *barcode, const char *serial, bool force)
 {
+	struct drive *d;
 	int ret;
 
 	look(tl);
 	ret = drive_holds(tl, serial, barcode);
-	return ret < 0 ? ret : tl_action_start(tl, serial, TAPELIB_ACTION_UNMOUNT, barcode);
+	if (ret < 0)
+		return ret;
+
+	pthread_mutex_lock(&tl->request_lock);
+	pthread_mutex_lock(&tl->lock);
+	/* A drive with an action refuses this one at the start, and keeps what it was told */
+	d = tl_drive_record(tl, serial, true);
+	if (d && ! d->action)
+		d->unmount_force = force;
+	pthread_mutex_unlock(&tl->lock);
+	ret = tl_action_start(tl, serial, TAPELIB_ACTION_UNMOUNT, barcode);
+	pthread_mutex_unlock(&tl->request_lock);
+	return ret;
 }
 
 int tapelib_volume_format(struct tapelib *tl, const char *barcode, const char *serial,
