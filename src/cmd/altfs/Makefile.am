@@ -35,7 +35,7 @@
 
 bin_PROGRAMS = altfs
 
-altfs_SOURCES = altfs.c ltfs_fuse.c library.c
+altfs_SOURCES = altfs.c ltfs_fuse.c
 altfs_DEPENDENCIES = ../../libltfs/libaltfs.la ../../libaltfschanger/libaltfschanger.la ../../../messages/libbin_altfs_dat.la
 altfs_CPPFLAGS = @AM_CPPFLAGS@ -I ../.. -fPIC
 altfs_LDADD = ../../libaltfschanger/libaltfschanger.la ../../libltfs/libaltfs.la

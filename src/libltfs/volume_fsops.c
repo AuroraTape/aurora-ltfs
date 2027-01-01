@@ -1003,6 +1003,7 @@ int volume_fsops_getattr(struct dentry *d, struct dentry_attr *attr, struct ltfs
 	attr->readonly = d->readonly;
 	attr->isdir = d->isdir;
 	attr->isslink = d->isslink;
+	attr->perm = 0;
 
 	releaseread_mrsw(&d->meta_lock);
 	releaseread_mrsw(&vol->lock);
