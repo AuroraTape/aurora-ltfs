@@ -62,6 +62,10 @@
  * stays taken: do not give it to another code. To bring a code back, remove "//unused"
  * here, from its row in arch/errormap.c and from its message in
  * messages/internal_error/ei_root.txt.
+ *
+ * Five of them are expected to come back with the functions they belong to, so prefer
+ * them to a new code there: LTFS_GENERATION_MISMATCH, LTFS_MAM_CACHE_INVALID,
+ * LTFS_INDEX_CACHE_INVALID, LTFS_POS_SUSPECT_BOP and LTFS_STATS_DB_OPEN.
  */
 
 #define LTFS_NULL_ARG             1000  /* Unexpected NULL function argument */
@@ -81,9 +85,9 @@
 #define LTFS_INDEX_INVALID        1014  /* Invalid XML index or index backpointer chain. Recovery might be possible. */
 #define LTFS_INCONSISTENT         1015  /* Volume is inconsistent but recoverable */
 #define LTFS_UNSUPPORTED_MEDIUM   1016  /* Medium cannot be partitioned or is otherwise incompatible */
-#define LTFS_GENERATION_MISMATCH  1017  /* Index generation mismatch between cached copy and the tape */
-#define LTFS_MAM_CACHE_INVALID    1018  /* MAM cache is invalid */
-#define LTFS_INDEX_CACHE_INVALID  1019  /* Index Cache is invalid */
+//unused #define LTFS_GENERATION_MISMATCH  1017  /* Index generation mismatch between cached copy and the tape */
+//unused #define LTFS_MAM_CACHE_INVALID    1018  /* MAM cache is invalid */
+//unused #define LTFS_INDEX_CACHE_INVALID  1019  /* Index Cache is invalid */
 #define LTFS_POLICY_EMPTY_RULE    1020  /* Empty name rule encountered during policy parsing */
 #define LTFS_MUTEX_INIT           1021  /* Mutex initialization failed */
 #define LTFS_BAD_ARG              1022  /* Generic error for an invalid function argument */
@@ -103,7 +107,7 @@
 #define LTFS_UNEXPECTED_VALUE     1036  /* Detect Unexpected Value in LTFS in itself */
 #define LTFS_UNSUPPORTED          1037  /* Call unsupported method */
 #define LTFS_LABEL_POSSIBLE_VALID 1038  /* ANSI Label may be valid but length is wrong */
-#define LTFS_CLOSE_FS_IF          1039  /* Not a valid tape remove cartridge directory */
+//unused #define LTFS_CLOSE_FS_IF          1039  /* Not a valid tape remove cartridge directory */
 #define LTFS_NO_XATTR             1040  /* No extended attribute found */
 #define LTFS_SIG_HANDLER_ERR      1041  /* Failed to set signal handler */
 #define LTFS_INTERRUPTED          1042  /* Catch signals to terminate process */
@@ -183,7 +187,7 @@
 //unused #define LTFS_DCACHE_EXTRA_SPACE   1116  /* The disk image reached to maximum size. */
 #define LTFS_KEY_NOT_FOUND        1117  /* Cannot find data key */
 #define LTFS_INVALID_SEQUENCE     1118  /* A function is called in invalid sequence */
-#define LTFS_RDONLY_ROOT          1119  /* Cannot update the root directory */
+//unused #define LTFS_RDONLY_ROOT          1119  /* Cannot update the root directory */
 #define LTFS_SYMLINK_CONFLICT     1120  /* Conflict symlink tag and extent tag in xml */
 //unused #define LTFS_NETWORK_INIT_FAIL    1121  /* Failed to initialize the network connection for ltfsadmintool */
 //unused #define LTFS_DRIVE_SHORTAGE       1122  /* Insufficient number of drives available for the operation */
@@ -223,7 +227,7 @@
 //unused #define LTFS_CREPO_INVALID_OP     1156  /* Invalid operation(invalid arg, op, etc) */
 #define LTFS_FILE_ERR             1157  /* Error in file operation (mkdir,stat,rename, etc) */
 //unused #define LTFS_CARTRIDGE_IN_USE     1158  /* Cannot use the cartridge */
-#define LTFS_NO_LOCK_ENTRY        1159  /* Cannot find lock entry */
+//unused #define LTFS_NO_LOCK_ENTRY        1159  /* Cannot find lock entry */
 #define LTFS_MOUNT_ERR            1160  /* Cannot mount/unmount */
 #define LTFS_NO_DEVICE            1161  /* Cannot find device */
 #define LTFS_XATTR_ERR            1162  /* Failed to set/get Extended Attribute */
@@ -236,7 +240,7 @@
 //unused #define LTFS_NO_DMAP_ENTRY        1169  /* No dmap entry */
 //unused #define LTFS_RECOVERABLE_FILE_ERR 1170  /* Recoverable Error in file operation (mkdir, stat, rename, etc) */
 //unused #define LTFS_NO_DCACHE_SPC        1171  /* Failed to expabd dcache space */
-#define LTFS_POS_SUSPECT_BOP      1172  /* If a write FM is attempted at BOP partition 0 */
+//unused #define LTFS_POS_SUSPECT_BOP      1172  /* If a write FM is attempted at BOP partition 0 */
 #define LTFS_IOSCHED_INIT         1173  /* I/O scheduler is not initialized */
 // 1174 unused
 // 1175 unused
@@ -246,7 +250,7 @@
 // 1179 unused
 #define LTFS_CACHE_IO             1180  /* IO error on cache operation */
 //unused #define LTFS_CACHE_DISCARDED      1181  /* Cache is corrupted and discarded */
-#define LTFS_LONG_WRITE_LOCK      1182  /* Long MRSW for write is aquired */
+//unused #define LTFS_LONG_WRITE_LOCK      1182  /* Long MRSW for write is aquired */
 //unused #define LTFS_INCOMPATIBLE_CACHE   1183  /* Incompatible cache file is detected */
 //unused #define LTFS_DCACHE_NOT_INITIALIZED 1184 /* Dcache is not initialized yet */
 //unused #define LTFS_CONFIG_FILE_WLOCKED  1185  /* The multinode config file is locked */
@@ -260,13 +264,13 @@
 #define LTFS_CART_NOT_MOUNTED     1193  /* Got a request against an unmounted cartridge */
 #define LTFS_RDONLY_DEN_DRV       1194  /* Read only combination of density code and drive generation */
 //unused #define LTFS_NEED_DRIVE_SELECTION 1195  /* Drive selection is needed again */
-#define LTFS_MUTEX_ALREADY_LOCKED 1196  /* Mutex is already locked */
+//unused #define LTFS_MUTEX_ALREADY_LOCKED 1196  /* Mutex is already locked */
 //unused #define LTFS_TAPE_UNDER_PROCESS   1197  /* This tape is already under processing */
 //unused #define LTFS_TAPE_REMOVED         1198  /* The tape is already removed */
 //unused #define LTFS_NEED_MOVE            1199  /* Need to move tape to a storage slot first before the operation */
 //unused #define LTFS_NEED_START_OVER      1200  /* Need operation needs to be started again */
 #define LTFS_LOCATE_ERROR         1201  /* Locate returns write-perm error */
-#define LTFS_STATS_DB_OPEN        1202  /* Failed to open a stats DB */
+//unused #define LTFS_STATS_DB_OPEN        1202  /* Failed to open a stats DB */
 #define LTFS_NO_TRAIL_FM          1203  /* There is no trailing FM after an index */
 #define LTFS_SAFENAME_FAIL        1204  /* Failed to update safename */
 #define LTFS_SYNC_FAIL_ON_DP      1205  /* Unwritten file contents exists in sync */
@@ -302,7 +306,7 @@
 #define LTFS_XML_WRONG_RO_DIR     5023  /* Unexpected readonly value is detected in a dir */
 #define LTFS_XML_WRONG_MTIME_DIR  5024  /* Unexpected timestamp in dir mtime */
 #define LTFS_XML_WRONG_CRTIME_DIR 5025  /* Unexpected timestamp in dir creation time */
-#define LTFS_XML_WRONG_ATIME_DIR  5026  /* Unexpected timestamp in dir atime */
+//unused #define LTFS_XML_WRONG_ATIME_DIR  5026  /* Unexpected timestamp in dir atime */
 #define LTFS_XML_WRONG_CTIME_DIR  5027  /* Unexpected timestamp in dir ctime */
 #define LTFS_XML_WRONG_BTIME_DIR  5028  /* Unexpected timestamp in dir backup time */
 #define LTFS_XML_XATTR_TYPE       5029  /* Unexpected xattr type */
