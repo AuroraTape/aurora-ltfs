@@ -1796,6 +1796,8 @@ def test_altfsctl_show_prints_the_texts_as_tables(library):
     assert _mv(m.mnt / "tapes" / "AAA001L5", m.mnt / "drives" / "DRV001" / "mount").returncode == 0
     _mounted(m, "AAA001L5")
     os.rename(m.mnt / "drives" / "DRV002", m.mnt / "excluded" / "drives" / "DRV002")
+    # The rename only starts the action
+    assert _wait(lambda: not (m.mnt / "drives" / "DRV002").exists())
 
     r = subprocess.run([altfsctl, "show", str(m.mnt)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
@@ -1806,8 +1808,7 @@ def test_altfsctl_show_prints_the_texts_as_tables(library):
     assert rows["DRV001"][1:4] == ["AVAILABLE", "AAA001L5", "mounted"]
     assert rows["DRIVE"][4:] == ["ACTION", "LAST", "ACTION"]
     assert rows["DRV001"][4:] == ["-", "mount", "AAA001L5:", "0"]
-    # The number itself depends on what still runs at the time of the read
-    assert any("actions in progress " in line and "actions in progress -" not in line for line in lines)
+    assert any("actions in progress 0" in line for line in lines)
     assert rows["DRV002"][1] == "EXCLUDED"
     tape = rows["AAA001L5"]
     assert tape[1:4] == ["WRITABLE", "DRV001", "rw"]
