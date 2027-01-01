@@ -2,6 +2,11 @@ import os
 
 import pytest
 
+from common.helpers import get_xattr_int, set_xattr
+
+_BLOCK = 512 * 1024
+_REFERENCED_BLOCKS = "ltfs.vendor.Aurora.referencedBlocks"
+
 
 def test_truncate_to_zero(mounted_tape):
     p = mounted_tape / "t_zero.txt"
@@ -53,3 +58,15 @@ def test_truncate_directory_raises(mounted_tape):
     d.mkdir()
     with pytest.raises(OSError):
         os.truncate(d, 0)
+
+
+def test_truncate_updates_referenced_blocks(mounted_tape):
+    before = get_xattr_int(mounted_tape, _REFERENCED_BLOCKS)
+    p = mounted_tape / "t_blocks.bin"
+    p.write_bytes(b"x" * (2 * _BLOCK + 1))
+    set_xattr(mounted_tape, "ltfs.sync", "truncate block count")
+
+    after_write = get_xattr_int(mounted_tape, _REFERENCED_BLOCKS)
+    assert after_write >= before + 3
+    os.truncate(p, 0)
+    assert get_xattr_int(mounted_tape, _REFERENCED_BLOCKS) <= after_write - 3
