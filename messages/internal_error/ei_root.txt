@@ -67,9 +67,9 @@ root:table {
 		AEI1014E:string { "Invalid XML index or index back chain pointer. Recovery might be possible" }
 		AEI1015E:string { "Volume is inconsistent, but recoverable" }
 		AEI1016E:string { "Unsupported medium or medium cannot be partitioned" }
-		AEI1017E:string { "Index generation mismatch between the cached copy and the tape" }
-		AEI1018E:string { "MAM cache is invalid" }
-		AEI1019E:string { "Index cache is invalid" }
+		//unused AEI1017E:string { "Index generation mismatch between the cached copy and the tape" }
+		//unused AEI1018E:string { "MAM cache is invalid" }
+		//unused AEI1019E:string { "Index cache is invalid" }
 		AEI1020E:string { "Empty name rule encountered during policy parsing" }
 		AEI1021E:string { "Mutex initialization failed" }
 		AEI1022E:string { "Generic error for an invalid function argument" }
@@ -89,7 +89,7 @@ root:table {
 		AEI1036E:string { "Unexpected value detected in LTFS" }
 		AEI1037E:string { "Unsupported method call" }
 		AEI1038E:string { "The ANSI Label may be valid but the length is wrong" }
-		AEI1039E:string { "Not a valid tape. Remove cartridge directory" }
+		//unused AEI1039E:string { "Not a valid tape. Remove cartridge directory" }
 		AEI1040E:string { "Failed to find an extended attribute" }
 		AEI1041E:string { "Failed to set signal handler" }
 		AEI1042E:string { "Catch signals to terminate process" }
@@ -169,7 +169,7 @@ root:table {
 		//unused AEI1116E:string { "The disk image reached the maximum size" }
 		AEI1117E:string { "Cannot find data key" }
 		AEI1118E:string { "A function is called in invalid sequence" }
-		AEI1119E:string { "Cannot update the root directory" }
+		//unused AEI1119E:string { "Cannot update the root directory" }
 		AEI1120E:string { "Conflicting symlink tag and extent tag in XML" }
 		//unused AEI1121E:string { "Failed to initialize the network connection of admin channel" }
 		//unused AEI1122E:string { "Insufficient number of drives available for the operation" }
@@ -209,7 +209,7 @@ root:table {
 		//unused AEI1156E:string { "Invalid operation(invalid arg, op, etc)" }
 		AEI1157E:string { "Error in file operation (mkdir,stat,rename, etc)" }
 		//unused AEI1158E:string { "Cannot use the cartridge" }
-		AEI1159E:string { "Cannot find lock entry" }
+		//unused AEI1159E:string { "Cannot find lock entry" }
 		AEI1160E:string { "Cannot mount/unmount" }
 		AEI1161E:string { "Cannot find device" }
 		AEI1162E:string { "Failed to set/get Extended Attribute" }
@@ -222,12 +222,12 @@ root:table {
 		//unused AEI1169E:string { "No dmap entry" }
 		//unused AEI1170E:string { "Host filesystem returns recoverable error" }
 		//unused AEI1171E:string { "No additional cache space" }
-		AEI1172E:string { "Write file mark attempt at BOP partition 0" }
+		//unused AEI1172E:string { "Write file mark attempt at BOP partition 0" }
 		AEI1173E:string { "I/O scheduler is not initialized" }
 		// 1174 - 1179 unused (reserved by ltfs_error.h)
 		AEI1180E:string { "I/O error on cache operation" }
 		//unused AEI1181E:string { "Cache files are corrupted and discarded" }
-		AEI1182E:string { "Long write lock is acquired" }
+		//unused AEI1182E:string { "Long write lock is acquired" }
 		//unused AEI1183E:string { "Incompatible cache file is detected" }
 		//unused AEI1184E:string { "Dcache is not initialized yet" }
 		//unused AEI1185E:string { "The multi-node config file is locked" }
@@ -241,13 +241,13 @@ root:table {
 		AEI1193E:string { "Received a request against an unmounted cartridge" }
 		AEI1194E:string { "Read only combination of density code and drive generation" }
 		//unused AEI1195E:string { "Drive selection is needed again" }
-		AEI1196E:string { "Mutex is already locked" }
+		//unused AEI1196E:string { "Mutex is already locked" }
 		//unused AEI1197E:string { "This tape is already being used" }
 		//unused AEI1198E:string { "The tape is already removed" }
 		//unused AEI1199E:string { "You need to move tape to a storage slot first before the operation" }
 		//unused AEI1200E:string { "The operation needs to be started again" }
 		AEI1201E:string { "Locate returns write-perm error" }
-		AEI1202E:string { "Failed to open a stats DB" }
+		//unused AEI1202E:string { "Failed to open a stats DB" }
 		AEI1203E:string { "There is no trailing FM after an index" }
 		AEI1204E:string { "Failed to update safename" }
 		AEI1205E:string { "Unwritten file contents exists in sync" }
@@ -281,7 +281,7 @@ root:table {
 		AEI5023E:string { "Unexpected readonly value is detected in a dir" }
 		AEI5024E:string { "Unexpected timestamp in dir mtime" }
 		AEI5025E:string { "Unexpected timestamp in dir creation time" }
-		AEI5026E:string { "Unexpected timestamp in dir atime" }
+		//unused AEI5026E:string { "Unexpected timestamp in dir atime" }
 		AEI5027E:string { "Unexpected timestamp in dir ctime" }
 		AEI5028E:string { "Unexpected timestamp in dir backup time" }
 		AEI5029E:string { "Unexpected xattr type" }
