@@ -508,7 +508,7 @@ int ltfs_rollback(const struct ltfs_check_opts *opts, struct ltfs_check_result *
 	if (! result->point)
 		return _stop(result, LTFS_CHECK_NO_POINT, -LTFS_NO_INDEX);
 	if (_num_of_index(result->point) != 1)
-		return _stop(result, LTFS_CHECK_MANY_POINTS, -LTFS_UNEXPECTED_VALUE);
+		return _stop(result, LTFS_CHECK_MANY_POINTS, -LTFS_MANY_INDEXES);
 
 	_step(opts, LTFS_CHECK_STEP_TARGET, vol, result->point);
 
@@ -700,7 +700,7 @@ static int _list_rollback_points_no_eod(const struct ltfs_check_opts *opts, stru
 	/* Check EOD status to reject normal tape. */
 	ret = ltfs_check_eod_status(vol);
 	if (ret == 0)
-		return _stop(result, LTFS_CHECK_EOD_PRESENT, -LTFS_UNEXPECTED_VALUE);
+		return _stop(result, LTFS_CHECK_EOD_PRESENT, -LTFS_SALVAGE_NOT_NEEDED);
 
 	/* Read index from the data partition */
 	/* We don't need to read IP because index in DP is always newer (or same) than IP in case of WORM */

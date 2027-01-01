@@ -1926,7 +1926,7 @@ def test_volume_in_a_drive_is_checked_and_rolled_back_by_a_write(library):
     (drive / "rollback").write_text(json.dumps({"tape": "AAA001L5", "generation": 999}))
     tape = _done(tapes / "AAA001L5", "rollback")
     check = tape["check"]
-    assert tape["last_result"] == check["result"] != 0
+    assert tape["last_result"] == check["result"] == 1053               # LTFS_NO_INDEX
     assert (check["verdict"], check["point_generation"]) == ("failed", None) and check["stage"] != "done"
     assert remount() == ["a", "b"]
 

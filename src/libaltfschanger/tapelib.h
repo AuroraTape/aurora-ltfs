@@ -431,8 +431,8 @@ int tapelib_volume_unmount(struct tapelib *tl, const char *barcode, const char *
 
 /** What a format is asked for. All zero: the defaults. */
 struct tapelib_format_opts {
-	const char *volume_name;  /**< NULL for none; less than 256 bytes */
-	const char *rules;        /**< data placement rules, NULL for none; less than 512 bytes */
+	const char *volume_name;  /**< NULL for none; less than 256 bytes, or -LTFS_BAD_VOLNAME */
+	const char *rules;        /**< data placement rules, NULL for none; less than 512 bytes, or -LTFS_BAD_RULES */
 	unsigned long blocksize;  /**< 0: the default, or what the drive can take when that is less */
 	int density;              /**< density code to write; 0: what the drive writes by default */
 	bool force;               /**< also over a volume that is there */
@@ -469,7 +469,7 @@ int tapelib_volume_unformat(struct tapelib *tl, const char *barcode, const char 
 /** Check the volume of the cartridge in a drive, and repair it. */
 int tapelib_volume_check(struct tapelib *tl, const char *barcode, const char *serial,
 						 const struct tapelib_check_opts *opts);
-/** Take the volume of the cartridge in a drive back to an earlier index. -LTFS_BAD_ARG without a generation. */
+/** Take the volume of the cartridge in a drive back to an earlier index. -LTFS_GEN_NEEDED without a generation. */
 int tapelib_volume_rollback(struct tapelib *tl, const char *barcode, const char *serial,
 							const struct tapelib_rollback_opts *opts);
 /**

@@ -779,7 +779,8 @@ int tl_format_parse(const char *p, bool unformat, char *tape, size_t tape_size, 
  *     {"tape":"<BARCODE>"[,"deep_recovery":true][,"full_recovery":true]}
  *     {"tape":"<BARCODE>","generation":<n>[,"erase_history":true][,"dry_run":true]}
  * A rollback has to say the generation.
- * @return 0 or -LTFS_TAPELIB_BAD_REQUEST
+ * @return 0, -LTFS_TAPELIB_BAD_REQUEST, -LTFS_GEN_NEEDED without a generation or
+ *         -LTFS_BAD_GENERATION for one that is not a number from 1
  */
 int tl_check_parse(const char *p, bool rollback, char *tape, size_t tape_size, struct check_opts *o)
 {
@@ -809,11 +810,12 @@ int tl_check_parse(const char *p, bool rollback, char *tape, size_t tape_size, s
 		} else if (rollback && ! strcmp(key, "generation")) {
 			unsigned long generation;
 
+			/* Not a number, less than 1 or more than a generation can be */
 			if (*p < '0' || *p > '9')
-				return -LTFS_TAPELIB_BAD_REQUEST;
+				return -LTFS_BAD_GENERATION;
 			generation = strtoul(p, &end, 10);
 			if (! generation || generation > UINT_MAX)
-				return -LTFS_TAPELIB_BAD_REQUEST;
+				return -LTFS_BAD_GENERATION;
 			o->generation = (unsigned int) generation;
 			p = end;
 		} else {
@@ -845,5 +847,5 @@ int tl_check_parse(const char *p, bool rollback, char *tape, size_t tape_size, s
 	/* A list goes nowhere: it takes no generation and none of the ways to go there */
 	if (o->list)
 		return o->generation || o->erase_history || o->dry_run ? -LTFS_TAPELIB_BAD_REQUEST : 0;
-	return rollback && ! o->generation ? -LTFS_TAPELIB_BAD_REQUEST : 0;
+	return rollback && ! o->generation ? -LTFS_GEN_NEEDED : 0;
 }

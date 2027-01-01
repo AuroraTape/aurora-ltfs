@@ -202,12 +202,12 @@
 #define LTFS_NONWORM_SALVAGE      1135  /* Salvage list is valid only for WORM cartridge */
 #define LTFS_FORMATTED            1136  /* Cartridge is already formatted */
 #define LTFS_RULES_WORM           1137  /* Placement policy cannot be set to WORM cartridge */
-#define LTFS_BAD_BLOCKSIZE        1138  /* Specified block size is not correct */
+//unused #define LTFS_BAD_BLOCKSIZE        1138  /* Specified block size is not correct */
 #define LTFS_BAD_VOLNAME          1139  /* Specified volume name is not correct */
 #define LTFS_BAD_RULES            1140  /* Specified placement policy is not correct */
 #define LTFS_GEN_NEEDED           1141  /* Need to specify a genaration to be rollbacked */
 #define LTFS_BAD_GENERATION       1142  /* Specified generation is not correct */
-#define LTFS_NO_ROLLBACK_TARGET   1143  /* Rollback target generation is not specified */
+//unused #define LTFS_NO_ROLLBACK_TARGET   1143  /* Rollback target generation is not specified */
 #define LTFS_MANY_INDEXES         1144  /* Multiple target indexes were found on the cartridge */
 #define LTFS_SALVAGE_NOT_NEEDED   1145  /* Salvage list is not required for this cartridge */
 #define LTFS_WORM_ENABLED         1146  /* This operation is not allowed for worm enabled entry */
