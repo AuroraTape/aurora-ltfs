@@ -169,7 +169,5 @@ root:table {
 		ALP0129I:string { "Current position is (%llu, %llu), Error position is (%llu, %llu)" }
 		ALP0130I:string { "The drive answered %s with an operation in progress: wait for the drive to become ready, then issue the command again" }
 		ALP0131E:string { "The drive did not become ready after %s reported an operation in progress (%d seconds, %d)" }
-		ALP0132W:string { "Test hook ALTFS_TEST_IOSCHED_TRUNCATE_ERROR is set: iosched_truncate() returns %d" }
-		ALP0133W:string { "Ignoring ALTFS_TEST_IOSCHED_TRUNCATE_ERROR value %s: expected a negative decimal integer" }
 	}
 }
