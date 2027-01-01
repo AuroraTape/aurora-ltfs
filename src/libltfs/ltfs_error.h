@@ -57,6 +57,13 @@
 
 #define LTFS_ERR_MIN              1000  /* First error value defined by this file */
 
+/*
+ * A line that starts with "//unused" is a code that nothing returns any more. Its number
+ * stays taken: do not give it to another code. To bring a code back, remove "//unused"
+ * here, from its row in arch/errormap.c and from its message in
+ * messages/internal_error/ei_root.txt.
+ */
+
 #define LTFS_NULL_ARG             1000  /* Unexpected NULL function argument */
 #define LTFS_NO_MEMORY            1001  /* Memory allocation failed */
 #define LTFS_MUTEX_INVALID        1002  /* Attempted to lock or unlock an uninitialized mutex */
@@ -117,79 +124,79 @@
 #define LTFS_NO_PLUGIN            1057  /* Requested plug-in is not known */
 #define LTFS_POLICY_INVALID       1058  /* Cannot parse policy string */
 #define LTFS_ISFILE               1059  /* Operation is only valid on directories */
-#define LTFS_UNRESOLVED_VOLUME    1060  /* Cannot find target tape volume */
+//unused #define LTFS_UNRESOLVED_VOLUME    1060  /* Cannot find target tape volume */
 #define LTFS_POLICY_IMMUTABLE     1061  /* Data placement policy cannot be changed */
 #define LTFS_SMALL_BLOCKSIZE      1062  /* Block size is too small */
 #define LTFS_BARCODE_LENGTH       1063  /* Bar code has the wrong length */
 #define LTFS_BARCODE_INVALID      1064  /* Bar code contains invalid characters */
-#define LTFS_RESOURCE_SHORTAGE    1065  /* Available drives are not enough to move between tapes */
+//unused #define LTFS_RESOURCE_SHORTAGE    1065  /* Available drives are not enough to move between tapes */
 #define LTFS_DEVICE_FENCED        1066  /* Device lock request denied */
 #define LTFS_REVAL_RUNNING        1067  /* Medium revalidation in progress */
 #define LTFS_REVAL_FAILED         1068  /* Medium revalidation failed */
-#define LTFS_SLOT_FULL            1069  /* Library is full slot condition */
-#define LTFS_SLOT_SHORTAGE        1070  /* Library is slot shortage condition */
-#define LTFS_CHANGER_ERROR        1071  /* Library is under error state */
-#define LTFS_UNEXPECTED_TAPE      1072  /* Unexpected tape medium was found */
-#define LTFS_NO_HOMESLOT          1073  /* No home slot is assigned */
-#define LTFS_MOVE_ACTIVE_CART     1074  /* Attempt to move active cartridge to IE slot */
-#define LTFS_NO_IE_SLOT           1075  /* There are no IE slots available */
-#define LTFS_INVALID_SLOT         1076  /* Invalid target is specified, cannot move tape to requested location */
-#define LTFS_UNSUPPORTED_CART     1077  /* Unsupported cartridge in LTFS */
-#define LTFS_CART_STUCKED         1078  /* Cartridge cannot be unload from drive */
+//unused #define LTFS_SLOT_FULL            1069  /* Library is full slot condition */
+//unused #define LTFS_SLOT_SHORTAGE        1070  /* Library is slot shortage condition */
+//unused #define LTFS_CHANGER_ERROR        1071  /* Library is under error state */
+//unused #define LTFS_UNEXPECTED_TAPE      1072  /* Unexpected tape medium was found */
+//unused #define LTFS_NO_HOMESLOT          1073  /* No home slot is assigned */
+//unused #define LTFS_MOVE_ACTIVE_CART     1074  /* Attempt to move active cartridge to IE slot */
+//unused #define LTFS_NO_IE_SLOT           1075  /* There are no IE slots available */
+//unused #define LTFS_INVALID_SLOT         1076  /* Invalid target is specified, cannot move tape to requested location */
+//unused #define LTFS_UNSUPPORTED_CART     1077  /* Unsupported cartridge in LTFS */
+//unused #define LTFS_CART_STUCKED         1078  /* Cartridge cannot be unload from drive */
 #define LTFS_OP_NOT_ALLOWED       1079  /* The operation is now allowed */
-#define LTFS_OP_TO_DUP            1080  /* This operation is not allowed to 'Duplicated' cartridge */
-#define LTFS_OP_TO_NON_SUP        1081  /* This operation is not allowed to 'Non-supported' cartridge */
-#define LTFS_OP_TO_INACC          1082  /* This operation is not allowed to 'Inaccessible' cartridge */
-#define LTFS_OP_TO_UNFMT          1083  /* This operation is not allowed to 'Unformatted' cartridge */
+//unused #define LTFS_OP_TO_DUP            1080  /* This operation is not allowed to 'Duplicated' cartridge */
+//unused #define LTFS_OP_TO_NON_SUP        1081  /* This operation is not allowed to 'Non-supported' cartridge */
+//unused #define LTFS_OP_TO_INACC          1082  /* This operation is not allowed to 'Inaccessible' cartridge */
+//unused #define LTFS_OP_TO_UNFMT          1083  /* This operation is not allowed to 'Unformatted' cartridge */
 #define LTFS_OP_TO_INV            1084  /* This operation is not allowed to 'Invalid' cartridge */
-#define LTFS_OP_TO_ERR            1085  /* This operation is not allowed to 'Error' cartridge */
-#define LTFS_OP_TO_CRIT           1086  /* This operation is not allowed to 'Critical' cartridge */
-#define LTFS_OP_TO_CLN            1087  /* This operation is not allowed to 'Cleaning' cartridge */
-#define LTFS_OP_TO_RO             1088  /* This operation is not allowed to read-only cartridge */
-#define LTFS_ALREADY_FS_INC       1089  /* This cartridge is already included in filesystem */
-#define LTFS_NOT_IN_FS            1090  /* This cartridge is not included in filesystem */
-#define LTFS_FS_CART_TO_IE        1091  /* Failed to move the cartridge to IE slot: need to remove the cartridge from filesystem */
-#define LTFS_OP_TO_UNKN           1092  /* This operation is not allowed to bar code-less cartridge*/
-#define LTFS_DRV_LOCKED           1093  /* Failed to remove the drive: 'Critical' cartridge is loaded */
-#define LTFS_DRV_ALRDY_ADDED      1094  /* Failed to remove the drive: drive is already added */
-#define LTFS_FORCE_INVENTORY      1095  /* Unexpected inventory rebuild error (have to manage within LTFS itself) */
-#define LTFS_INVENTORY_FAILED     1096  /* Library fails to get inventory. Try to unmount LTFS and re-mount LTFS again */
+//unused #define LTFS_OP_TO_ERR            1085  /* This operation is not allowed to 'Error' cartridge */
+//unused #define LTFS_OP_TO_CRIT           1086  /* This operation is not allowed to 'Critical' cartridge */
+//unused #define LTFS_OP_TO_CLN            1087  /* This operation is not allowed to 'Cleaning' cartridge */
+//unused #define LTFS_OP_TO_RO             1088  /* This operation is not allowed to read-only cartridge */
+//unused #define LTFS_ALREADY_FS_INC       1089  /* This cartridge is already included in filesystem */
+//unused #define LTFS_NOT_IN_FS            1090  /* This cartridge is not included in filesystem */
+//unused #define LTFS_FS_CART_TO_IE        1091  /* Failed to move the cartridge to IE slot: need to remove the cartridge from filesystem */
+//unused #define LTFS_OP_TO_UNKN           1092  /* This operation is not allowed to bar code-less cartridge*/
+//unused #define LTFS_DRV_LOCKED           1093  /* Failed to remove the drive: 'Critical' cartridge is loaded */
+//unused #define LTFS_DRV_ALRDY_ADDED      1094  /* Failed to remove the drive: drive is already added */
+//unused #define LTFS_FORCE_INVENTORY      1095  /* Unexpected inventory rebuild error (have to manage within LTFS itself) */
+//unused #define LTFS_INVENTORY_FAILED     1096  /* Library fails to get inventory. Try to unmount LTFS and re-mount LTFS again */
 #define LTFS_RESTART_OPERATION    1097  /* Operation needs to be restarted */
-#define LTFS_NO_TARGET_DRIVE      1098  /* No target drive is found */
-#define LTFS_NO_DCACHE_FSTYPE     1099  /* No supported filesystem type for dcache in this system */
-#define LTFS_IMAGE_EXISTED        1100  /* The disk image is already existed */
-#define LTFS_IMAGE_MOUNTED        1101  /* The disk image is already mounted */
-#define LTFS_IMAGE_NOT_MOUNTED    1102  /* The disk image is not mounted */
-#define LTFS_MTAB_NOREGULAR       1103  /* /etc/mtab is not a regular file */
-#define LTFS_MTAB_OPEN            1104  /* Failed to open /etc/mtab */
-#define LTFS_MTAB_LOCK            1105  /* Failed to lock /etc/mtab */
-#define LTFS_MTAB_SEEK            1106  /* Failed to seek /etc/mtab */
-#define LTFS_MTAB_UPDATE          1107  /* Failed to update /etc/mtab */
-#define LTFS_MTAB_FLUSH           1108  /* Failed to flush /etc/mtab */
-#define LTFS_MTAB_UNLOCK          1109  /* Failed to unlock /etc/mtab */
-#define LTFS_MTAB_CLOSE           1110  /* Failed to close /etc/mtab */
-#define LTFS_MTAB_COPY            1111  /* Failed to copy /etc/mtab to temporary file */
-#define LTFS_MTAB_TEMP_OPEN       1112  /* Failed to open the temporary file for /etc/mtab */
-#define LTFS_MTAB_TEMP_SEEK       1113  /* Failed to seek the temporary file for /etc/mtab */
-#define LTFS_DCACHE_CREATION_FAIL 1114  /* Failed to create a directory tree to the disk image */
-#define LTFS_DCACHE_UNSUPPORTED   1115  /* Failed to cache dentry due to host filesystem's limitation */
-#define LTFS_DCACHE_EXTRA_SPACE   1116  /* The disk image reached to maximum size. */
+//unused #define LTFS_NO_TARGET_DRIVE      1098  /* No target drive is found */
+//unused #define LTFS_NO_DCACHE_FSTYPE     1099  /* No supported filesystem type for dcache in this system */
+//unused #define LTFS_IMAGE_EXISTED        1100  /* The disk image is already existed */
+//unused #define LTFS_IMAGE_MOUNTED        1101  /* The disk image is already mounted */
+//unused #define LTFS_IMAGE_NOT_MOUNTED    1102  /* The disk image is not mounted */
+//unused #define LTFS_MTAB_NOREGULAR       1103  /* /etc/mtab is not a regular file */
+//unused #define LTFS_MTAB_OPEN            1104  /* Failed to open /etc/mtab */
+//unused #define LTFS_MTAB_LOCK            1105  /* Failed to lock /etc/mtab */
+//unused #define LTFS_MTAB_SEEK            1106  /* Failed to seek /etc/mtab */
+//unused #define LTFS_MTAB_UPDATE          1107  /* Failed to update /etc/mtab */
+//unused #define LTFS_MTAB_FLUSH           1108  /* Failed to flush /etc/mtab */
+//unused #define LTFS_MTAB_UNLOCK          1109  /* Failed to unlock /etc/mtab */
+//unused #define LTFS_MTAB_CLOSE           1110  /* Failed to close /etc/mtab */
+//unused #define LTFS_MTAB_COPY            1111  /* Failed to copy /etc/mtab to temporary file */
+//unused #define LTFS_MTAB_TEMP_OPEN       1112  /* Failed to open the temporary file for /etc/mtab */
+//unused #define LTFS_MTAB_TEMP_SEEK       1113  /* Failed to seek the temporary file for /etc/mtab */
+//unused #define LTFS_DCACHE_CREATION_FAIL 1114  /* Failed to create a directory tree to the disk image */
+//unused #define LTFS_DCACHE_UNSUPPORTED   1115  /* Failed to cache dentry due to host filesystem's limitation */
+//unused #define LTFS_DCACHE_EXTRA_SPACE   1116  /* The disk image reached to maximum size. */
 #define LTFS_KEY_NOT_FOUND        1117  /* Cannot find data key */
 #define LTFS_INVALID_SEQUENCE     1118  /* A function is called in invalid sequence */
 #define LTFS_RDONLY_ROOT          1119  /* Cannot update the root directory */
 #define LTFS_SYMLINK_CONFLICT     1120  /* Conflict symlink tag and extent tag in xml */
-#define LTFS_NETWORK_INIT_FAIL    1121  /* Failed to initialize the network connection for ltfsadmintool */
-#define LTFS_DRIVE_SHORTAGE       1122  /* Insufficient number of drives available for the operation */
-#define LTFS_INVALID_VOLSER       1123  /* Invalid volume serial number */
+//unused #define LTFS_NETWORK_INIT_FAIL    1121  /* Failed to initialize the network connection for ltfsadmintool */
+//unused #define LTFS_DRIVE_SHORTAGE       1122  /* Insufficient number of drives available for the operation */
+//unused #define LTFS_INVALID_VOLSER       1123  /* Invalid volume serial number */
 #define LTFS_LESS_SPACE           1124  /* Volume has no space to write a file */
 #define LTFS_WRITE_PROTECT        1125  /* Volume is in physical and/or logical write protect mode */
 #define LTFS_WRITE_ERROR          1126  /* Write error has previously occurred on this tape */
-#define LTFS_UNEXPECTED_BARCODE   1127  /* Unexpected length of barcode label is set on the cartridge */
+//unused #define LTFS_UNEXPECTED_BARCODE   1127  /* Unexpected length of barcode label is set on the cartridge */
 #define LTFS_STRING_CONVERSION    1128  /* Conversion from string to value is failed, may be invalid string */
-#define LTFS_SESSION_INIT_FAIL    1129  /* Failed to initialize admin session */
-#define LTFS_MESSAGE_INVALID      1130  /* Invalid message on admin_channel */
-#define LTFS_PASSWORD_INVALID     1131  /* Invalid password to login via admin_channel */
-#define LTFS_NOT_AUTHENTICATERD   1132  /* Not login yet */
+//unused #define LTFS_SESSION_INIT_FAIL    1129  /* Failed to initialize admin session */
+//unused #define LTFS_MESSAGE_INVALID      1130  /* Invalid message on admin_channel */
+//unused #define LTFS_PASSWORD_INVALID     1131  /* Invalid password to login via admin_channel */
+//unused #define LTFS_NOT_AUTHENTICATERD   1132  /* Not login yet */
 #define LTFS_WORM_DEEP_RECOVERY   1133  /* Deep recovery cannot be performed to a WORM cartridge */
 #define LTFS_WORM_ROLLBACK        1134  /* WORM cartridg cannot be rollbacked */
 #define LTFS_NONWORM_SALVAGE      1135  /* Salvage list is valid only for WORM cartridge */
@@ -204,31 +211,31 @@
 #define LTFS_MANY_INDEXES         1144  /* Multiple target indexes were found on the cartridge */
 #define LTFS_SALVAGE_NOT_NEEDED   1145  /* Salvage list is not required for this cartridge */
 #define LTFS_WORM_ENABLED         1146  /* This operation is not allowed for worm enabled entry */
-#define LTFS_OUTSTANDING_REFS     1147  /* Specified cartridge has opened files */
-#define LTFS_REBUILD_IN_PROGRESS  1148  /* Inventory is being rebuilt */
-#define LTFS_MULTIPLE_START       1149  /* There is another LE to use library */
-#define LTFS_CARTRIDGE_NOT_FOUND  1150  /* Cannot find cartridge */
-#define LTFS_CACHE_LOCK_ERR       1151  /* Cannot lock cache files */
-#define LTFS_CACHE_UNLOCK_ERR     1152  /* Cannot lock cache files */
-#define LTFS_CREPO_FILE_ERR       1153  /* File operation error (cartridge repo) */
-#define LTFS_CREPO_READ_ERR       1154  /* Read error (cartridge repo) */
-#define LTFS_CREPO_WRITE_ERR      1155  /* Write error (cartridge repo) */
-#define LTFS_CREPO_INVALID_OP     1156  /* Invalid operation(invalid arg, op, etc) */
+//unused #define LTFS_OUTSTANDING_REFS     1147  /* Specified cartridge has opened files */
+//unused #define LTFS_REBUILD_IN_PROGRESS  1148  /* Inventory is being rebuilt */
+//unused #define LTFS_MULTIPLE_START       1149  /* There is another LE to use library */
+//unused #define LTFS_CARTRIDGE_NOT_FOUND  1150  /* Cannot find cartridge */
+//unused #define LTFS_CACHE_LOCK_ERR       1151  /* Cannot lock cache files */
+//unused #define LTFS_CACHE_UNLOCK_ERR     1152  /* Cannot lock cache files */
+//unused #define LTFS_CREPO_FILE_ERR       1153  /* File operation error (cartridge repo) */
+//unused #define LTFS_CREPO_READ_ERR       1154  /* Read error (cartridge repo) */
+//unused #define LTFS_CREPO_WRITE_ERR      1155  /* Write error (cartridge repo) */
+//unused #define LTFS_CREPO_INVALID_OP     1156  /* Invalid operation(invalid arg, op, etc) */
 #define LTFS_FILE_ERR             1157  /* Error in file operation (mkdir,stat,rename, etc) */
-#define LTFS_CARTRIDGE_IN_USE     1158  /* Cannot use the cartridge */
+//unused #define LTFS_CARTRIDGE_IN_USE     1158  /* Cannot use the cartridge */
 #define LTFS_NO_LOCK_ENTRY        1159  /* Cannot find lock entry */
 #define LTFS_MOUNT_ERR            1160  /* Cannot mount/unmount */
 #define LTFS_NO_DEVICE            1161  /* Cannot find device */
 #define LTFS_XATTR_ERR            1162  /* Failed to set/get Extended Attribute */
-#define LTFS_FTW_ERR              1163  /* Failed to perform file tree walk */
-#define LTFS_TIME_ERR             1164  /* Failed to update time stamp */
-#define LTFS_NOT_BLOCK_DEVICE     1165  /* Block device is required */
-#define LTFS_QUOTA_EXCEEDED       1166  /* Disk quota exceeded */
-#define LTFS_TOO_MANY_OPEN_FILES  1167  /* Too many open files in system */
-#define LTFS_LINKDIR_EXISTS       1168  /* Link dir exists */
-#define LTFS_NO_DMAP_ENTRY        1169  /* No dmap entry */
-#define LTFS_RECOVERABLE_FILE_ERR 1170  /* Recoverable Error in file operation (mkdir, stat, rename, etc) */
-#define LTFS_NO_DCACHE_SPC        1171  /* Failed to expabd dcache space */
+//unused #define LTFS_FTW_ERR              1163  /* Failed to perform file tree walk */
+//unused #define LTFS_TIME_ERR             1164  /* Failed to update time stamp */
+//unused #define LTFS_NOT_BLOCK_DEVICE     1165  /* Block device is required */
+//unused #define LTFS_QUOTA_EXCEEDED       1166  /* Disk quota exceeded */
+//unused #define LTFS_TOO_MANY_OPEN_FILES  1167  /* Too many open files in system */
+//unused #define LTFS_LINKDIR_EXISTS       1168  /* Link dir exists */
+//unused #define LTFS_NO_DMAP_ENTRY        1169  /* No dmap entry */
+//unused #define LTFS_RECOVERABLE_FILE_ERR 1170  /* Recoverable Error in file operation (mkdir, stat, rename, etc) */
+//unused #define LTFS_NO_DCACHE_SPC        1171  /* Failed to expabd dcache space */
 #define LTFS_POS_SUSPECT_BOP      1172  /* If a write FM is attempted at BOP partition 0 */
 #define LTFS_IOSCHED_INIT         1173  /* I/O scheduler is not initialized */
 // 1174 unused
@@ -238,26 +245,26 @@
 // 1178 unused
 // 1179 unused
 #define LTFS_CACHE_IO             1180  /* IO error on cache operation */
-#define LTFS_CACHE_DISCARDED      1181  /* Cache is corrupted and discarded */
+//unused #define LTFS_CACHE_DISCARDED      1181  /* Cache is corrupted and discarded */
 #define LTFS_LONG_WRITE_LOCK      1182  /* Long MRSW for write is aquired */
-#define LTFS_INCOMPATIBLE_CACHE   1183  /* Incompatible cache file is detected */
-#define LTFS_DCACHE_NOT_INITIALIZED 1184 /* Dcache is not initialized yet */
-#define LTFS_CONFIG_FILE_WLOCKED  1185  /* The multinode config file is locked */
-#define LTFS_CREATE_QUEUE         1186  /* Failed to create POSIX message pueue */
+//unused #define LTFS_INCOMPATIBLE_CACHE   1183  /* Incompatible cache file is detected */
+//unused #define LTFS_DCACHE_NOT_INITIALIZED 1184 /* Dcache is not initialized yet */
+//unused #define LTFS_CONFIG_FILE_WLOCKED  1185  /* The multinode config file is locked */
+//unused #define LTFS_CREATE_QUEUE         1186  /* Failed to create POSIX message pueue */
 #define LTFS_FORK_ERROR           1187  /* Failed to fork process */
-#define LTFS_NOACK                1188  /* No ack message is received from child process */
-#define LTFS_NODE_DETECT_FAIL     1189  /* Node type detection is failed */
-#define LTFS_INVALID_MESSAGE      1190  /* Invalid message is detected in node detection */
-#define LTFS_NODE_DEGATE_FAIL     1191  /* Failed to degate other nodes */
-#define LTFS_CLUSTER_MRSW_FAIL    1192  /* Failed to opetate against a cluster wide lock */
+//unused #define LTFS_NOACK                1188  /* No ack message is received from child process */
+//unused #define LTFS_NODE_DETECT_FAIL     1189  /* Node type detection is failed */
+//unused #define LTFS_INVALID_MESSAGE      1190  /* Invalid message is detected in node detection */
+//unused #define LTFS_NODE_DEGATE_FAIL     1191  /* Failed to degate other nodes */
+//unused #define LTFS_CLUSTER_MRSW_FAIL    1192  /* Failed to opetate against a cluster wide lock */
 #define LTFS_CART_NOT_MOUNTED     1193  /* Got a request against an unmounted cartridge */
 #define LTFS_RDONLY_DEN_DRV       1194  /* Read only combination of density code and drive generation */
-#define LTFS_NEED_DRIVE_SELECTION 1195  /* Drive selection is needed again */
+//unused #define LTFS_NEED_DRIVE_SELECTION 1195  /* Drive selection is needed again */
 #define LTFS_MUTEX_ALREADY_LOCKED 1196  /* Mutex is already locked */
-#define LTFS_TAPE_UNDER_PROCESS   1197  /* This tape is already under processing */
-#define LTFS_TAPE_REMOVED         1198  /* The tape is already removed */
-#define LTFS_NEED_MOVE            1199  /* Need to move tape to a storage slot first before the operation */
-#define LTFS_NEED_START_OVER      1200  /* Need operation needs to be started again */
+//unused #define LTFS_TAPE_UNDER_PROCESS   1197  /* This tape is already under processing */
+//unused #define LTFS_TAPE_REMOVED         1198  /* The tape is already removed */
+//unused #define LTFS_NEED_MOVE            1199  /* Need to move tape to a storage slot first before the operation */
+//unused #define LTFS_NEED_START_OVER      1200  /* Need operation needs to be started again */
 #define LTFS_LOCATE_ERROR         1201  /* Locate returns write-perm error */
 #define LTFS_STATS_DB_OPEN        1202  /* Failed to open a stats DB */
 #define LTFS_NO_TRAIL_FM          1203  /* There is no trailing FM after an index */
@@ -333,9 +340,9 @@
 #define LTFS_ELEMENT_EMPTY        6006  /* The element is empty where a cartridge was expected */
 #define LTFS_NO_FREE_SLOT         6007  /* No empty storage or import/export element */
 #define LTFS_INVENTORY_STALE      6008  /* The library changed under us; the inventory was re-read */
-#define LTFS_UNLABELED_CARTRIDGE  6009  /* The cartridge has no readable barcode */
+//unused #define LTFS_UNLABELED_CARTRIDGE  6009  /* The cartridge has no readable barcode */
 #define LTFS_CLEANING_CARTRIDGE   6010  /* The cartridge is a cleaning cartridge */
-#define LTFS_BARCODE_MISMATCH     6011  /* The cartridge in the drive is not the one its barcode says */
+//unused #define LTFS_BARCODE_MISMATCH     6011  /* The cartridge in the drive is not the one its barcode says */
 #define LTFS_TAPE_IN_IE           6012  /* The cartridge is in the import/export station; move it to storage first */
 #define LTFS_IE_NOT_ACCESSIBLE    6013  /* The import/export station cannot be used */
 #define LTFS_CHANGER_NOT_READY    6014  /* The medium changer is not ready (door or magazine open) */
