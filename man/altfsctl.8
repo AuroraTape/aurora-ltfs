@@ -3,7 +3,7 @@
 .\" <http://shell.ipoline.com/~elmert/comp/docbook2X/> 
 .\" Please send any bug reports, improvements, comments, patches, 
 .\" etc. to Steve Cheng <steve@ggi-project.org>.
-.TH "ALTFSCTL" "8" "09 October 2026" "LTFS" "LTFS Command Reference"
+.TH "ALTFSCTL" "8" "31 December 2026" "LTFS" "LTFS Command Reference"
 
 .SH NAME
 altfsctl \- Set up LTFS mounts as system services
@@ -15,6 +15,12 @@ altfsctl \- Set up LTFS mounts as system services
 \fBaltfsctl\fR \fBadd\fR [ \fB--device \fIDEVICE\fB\fR ] [ \fB--gid \fIGROUP\fB\fR ] [ \fB--umask \fIMASK\fB\fR ] [ \fB--no-wait-medium\fR ] [ \fB-o \fIOPTION\fB\fR\fI ...\fR ] [ \fB--fix-fuse-conf\fR ] [ \fB--enable\fR ] [ \fB--force\fR ] \fB\fISERIAL\fB\fR \fB\fIMOUNTPOINT\fB\fR
 
 
+\fBaltfsctl\fR \fBadd-library\fR [ \fB--device \fIDEVICE\fB\fR ] [ \fB--drives \fISERIAL\fB[,\fISERIAL\fB\&...]\fR ] [ \fB--gid \fIGROUP\fB\fR ] [ \fB--umask \fIMASK\fB\fR ] [ \fB-o \fIOPTION\fB\fR\fI ...\fR ] [ \fB--fix-fuse-conf\fR ] [ \fB--enable\fR ] [ \fB--force\fR ] \fB\fISERIAL\fB\fR \fB\fIMOUNTPOINT\fB\fR
+
+
+\fBaltfsctl\fR \fBshow\fR { \fB\fISERIAL\fB\fR | \fB\fIMOUNTPOINT\fB\fR }
+
+
 \fBaltfsctl\fR { \fBremove\fR | \fBenable\fR | \fBdisable\fR } \fB\fISERIAL\fB\fR
 
 
@@ -22,10 +28,12 @@ altfsctl \- Set up LTFS mounts as system services
 
 .SH "DESCRIPTION"
 .PP
-\fBaltfsctl\fR sets up the mount of a tape drive as a system
+\fBaltfsctl\fR sets up the mount of a tape drive, or of a tape
+library, as a system
 service: an instance \fIaltfs@SERIAL\&.service\fR
 of the unit template \fIaltfs@.service\fR, named after the serial
-number of the drive (see \fBaltfs -o device_list\fR), which does not
+number of the drive (see \fBaltfs -o device_list\fR) or of the medium
+changer of the library, which does not
 change across reboots unlike \fI/dev/sgN\fR\&.
 .PP
 A mount started from a login shell belongs to the login session, and systemd stops
@@ -58,6 +66,26 @@ altfs already), gives it to that user and writes the settings of the instance. T
 waits for the drive and for a cartridge when they are not ready (\fB-o wait_medium\fR
 of \fBaltfs\fR) unless \fB--no-wait-medium\fR is given.
 .TP
+\fBadd-library \fISERIAL\fB \fIMOUNTPOINT\fB\fR
+Sets up the mount of a tape library, as \fBadd\fR does for a drive.
+\fISERIAL\fR is the serial number of the medium changer; the
+instance uses the same unit template, because \fBaltfs\fR tells a
+medium changer from a drive by itself. The drives of \fB--drives\fR are
+checked like the drive of \fBadd\fR, but one that is not listed by
+\fBaltfs -o device_list\fR only gets a note: the mount goes on
+without a drive it cannot open. The medium changer itself is checked only when
+\fB--device\fR names it. The instance does not wait for a cartridge.
+The command also creates \fI/var/lib/altfs/tapelib\fR, where the
+mount keeps what it knows of the library, for the user altfs\&.
+.TP
+\fBshow \fISERIAL\fB | \fIMOUNTPOINT\fB\fR
+Prints the state of a mounted tape library as tables: the library, its drives and
+its cartridges, those the mount does not use included. It reads the files
+\fItape-library/status\fR, \fIdrives/list\fR and
+\fItapes/list\fR of the mount, which only root and the user of the
+mount can read. \fISERIAL\fR is a library that is set up;
+a directory is taken as the mount point.
+.TP
 \fBremove \fISERIAL\fB\fR
 Disables the instance and removes its settings. A running instance is refused:
 stop it with \fBsystemctl stop\fR first. The mount point is left
@@ -70,13 +98,19 @@ Starts the instance at boot, or no longer does. A running instance keeps
 running.
 .TP
 \fBlist\fR
-Lists the instances that are set up, whether they are enabled and active, and their mount points.
+Lists the instances that are set up, whether each is a drive or a library, whether they are enabled and active, and their mount points.
 .SH "OPTIONS"
 .TP
 \fB--device \fIDEVICE\fB\fR
 The device the instance opens (\fB-o devname=\fR of
 \fBaltfs\fR), instead of looking the drive up by
 \fISERIAL\fR\&.
+.TP
+\fB--drives \fISERIAL\fB[,\fISERIAL\fB\&...]\fR
+For \fBadd-library\fR: the drives of the library that the mount
+opens at its start (\fB-o drives\fR of \fBaltfs\fR).
+Without it the mount starts with no drive, and drives are taken into use by
+renaming them in the mount.
 .TP
 \fB--gid \fIGROUP\fB\fR
 Group, by name or number, shown as the owner of the files and directories on
@@ -142,7 +176,8 @@ with \fBsystemctl edit altfs@\fISERIAL\fB\&.service\fR\&.
 Settings of an instance, read by the unit:
 MOUNTPOINT=, OPTIONS= (further
 \fBaltfs\fR options) and, with \fB--device\fR,
-DEVICE=\&.
+DEVICE=\&. KIND=library marks the instance of
+a tape library for \fBlist\fR\&.
 .TP
 \fB\fI/usr/lib/systemd/system/altfs@.service\fB\fR
 The unit template.
@@ -169,6 +204,23 @@ Mount it on /mnt/ltfs at boot, readable and writable for the group tapeusers onl
 .RS
 .PP
 # systemctl start altfs@10WT019481.service
+.RE
+.PP
+Mount the tape library of the medium changer 78A1234 with two of its drives, and show its state:
+.sp
+.RS
+.PP
+# altfsctl add-library --drives 10WT019481,10WT019482 --enable 78A1234 /mnt/lib
+.RE
+.sp
+.RS
+.PP
+# systemctl start altfs@78A1234.service
+.RE
+.sp
+.RS
+.PP
+# altfsctl show 78A1234
 .RE
 .PP
 Unmount and stop, then remove the setup:

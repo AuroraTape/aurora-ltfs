@@ -36,7 +36,7 @@
 PLAT_DRV =
 
 if PLATFORM_LINUX
-PLAT_DRV += tape_drivers/linux/sg
+PLAT_DRV += tape_drivers/linux/sg changer_drivers/linux/sg
 endif
 
 if PLATFORM_MAC
@@ -76,7 +76,7 @@ noinst_HEADERS = \
 	libltfs/kmi.h \
 	libltfs/label.h \
 	libltfs/ltfs_endian.h \
-	libltfs/ltfs_fsops_raw.h \
+	libltfs/volume_access.h \
 	libltfs/ltfs_fuse_version.h \
 	libltfs/ltfs_internal.h \
 	libltfs/pathname.h \
@@ -86,6 +86,8 @@ noinst_HEADERS = \
 	libltfs/arch/filename_handling.h \
 	libltfs/arch/uuid_internal.h \
 	libltfs/arch/version.h \
+	changer_drivers/smc.h \
+	changer_drivers/smc_op_codes.h \
 	changer_drivers/smc_sense.h
 
 nobase_pkginclude_HEADERS = \
@@ -93,6 +95,7 @@ nobase_pkginclude_HEADERS = \
 	libltfs/dcache_ops.h \
 	libltfs/iosched_ops.h \
 	libltfs/kmi_ops.h \
+	libltfs/volume_fsops.h \
 	libltfs/ltfs_fsops.h \
 	libltfs/tape_ops.h \
 	libltfs/ltfs_error.h \
@@ -120,4 +123,5 @@ nobase_pkginclude_HEADERS = \
 	tape_drivers/ssc_op_codes.h \
 	tape_drivers/tape_drivers.h \
 	libaltfschanger/changer_ops.h \
-	libaltfschanger/changer.h
+	libaltfschanger/changer.h \
+	libaltfschanger/tapelib.h

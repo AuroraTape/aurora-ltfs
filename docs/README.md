@@ -12,6 +12,9 @@ grouped by reader.
 - [Running a drive as a service](user/SERVICE.md) (Linux): mounting with
   `altfs@<serial>.service`, set up by `altfsctl`; access, operation, logs,
   shutdown, troubleshooting
+- [Mounting a tape library](user/TAPE_LIBRARY.md): the files of a library
+  mount, reading the state of cartridges and drives, moving and mounting with
+  `mv`, formatting, checking and rolling back, running it as a service
 - [Configuration](user/CONFIGURATION.md): `altfs.conf` and
   `altfs.conf.local`, plugins and defaults, encryption keys, the mount
   options a site usually sets, logging

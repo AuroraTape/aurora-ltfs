@@ -60,7 +60,7 @@
 #include "arch/win/win_util.h"
 #endif
 #include "ltfs.h"
-#include "ltfs_fsops.h"
+#include "volume_fsops.h"
 #include "xattr.h"
 #include "fs.h"
 #include "xml_libltfs.h"

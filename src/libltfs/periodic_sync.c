@@ -48,7 +48,7 @@
 */
 
 #include "ltfs.h"
-#include "ltfs_fsops.h"
+#include "volume_fsops.h"
 
 /**
  * Periodic sync scheduler private data structure.
@@ -95,7 +95,7 @@ ltfs_thread_return periodic_sync_thread(void* data)
 		ltfs_request_trace(FUSE_REQ_ENTER(REQ_SYNC), 0, 0);
 
 		ltfsmsg(ALJ0043D, "Sync-by-Time");
-		ret = ltfs_fsops_flush(NULL, false, priv->vol);
+		ret = volume_fsops_flush(NULL, false, priv->vol);
 		if (ret < 0) {
 			/* Failed to flush file data */
 			ltfsmsg(ALJ0039W, __FUNCTION__);

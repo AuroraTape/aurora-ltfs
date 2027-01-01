@@ -38,7 +38,7 @@ root:table {
 	messages:table {
 		prefix:string { "ALX" }
 
-		ALX0001E:string { "Cannot write index: failed to write a trailing file mark (%d). The medium is in an inconsistent state; unmount and run ltfsck" }
+		ALX0001E:string { "Cannot write index: failed to write a trailing file mark (%d). The medium is in an inconsistent state; unmount and run altfsck" }
 		ALX0002E:string { "Unable to read index: cannot duplicate index partition criteria" }
 		ALX0003I:string { "Incremental index: Applied CREATE operation (%s)" }
 		ALX0004I:string { "Incremental index: Applied MODIFY operation (%s)" }

@@ -29,6 +29,11 @@ Please note we have a [coding style guide](../docs/developer/CODING_STYLE.md), p
 
 4. All pull requests require approval from at least one Core Member (maintainer) before merging. We may suggest changes, improvements, or alternatives.
 
+## After you submit
+
+- Respond to each review comment with a commit or a reply. A re-review request without either does not count as a response.
+- If review comments go unanswered for 14 days, we may close the pull request. You can ask to reopen it when you are ready to continue. For a fix the project needs, a Core Member may finish the work, and your commits keep your authorship.
+
 ## AI Usage
 
 This project welcomes the use of AI tools. Please read our [AI Policy](../docs/developer/AI_POLICY.md) before contributing. In short:

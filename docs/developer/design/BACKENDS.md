@@ -159,7 +159,7 @@ treats the name `none` as "no scheduler" / "no key manager". Then, in order:
 
 `mkaltfs`, `altfsck` and `altfsindextool` load the tape plugin named by
 `-e` (`--backend`) and the KMI named by `--kmi-backend`, and never load an
-I/O scheduler: they write through `ltfs_fsraw_*` directly. The `-o` options
+I/O scheduler: they read and write no file data. The `-o` options
 of a backend are parsed with libfuse's `fuse_opt_parse()` in every command,
 which is why `fuse_opt` appears in the plugins and in `tape_ops.h`.
 
@@ -306,24 +306,22 @@ mechanism and the device enumeration; the SCSI knowledge is already there.
 
 ## I/O scheduler (`struct iosched_ops`)
 
-The scheduler sits between `ltfs_fsops.c` and `ltfs_fsraw.c`. Without one
-(`-o iosched_backend=none`, and always in `mkaltfs`, `altfsck` and
-`altfsindextool`), `ltfs_fsops_read()`, `ltfs_fsops_write()` and the others
-call `ltfs_fsraw_*` directly and every write becomes a tape block of its
-own. With one, every file operation that touches data goes through the
-table:
+The scheduler sits between `volume_fsops.c` and `volume_access.c`. The file
+operations need one: without it they return `-LTFS_IOSCHED_INIT`. Only the
+open and the close of a directory call `volume_access_*` directly. Every file
+operation that touches data goes through the table:
 
 | Operation | Called from | Must do |
 |:---|:---|:---|
 | `init(vol)` | FUSE `init`, after the mount | Return the scheduler handle, or `NULL`, after which every file system callback fails with `-LTFS_IOSCHED_INIT` until the volume is unmounted. The block size (`vol->label->blocksize`) and the cache limits (`ltfs_min_cache_size()`, `ltfs_max_cache_size()`, the `-o min_pool_size` / `-o max_pool_size` options in MiB) are known at this point. |
 | `destroy(handle)` | FUSE `destroy` | Flush everything and free. |
-| `open(path, open_write, &dentry, handle)` | `ltfs_fsops_open()` | Open through `ltfs_fsraw_open()` and set up per-file state. |
-| `close(dentry, flush, handle)` | `ltfs_fsops_close()` | Flush the file's pending data when `flush` is set, close through `ltfs_fsraw_close()`, report a write error that happened in the background. |
-| `read(dentry, buf, size, offset, handle)` | `ltfs_fsops_read()` | Return the bytes, serving what is still in the write queue from memory and the rest with `ltfs_fsraw_read()`. |
-| `write(dentry, buf, size, offset, isupdatetime, handle)` | `ltfs_fsops_write()` | Queue the bytes. Returns the number of bytes accepted; `iosched_write()` clips it to `size`. |
-| `flush(dentry or NULL, closeflag, handle)` | `ltfs_fsops_flush()`, and before an index is written | Write the pending data of one file, or of every file, to the tape. After a full flush no data partition request may be left. |
-| `truncate(dentry, length, handle)` | `ltfs_fsops_truncate()` | Cut or extend the queued data and the file. |
-| `get_filesize(dentry, handle)` | `ltfs_fsops_getattr()` | The size including the queued writes. |
+| `open(path, open_write, &dentry, handle)` | `volume_fsops_open()` | Open through `volume_access_open()` and set up per-file state. |
+| `close(dentry, flush, handle)` | `volume_fsops_close()` | Flush the file's pending data when `flush` is set, close through `volume_access_close()`, report a write error that happened in the background. |
+| `read(dentry, buf, size, offset, handle)` | `volume_fsops_read()` | Return the bytes, serving what is still in the write queue from memory and the rest with `volume_access_read()`. |
+| `write(dentry, buf, size, offset, isupdatetime, handle)` | `volume_fsops_write()` | Queue the bytes. Returns the number of bytes accepted; `iosched_write()` clips it to `size`. |
+| `flush(dentry or NULL, closeflag, handle)` | `volume_fsops_flush()`, and before an index is written | Write the pending data of one file, or of every file, to the tape. After a full flush no data partition request may be left. |
+| `truncate(dentry, length, handle)` | `volume_fsops_truncate()` | Cut or extend the queued data and the file. |
+| `get_filesize(dentry, handle)` | `volume_fsops_getattr()` | The size including the queued writes. |
 | `update_data_placement(dentry, handle)` | after a rename or an unlink | Re-evaluate whether the file's data belongs on the index partition: the rules match on the name, and a deleted file leaves it. |
 | `set_profiler(work_dir, enable, handle)` | `ltfs.vendor.Aurora.profiler` | Start or stop the scheduler profile (`prof_iosched_*.dat`); entries carry the `REQ_IOS_*` codes. |
 
@@ -355,8 +353,8 @@ partition as well.
   cache pressure it also flushes partial requests (the `working_set`), and
   it drains the index partition queue when it holds more than
   `IP_HIGH_WATERMARK` (60 %) of the cache blocks. Data goes to the tape
-  with `ltfs_fsraw_write()`, which appends the block and adds the extent to
-  the file; the index partition copy with `ltfs_fsraw_write_data()`, whose
+  with `volume_access_write()`, which appends the block and adds the extent to
+  the file; the index partition copy with `volume_access_write_data()`, whose
   extents are collected in an alternate extent list and swapped into the
   file when its last handle is closed, provided it still matches the rules.
 - **Errors.** A write error in the background is kept in the `dentry_priv`
@@ -368,7 +366,7 @@ partition as well.
   written to the index partition at once; the same error on the index
   partition is recorded in the MAM and left to the next index write.
 - **Reads** are served from the queued requests where they overlap and from
-  the tape (`ltfs_fsraw_read()`) elsewhere; the tape reads are issued after
+  the tape (`volume_access_read()`) elsewhere; the tape reads are issued after
   the dentry lock is released.
 - **Locking.** A reader-writer lock over the whole scheduler (`priv->lock`,
   taken for write by a full flush and by the index partition writer), a
@@ -378,7 +376,7 @@ partition as well.
   the innermost.
 
 `src/iosched/fcfs.c` is the sample: one mutex, and every operation passes
-straight to `ltfs_fsraw_*`. It shows the minimum a scheduler has to do and
+straight to `volume_access_*`. It shows the minimum a scheduler has to do and
 is not meant for use.
 
 ## Dentry cache (`struct dcache_ops`)
@@ -389,7 +387,7 @@ mounts: lifecycle and work directory, the validation metrics (volume UUID,
 index generation, dirty flag), a disk image, advisory locks, and a full set
 of file system operations (`open`, `openat`, `close`, `create`, `unlink`,
 `rename`, `flush`, `readdir`, the extended attribute operations). `dcache.c`
-is the dispatch layer, and `ltfs_fsops.c` and `ltfs_fsops_raw.c` call it
+is the dispatch layer, and `volume_fsops.c` and `volume_access.c` call it
 behind `dcache_initialized()` checks at every operation that changes a
 dentry.
 

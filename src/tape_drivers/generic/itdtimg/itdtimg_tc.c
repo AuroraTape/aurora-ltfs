@@ -192,8 +192,14 @@ int itdtimage_parse_opts(void *vstate, void *opt_args)
 {
 	struct itdtimage_data *state = (struct itdtimage_data *) vstate;
 	struct fuse_args *args = (struct fuse_args *) opt_args;
+	struct itdtimage_data nodevice;
 	int ret;
-	/* fuse_opt_parse can handle a NULL device parameter just fine */
+
+	/* Without a device the options only leave the arguments: their values belong to a device */
+	if (! state) {
+		memset(&nodevice, 0, sizeof(nodevice));
+		state = &nodevice;
+	}
 	ret = fuse_opt_parse(args, state, filedebug_opts, null_parser);
 	if (ret < 0)
 		return ret;

@@ -33,12 +33,12 @@
 //  AA_Copyright_END
 //
 
-// Messages for mkltfs.
+// Messages for mkaltfs.
 root:table {
 	messages:table {
 		prefix:string { "AMK" }
 
-		AMK0001I:string { "Starting mkltfs, %s version %s, log level %d" }
+		AMK0001I:string { "Starting mkaltfs, %s version %s, log level %d" }
 		AMK0002E:string { "Cannot allocate LTFS volume structure" }
 		AMK0003E:string { "Option validation failed" }
 		AMK0004I:string { "Formatting device \'%s\'" }

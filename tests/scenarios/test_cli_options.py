@@ -151,7 +151,9 @@ def test_altfs_device_list_enumerates_file_backend_drives(tmp_path):
 def test_mkaltfs_version_exits_zero():
     r = _run("mkaltfs", "--version")
     assert r.returncode == 0, r.stderr
-    assert "version" in (r.stdout + r.stderr).lower()
+    out = (r.stdout + r.stderr).lower()
+    assert re.search(r"\bmkaltfs version\b", out), out
+    assert "mkltfs" not in out
 
 
 def test_mkaltfs_help_exits_zero():
@@ -163,6 +165,24 @@ def test_mkaltfs_help_exits_zero():
 def test_mkaltfs_no_args_fails():
     r = _run("mkaltfs")
     assert r.returncode != 0
+
+
+@pytest.mark.parametrize("command", ["mkaltfs", "altfsck"])
+def test_removed_advanced_help_option_is_rejected(command):
+    """-p / --advanced-help were removed (issue #283): -p must be
+    rejected by getopt as an unknown option, not accepted through
+    short_options and then fall into the default case (issue #285)."""
+    for option in ("-p", "--advanced-help"):
+        r = _run(command, option)
+        assert r.returncode == 0x10, (command, option, r.stdout + r.stderr)
+        out = r.stdout + r.stderr
+        diag = r"(invalid|illegal|unrecognized|unknown) option"
+        assert re.search(diag, out, re.IGNORECASE), (command, option, out)
+        # The diagnostic names the option; the usage must not advertise it.
+        usage = "\n".join(line for line in out.splitlines()
+                          if not re.search(diag, line, re.IGNORECASE))
+        assert "--advanced-help" not in usage
+        assert "-p, --advanced-help" not in usage
 
 
 def test_mkaltfs_short_serial_rejected(tmp_path):
@@ -189,7 +209,9 @@ def test_mkaltfs_open_failure_on_bogus_device():
 def test_altfsck_version_exits_zero():
     r = _run("altfsck", "--version")
     assert r.returncode == 0, r.stderr
-    assert "version" in (r.stdout + r.stderr).lower()
+    out = (r.stdout + r.stderr).lower()
+    assert re.search(r"\baltfsck version\b", out), out
+    assert not re.search(r"\bltfsck\b", out), out
 
 
 def test_altfsck_help_exits_zero():
@@ -216,7 +238,9 @@ def test_altfsck_verify_without_generation_rejected(tmp_path):
 def test_altfsindextool_version_exits_zero():
     r = _run("altfsindextool", "--version")
     assert r.returncode == 0, r.stderr
-    assert "version" in (r.stdout + r.stderr).lower()
+    out = (r.stdout + r.stderr).lower()
+    assert re.search(r"\baltfsindextool version\b", out), out
+    assert not re.search(r"\bltfsindextool\b", out), out
 
 
 def test_altfsindextool_help_exits_zero():

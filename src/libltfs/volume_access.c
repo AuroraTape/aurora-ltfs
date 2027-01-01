@@ -36,9 +36,10 @@
 **
 ** COMPONENT NAME:  IBM Linear Tape File System
 **
-** FILE NAME:       ltfs_fsops_raw.c
+** FILE NAME:       volume_access.c
 **
-** DESCRIPTION:     LTFS raw file and directory operations (no I/O scheduler).
+** DESCRIPTION:     The access to a volume under the I/O scheduler: the data of a file as
+**                  extents on the tape.
 **
 ** AUTHORS:         Brian Biskeborn
 **                  IBM Almaden Research Center
@@ -58,8 +59,9 @@
 #include "arch/time_internal.h"
 #include "tape.h"
 #include "dcache.h"
+#include "condition.h"
 
-int ltfs_fsraw_open(const char *path, bool open_write, struct dentry **d, struct ltfs_volume *vol)
+int volume_access_open(const char *path, bool open_write, struct dentry **d, struct ltfs_volume *vol)
 {
 	int ret;
 	struct dentry *dtmp;
@@ -97,7 +99,7 @@ int ltfs_fsraw_open(const char *path, bool open_write, struct dentry **d, struct
 	return 0;
 }
 
-int ltfs_fsraw_close(struct dentry *d)
+int volume_access_close(struct dentry *d)
 {
 	CHECK_ARG_NULL(d, -LTFS_NULL_ARG);
 	if (dcache_initialized(d->vol))
@@ -108,12 +110,12 @@ int ltfs_fsraw_close(struct dentry *d)
 }
 
 /**
- * Non-locking version of ltfs_fsraw_write_data.
+ * Non-locking version of volume_access_write_data.
  * This function should be called with a write lock on vol->lock. The lock is converted
  * to a read lock on exit.
  * It takes the tape device lock internally, so the caller must not hold any dentry meta lock.
  */
-int _ltfs_fsraw_write_data_unlocked(char partition, const char *buf, size_t count, uint64_t repetitions,
+int _volume_access_write_data_unlocked(char partition, const char *buf, size_t count, uint64_t repetitions,
 	tape_block_t *startblock, struct ltfs_volume *vol)
 {
 	int ret;
@@ -235,11 +237,14 @@ out_unlock:
 		tape_start_fence(vol->device);
 	else if (IS_UNEXPECTED_MOVE(ret))
 		vol->reval = -LTFS_REVAL_FAILED;
+	else
+		condition_space_check(vol); /* the write may have reached an early warning */
+	condition_device_error(ret, vol);
 	tape_device_unlock(vol->device);
 	return ret;
 }
 
-int ltfs_fsraw_write_data(char partition, const char *buf, size_t count, uint64_t repetitions,
+int volume_access_write_data(char partition, const char *buf, size_t count, uint64_t repetitions,
 	tape_block_t *startblock, struct ltfs_volume *vol)
 {
 	int ret;
@@ -251,7 +256,7 @@ start:
 	ret = ltfs_get_volume_lock(true, vol);
 	if (ret < 0)
 		return ret;
-	ret = _ltfs_fsraw_write_data_unlocked(partition, buf, count, repetitions, startblock, vol);
+	ret = _volume_access_write_data_unlocked(partition, buf, count, repetitions, startblock, vol);
 	if (ret == -LTFS_DEVICE_FENCED || NEED_REVAL(ret)) {
 		ret = (ret == -LTFS_DEVICE_FENCED) ?
 			ltfs_wait_revalidation(vol) : ltfs_revalidate(false, vol);
@@ -266,10 +271,10 @@ start:
 }
 
 /**
- * Non-locking version of ltfs_fsraw_add_extent.
+ * Non-locking version of volume_access_add_extent.
  * The caller should hold a read lock on vol->lock and a write lock on d->contents_lock.
  */
-int _ltfs_fsraw_add_extent_unlocked(struct dentry *d, struct extent_info *ext, bool update_time,
+int _volume_access_add_extent_unlocked(struct dentry *d, struct extent_info *ext, bool update_time,
 	struct ltfs_volume *vol)
 {
 	struct extent_info *entry, *preventry;
@@ -406,7 +411,7 @@ int _ltfs_fsraw_add_extent_unlocked(struct dentry *d, struct extent_info *ext, b
 	return 0;
 }
 
-int ltfs_fsraw_add_extent(struct dentry *d, struct extent_info *ext, bool update_time,
+int volume_access_add_extent(struct dentry *d, struct extent_info *ext, bool update_time,
 	struct ltfs_volume *vol)
 {
 	int ret;
@@ -429,7 +434,7 @@ int ltfs_fsraw_add_extent(struct dentry *d, struct extent_info *ext, bool update
 		return ret;
 
 	acquirewrite_mrsw(&d->contents_lock);
-	ret = _ltfs_fsraw_add_extent_unlocked(d, ext, update_time, vol);
+	ret = _volume_access_add_extent_unlocked(d, ext, update_time, vol);
 	releasewrite_mrsw(&d->contents_lock);
 
 	if (dcache_initialized(vol))
@@ -440,7 +445,7 @@ int ltfs_fsraw_add_extent(struct dentry *d, struct extent_info *ext, bool update
 	return ret;
 }
 
-int ltfs_fsraw_cleanup_extent(struct dentry *d, struct tc_position err_pos, unsigned long blocksize, struct ltfs_volume *vol)
+int volume_access_cleanup_extent(struct dentry *d, struct tc_position err_pos, unsigned long blocksize, struct ltfs_volume *vol)
 {
 	int ret = 0;
 	struct name_list   *entry, *tmp;
@@ -450,7 +455,7 @@ int ltfs_fsraw_cleanup_extent(struct dentry *d, struct tc_position err_pos, unsi
 	if (HASH_COUNT(d->child_list) != 0) {
 		HASH_ITER(hh, d->child_list, entry, tmp) {
 			if (entry->d->isdir) {
-				ret = ltfs_fsraw_cleanup_extent(entry->d, err_pos, blocksize, vol);
+				ret = volume_access_cleanup_extent(entry->d, err_pos, blocksize, vol);
 			}
 			else {
                 TAILQ_FOREACH_REVERSE_SAFE(ext, &entry->d->extentlist, extent_struct, list, preventry) {
@@ -496,7 +501,7 @@ int ltfs_fsraw_cleanup_extent(struct dentry *d, struct tc_position err_pos, unsi
 	return ret;
 }
 
-int ltfs_fsraw_write(struct dentry *d, const char *buf, size_t count, off_t offset, char partition,
+int volume_access_write(struct dentry *d, const char *buf, size_t count, off_t offset, char partition,
 	bool update_time, struct ltfs_volume *vol)
 {
 	int ret;
@@ -514,7 +519,7 @@ start:
 	ret = ltfs_get_volume_lock(true, vol);
 	if (ret < 0)
 		return ret;
-	ret = _ltfs_fsraw_write_data_unlocked(partition, buf, count, 1, &logical_start.block, vol);
+	ret = _volume_access_write_data_unlocked(partition, buf, count, 1, &logical_start.block, vol);
 	if (ret == -LTFS_DEVICE_FENCED || NEED_REVAL(ret)) {
 		ret = (ret == -LTFS_DEVICE_FENCED) ?
 			ltfs_wait_revalidation(vol) : ltfs_revalidate(false, vol);
@@ -538,14 +543,14 @@ start:
 	tmpext.fileoffset = (uint64_t)offset;
 
 	acquirewrite_mrsw(&d->contents_lock);
-	ret = _ltfs_fsraw_add_extent_unlocked(d, &tmpext, update_time, vol);
+	ret = _volume_access_add_extent_unlocked(d, &tmpext, update_time, vol);
 	releasewrite_mrsw(&d->contents_lock);
 
 	releaseread_mrsw(&vol->lock);
 	return ret;
 }
 
-ssize_t ltfs_fsraw_read(struct dentry *d, char *buf, size_t count, off_t offset,
+ssize_t volume_access_read(struct dentry *d, char *buf, size_t count, off_t offset,
 	struct ltfs_volume *vol)
 {
 	int ret;
@@ -595,7 +600,7 @@ start:
 	if (! vol->last_block) {
 		vol->last_block = malloc(vol->label->blocksize);
 		if (! vol->last_block) {
-			ltfsmsg(ALC0002E, "ltfs_fsraw_read: block cache");
+			ltfsmsg(ALC0002E, "volume_access_read: block cache");
 			ret = -LTFS_NO_MEMORY;
 			goto out_unlock;
 		}
@@ -693,6 +698,12 @@ start:
 					if (nread < 0) {
 						ret = nread;
 						ltfsmsg(ALB0051E, ret);
+						/* A medium error (sense key 3) is of the cartridge and goes to its
+						 * record; a hardware error is of the drive */
+						if (IS_READ_PERM(-ret))
+							condition_read_error(vol);
+						else
+							condition_device_error(ret, vol);
 						goto out_unlock;
 					} else if ((size_t) nread < blockbytes) {
 						ltfsmsg(ALB0052E, (unsigned int)blockbytes, (unsigned int)nread);
@@ -754,7 +765,7 @@ out_unlock:
 	return read_count;
 }
 
-int ltfs_fsraw_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
+int volume_access_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
 {
 	int ret;
 	struct extent_info *entry, *preventry;
@@ -804,7 +815,7 @@ int ltfs_fsraw_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
 	return 0;
 }
 
-struct dentry *ltfs_fsraw_get_dentry(struct dentry *d, struct ltfs_volume *vol)
+struct dentry *volume_access_get_dentry(struct dentry *d, struct ltfs_volume *vol)
 {
 	int ret;
 
@@ -825,7 +836,7 @@ struct dentry *ltfs_fsraw_get_dentry(struct dentry *d, struct ltfs_volume *vol)
 	return d;
 }
 
-void ltfs_fsraw_put_dentry(struct dentry *d, struct ltfs_volume *vol)
+void volume_access_put_dentry(struct dentry *d, struct ltfs_volume *vol)
 {
 	if (! d) {
 		ltfsmsg(ALC0007W, "d", __FUNCTION__);

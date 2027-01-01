@@ -119,7 +119,7 @@ function returns the code of whatever failed below it, or one of its own
 most entry points by `CHECK_ARG_NULL()` (`ltfslogging.h`), which logs
 `ALC0006E` with the argument and function names and returns the code given.
 Expected conditions are returned as codes too and filtered by the caller:
-every write path in `ltfs_fsops.c` continues on `-LTFS_LESS_SPACE` (the
+every write path in `volume_fsops.c` continues on `-LTFS_LESS_SPACE` (the
 programmable early warning, writes can go on) and stops on anything else.
 
 ### The FUSE bridge
@@ -141,14 +141,14 @@ exception, not the pattern.
   FUSE; `DEVICE_GOOD` is 0.
 - The code travels unchanged. A layer returns what it got, or replaces it
   with a code of its own when it knows better what the condition means to
-  its caller (`ltfs_fsops_open()` turns `LTFS_INVALID_PATH` into
+  its caller (`volume_fsops_open()` turns `LTFS_INVALID_PATH` into
   `LTFS_INVALID_SRC_PATH`, so that a bad name on an existing-file operation
   is `ENOENT` and not `EINVAL`).
 - The layer that detects a failure logs it, with its own context, and so do
   the layers above that add context of their own. A write that fails on the
   drive produces a chain: the backend's `ATG0065E` with the command, the tape
   layer's `ALP0051E` with the code and the note that the volume drops to
-  read-only, `ALB0042E` from `ltfs_fsraw_write()`, and the caller's message
+  read-only, `ALB0042E` from `volume_access_write()`, and the caller's message
   (`ALB0034E Cannot unmount: failed to write an index` at unmount). Read the
   chain from the drive upwards; the first line names the command, the last
   what the user was doing. There is no rule that a code is logged exactly
@@ -166,7 +166,7 @@ exception, not the pattern.
   `EDEV_NEED_FAILOVER`; on a write it first checks with READ POSITION whether
   the block landed and reports success when it did.
 - Revalidation belongs to libaltfs. When a code satisfies `NEED_REVAL()`,
-  the caller in `ltfs.c`, `ltfs_fsops.c`, `ltfs_fsops_raw.c` or `xattr.c`
+  the caller in `ltfs.c`, `volume_fsops.c`, `volume_access.c` or `xattr.c`
   calls `ltfs_revalidate()` and restarts the operation from the beginning
   (`goto start`). While it runs, `ltfs_get_volume_lock()` makes every other
   operation wait; when it fails, or when `IS_UNEXPECTED_MOVE()` holds,

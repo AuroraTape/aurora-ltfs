@@ -140,6 +140,7 @@ with its own prefix.
     bin_mkaltfs            AMK
     changer_generic_file   ACF
     changer_layer          ACL
+    changer_linux_sg       ACG
     internal_error         AED, AEI  (see "Internal error codes")
     iosched_fcfs           AIF
     iosched_unified        AIU
@@ -187,7 +188,7 @@ followed by one space and the message text. When thread IDs are printed (the
 altfs daemon does this), the thread ID in lowercase hexadecimal and one space
 come first:
 
-    AMK0001I Starting mkltfs, Aurora LTFS version 1.0.1, log level 2
+    AMK0001I Starting mkaltfs, Aurora LTFS version 1.0.1, log level 2
     5eac AFS0001I LTFS starting, Aurora LTFS version 1.0.1, log level 2
 
 The format is defined by the MSG_PREFIX macros in src/libltfs/ltfslogging.c.

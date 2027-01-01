@@ -67,6 +67,7 @@
 #include "libltfs/tape.h"
 #include "libltfs/arch/time_internal.h"
 #include "libltfs/kmi.h"
+#include "libltfs/ltfs_check.h"
 
 #ifdef __APPLE__
 #include "libltfs/arch/osx/osx_string.h"
@@ -114,48 +115,16 @@ struct other_check_opts {
 	bool               salvage_points;    /**< List rollback points from no-EOD cartridge? */
 };
 
-struct index_info
-{
-	unsigned int generation;        /**< Generation number written to tape */
-	tape_position position;         /**< tape position of the index including partition */
-	struct ltfs_timespec mod_time;  /**< time of last modification */
-	struct tape_offset selfptr;     /**< self-pointer (where this index was recovered from tape) */
-	struct tape_offset backptr;     /**< back pointer (to prior generation on data partition) */
-	char *commit_message;           /**< commit message */
-	struct index_info *next;        /**< link to the next entry */
-	int version;                    /**< version number of XML */
-	char *creator;                  /**< creator string */
-	char *volume_name;              /**< volume name */
-	bool criteria_allow_update;     /**< criteria mutable? */
-	const struct index_criteria *criteria; /**< index criteria */
-};
-
-struct partition_info
-{
-	tape_position eod;
-	tape_position last_fm;
-	struct index_info last_index;
-};
-
-struct rollback_info
-{
-	struct ltfs_index  *current;
-	struct tape_offset current_pos;
-	struct ltfs_index  *target;
-	struct index_info  *target_info;
-};
-
 /* Forward declarations */
 int ltfsck(struct ltfs_volume *vol, struct other_check_opts *opt, void *args);
 int check_ltfs_volume(struct ltfs_volume *vol, struct other_check_opts *opt);
-int load_tape(struct ltfs_volume *vol);
 int rollback(struct ltfs_volume *vol, struct other_check_opts *opt);
 int list_rollback_points(struct ltfs_volume *vol, struct other_check_opts *opt);
 int _ltfsck_validate_options(struct other_check_opts *opt);
 void print_criteria_info(struct ltfs_volume *vol);
 
 /* Command line options */
-static const char *short_options = "i:e:g:v:rnfzlmjkqhpoV";
+static const char *short_options = "i:e:g:v:rnfzlmjkqhoV";
 static struct option long_options[] = {
 	{"config",               1, 0, 'i'},
 	{"backend",              1, 0, 'e'},
@@ -391,7 +360,7 @@ int main(int argc, char **argv)
 				++num_of_o;
 				break;
 			case 'V':
-				ltfsresult(ACK0085I, "ltfsck", PACKAGE_VERSION);
+				ltfsresult(ACK0085I, "altfsck", PACKAGE_VERSION);
 				ltfsresult(ACK0085I, "LTFS Format Specification", LTFS_INDEX_VERSION_STR);
 				return 0;
 			case '?':
@@ -443,7 +412,7 @@ int main(int argc, char **argv)
 	ltfs_set_log_level(log_level);
 	ltfs_set_syslog_level(syslog_level);
 
-	/* Starting ltfsck */
+	/* Starting altfsck */
 	ltfsmsg(ACK0001I, PACKAGE_NAME, PACKAGE_VERSION, log_level);
 
 	/* Show command line arguments */
@@ -453,7 +422,7 @@ int main(int argc, char **argv)
 	cmd_args = calloc(1, cmd_args_len + 1);
 	if (!cmd_args) {
 		/* Memory allocation failed */
-		ltfsmsg(ALC0002E, "ltfsck (arguments)");
+		ltfsmsg(ALC0002E, "altfsck (arguments)");
 		return LTFSCK_OPERATIONAL_ERROR;
 	}
 	strcat(cmd_args, argv[0]);
@@ -646,169 +615,6 @@ out_unload_backend:
 	return ret;
 }
 
-int check_ltfs_volume(struct ltfs_volume *vol, struct other_check_opts *opt)
-{
-	int ret;
-	int vollock = UNLOCKED_MAM;
-
-	/* Load tape and read labels */
-	ret = load_tape(vol);
-	if (ret != LTFSCK_NO_ERRORS) {
-		ltfsmsg(ACK0058E, ret);
-		return LTFSCK_UNCORRECTED;
-	}
-
-	ret = tape_get_cart_volume_lock_status(vol->device, &vollock);
-	if (vollock != UNLOCKED_MAM) {
-		ltfsmsg(ACK0088I, vollock);
-	} else if (opt->deep_recovery) {
-		/* Performe EOD recovery, if deep_recovery option is set */
-		bool is_worm;
-		ret = tape_get_worm_status(vol->device, &is_worm);
-		if (ret < 0) {
-			return LTFSCK_OPERATIONAL_ERROR;
-		}
-
-		if (is_worm && opt->deep_recovery) {
-			ltfsmsg(ACK0086E, "Deep Recovery");
-			return LTFSCK_USAGE_SYNTAX_ERROR;
-		}
-
-		/* Performe EOD simple recovery first */
-		ltfs_recover_eod_simple(vol);
-		/*
-		 * Performe normal EOD recover procedure
-		 * if EOD was recoverd in simple recovery this function does nothing.
-		 */
-		ret = ltfs_recover_eod(vol);
-		if (ret < 0) {
-			ltfsmsg(ACK0069E, ret);
-			return LTFSCK_UNCORRECTED;
-		}
-		vol->ignore_wrong_version = true;
-	}
-
-	ret = ltfs_mount(true, true, opt->recover_blocks, true, 0, vol);
-	if (ret < 0) {
-		if(ret == -LTFS_BOTH_EOD_MISSING && opt->deep_recovery) {
-			/* CM corrupted? try -o force_mount_no_eod */
-			ltfsmsg(ACK0071E);
-			ltfsmsg(ACK0072E);
-		} else if (ret == -LTFS_UNSUPPORTED_INDEX_VERSION) {
-			ltfsmsg(ACK0077E);
-			ltfsmsg(ACK0078E);
-		} else /* Could not mount. Please format (mkltfs) or check (ltfsck). */
-			ltfsmsg(ACK0018E);
-		return LTFSCK_UNCORRECTED;
-	} else {
-		print_criteria_info(vol);
-		ltfs_set_commit_message_reason(SYNC_CHECK, vol);
-		ltfs_unmount(SYNC_CHECK, vol);
-		ltfsmsg(ACK0019I);
-		/* Corrected only when the check wrote to the medium (an index, a recovered EOD) */
-		return tape_medium_modified(vol->device) ? LTFSCK_CORRECTED : LTFSCK_NO_ERRORS;
-	}
-}
-
-struct index_info* _add_list(struct index_info *new, struct index_info *list)
-{
-	struct index_info *ret, *cur;
-
-	if(!(list)) {
-		ret = new;
-	} else {
-		cur = list;
-		if (cur->generation > new->generation) {
-			new->next = cur;
-			ret = new;
-		} else {
-			while(cur->next != NULL) {
-				if(cur->next->generation > new-> generation)
-					break;
-				cur = cur->next;
-			}
-			new->next = cur->next;
-			cur->next = new;
-			ret = list;
-		}
-	}
-
-	return ret;
-}
-
-#if 0
-void _store_index(struct index_info *dst, struct ltfs_index *src)
-{
-	dst->generation = src->generation;
-	dst->mod_time   = src->mod_time;
-	dst->selfptr    = src->selfptr;
-	dst->backptr    = src->backptr;
-	if(src->commit_message)
-		dst->commit_message= strdup(src->commit_message);
-	dst->next       = NULL;
-}
-#endif
-
-void destroy_index_array(struct index_info *list)
-{
-	struct index_info *next, *cur;
-
-	cur = list;
-
-	while (cur) {
-		next = cur->next;
-		if (cur->commit_message)
-			free(cur->commit_message);
-		if (cur->creator)
-			free(cur->creator);
-		if (cur->volume_name)
-			free(cur->volume_name);
-		free(cur);
-		cur = next;
-	}
-
-	return;
-}
-
-struct index_info * _make_new_index(struct ltfs_volume *vol)
-{
-	int ret;
-	struct index_info *new;
-
-	new = calloc(1, sizeof(struct index_info));
-	if (!new) {
-		ltfsmsg(ALC0002E, __FUNCTION__);
-		return NULL;
-	}
-
-	new->next = NULL;
-	new->generation     = ltfs_get_index_generation(vol);
-	new->mod_time       = ltfs_get_index_time(vol);
-	new->selfptr        = ltfs_get_index_selfpointer(vol);
-	new->backptr        = ltfs_get_index_backpointer(vol);
-	new->criteria = ltfs_get_index_criteria(vol);
-	new->criteria_allow_update = ltfs_get_criteria_allow_update(vol);
-
-	new->version = ltfs_get_index_version(vol);
-	ret = ltfs_get_index_creator(&new->creator, vol);
-	if (ret < 0) {
-		destroy_index_array(new);
-		return NULL;
-	}
-	ret = ltfs_get_index_commit_message(&new->commit_message, vol);
-	if (ret < 0) {
-		destroy_index_array(new);
-		return NULL;
-	}
-	ret = ltfs_get_volume_name(&new->volume_name, vol);
-	if (ret < 0) {
-		destroy_index_array(new);
-		return NULL;
-	}
-
-	return new;
-}
-
 void _print_index_header(bool full_info)
 {
 #ifdef mingw_PLATFORM
@@ -830,11 +636,10 @@ void _print_index_header(bool full_info)
 	printf("-------------------------------------------------------------------------------\n");
 }
 
-void _print_index(struct ltfs_volume *vol, struct index_info *list, struct other_check_opts *opt)
+void _print_index(struct ltfs_volume *vol, struct ltfs_index_info *list, struct other_check_opts *opt)
 {
 	struct tm *t_st;
-	char *new_path = NULL;
-	int i, ret;
+	int i;
 
 	if(!opt)
 		return;
@@ -929,51 +734,12 @@ void _print_index(struct ltfs_volume *vol, struct index_info *list, struct other
 	else
 		printf("            No commit message\n");
 
-	/* Rename reading xml to official name */
-	if (vol->index_cache_path_r && opt->capture_dir) {
-		if (HAVE_BARCODE(vol))
-			ret = asprintf(&new_path, "%s/%s-%d-%c.index.xml", opt->capture_dir, vol->label->barcode,
-						   vol->index->generation, list->selfptr.partition);
-		else
-			ret = asprintf(&new_path, "%s/%s-%d-%c.index.xml", opt->capture_dir, vol->label->vol_uuid,
-						   vol->index->generation, list->selfptr.partition);
-
-		if (ret < 0) {
-			ltfsmsg(ALC0002E, "_print_index: path");
-			return;
-		}
-
-		ret = rename(vol->index_cache_path_r, new_path);
-		if (ret < 0) {
-			ltfsmsg(ACK0089W, vol->index_cache_path_r, new_path, errno);
-		}
-		free(new_path);
-	}
-
 	return;
 }
 
-int print_a_index_noheader(struct ltfs_volume *vol, unsigned int target, void **list, void * priv)
+void print_index_array(struct ltfs_volume *vol, struct ltfs_index_info *list, void *opt)
 {
-	struct index_info *new;
-	struct other_check_opts *opt = priv;
-
-	CHECK_ARG_NULL(priv, LTFSCK_OPERATIONAL_ERROR);
-
-	new = _make_new_index(vol);
-	if (!new)
-		return -ENOMEM;
-
-	_print_index(vol, new, opt);
-
-	free(new);
-
-	return 0;
-}
-
-void print_index_array(struct ltfs_volume *vol, struct index_info *list, void *opt)
-{
-	struct index_info *cur;
+	struct ltfs_index_info *cur;
 
 	cur = list;
 	_print_index_header(false);
@@ -1043,451 +809,252 @@ void print_criteria_info(struct ltfs_volume *vol)
 	return;
 }
 
-int search_index_by_gen(struct ltfs_volume *vol, unsigned int target, void **list, void *priv)
+/*
+ * What the operations of libaltfs (libltfs/ltfs_check.c) tell while they run. They print
+ * nothing themselves: this is where the tables and the messages of the command come from.
+ */
+static void _step(enum ltfs_check_step step, struct ltfs_volume *vol, const void *detail, void *priv)
 {
-	struct index_info *new;
+	struct other_check_opts *opt = priv;
 
-	if (vol->index->generation == (unsigned int)-1) {
+	switch (step) {
+	case LTFS_CHECK_STEP_LABELS_READ:
+		/* Print label Information */
+		print_volume_info(vol);
+		break;
+	case LTFS_CHECK_STEP_LOCKED:
+		ltfsmsg(ACK0088I, *(const int *)detail);
+		break;
+	case LTFS_CHECK_STEP_MOUNTED:
+		print_criteria_info(vol);
+		break;
+	case LTFS_CHECK_STEP_EOD_MISSING:
+		ltfsmsg(ACK0073W);
+		break;
+	case LTFS_CHECK_STEP_POINTS_BEGIN:
+		/* Print header */
+		_print_index_header(opt->full_index_info);
+		break;
+	case LTFS_CHECK_STEP_POINT:
+		_print_index(vol, (struct ltfs_index_info *)detail, opt);
+		break;
+	case LTFS_CHECK_STEP_WRONG_VERSION:
 		ltfsmsg(ACK0075E);
 		ltfsmsg(ACK0076E);
-		return -LTFS_UNSUPPORTED_INDEX_VERSION;
+		break;
+	case LTFS_CHECK_STEP_SAVE_CURRENT:
+		ltfsmsg(ACK0060I);
+		break;
+	case LTFS_CHECK_STEP_TARGET:
+		ltfsmsg(ACK0048I);
+		print_index_array(vol, (struct ltfs_index_info *)detail, opt);
+		break;
+	case LTFS_CHECK_STEP_FROM_IP:
+		/* Recover from an index on index partition */
+		ltfsmsg(ACK0042I);
+		break;
+	case LTFS_CHECK_STEP_FROM_DP:
+		/* Recover from an index on data partition */
+		ltfsmsg(ACK0046I);
+		break;
 	}
-
-	if(target == ltfs_get_index_generation(vol)) {
-		new = _make_new_index(vol);
-		if (!new)
-			return -ENOMEM;
-
-		*list = _add_list(new, *list);
-		return 1; /* return 1 to stop searcing */
-	}
-
-	return 0;
 }
 
-int load_tape(struct ltfs_volume *vol)
+/* The part of the options that libaltfs works with */
+static void _check_opts(struct ltfs_check_opts *c, struct other_check_opts *opt)
 {
-	int ret;
-
-	CHECK_ARG_NULL(vol, LTFSCK_USAGE_SYNTAX_ERROR);
-
-	/* Load tape, read indexes */
-	ret = ltfs_start_mount(false, vol);
-	if (ret < 0) {
-		/* ltfs_start_mount() already generated an appropriate error message */
-		return LTFSCK_OPERATIONAL_ERROR;
-	}
-
-	/* Print label Information */
-	print_volume_info(vol);
-
-	return LTFSCK_NO_ERRORS;
+	memset(c, 0, sizeof(*c));
+	c->deep_recovery  = opt->deep_recovery;
+	c->recover_blocks = opt->recover_blocks;
+	c->generation     = opt->point_gen;
+	c->erase_history  = opt->erase_history;
+	c->dry_run        = (opt->op_mode != MODE_ROLLBACK);
+	c->traverse_mode  = opt->traverse_mode;
+	c->salvage_points = opt->salvage_points;
+	c->capture_dir    = opt->capture_dir;
+	c->step           = _step;
+	c->priv           = opt;
 }
 
-int num_of_index(struct index_info *index)
+static int _num_of_index(struct ltfs_index_info *index)
 {
 	int num = 0;
-	struct index_info *cur = index;
 
-	while (cur) {
+	for (; index; index = index->next)
 		++num;
-		cur = cur->next;
-	}
-
 	return num;
 }
 
-int _erase_history(struct ltfs_volume *vol, struct other_check_opts *opt, struct tape_offset *position)
+int check_ltfs_volume(struct ltfs_volume *vol, struct other_check_opts *opt)
 {
-	int ret;
-	struct tc_position pos;
-
-	ltfsmsg(ACK0032D, (int)position->partition, (unsigned long long)position->block);
-
-	pos.partition = ltfs_part_id2num(position->partition, vol);
-	pos.block = position->block;
-
-	ret = tape_seek(vol->device, &pos);
-	if (ret < 0)
-		return LTFSCK_OPERATIONAL_ERROR;
-
-	ltfsmsg(ACK0034D);
-	ret = tape_spacefm(vol->device, 1);
-	if (ret < 0) {
-		ltfsmsg(ACK0035E, ret);
-		return LTFSCK_OPERATIONAL_ERROR;
-	}
-
-	ltfsmsg(ACK0036D);
-	ret = tape_spacefm(vol->device, -1);
-	if (ret < 0) {
-		ltfsmsg(ACK0037E, ret);
-		return LTFSCK_OPERATIONAL_ERROR;
-	}
-
-	ret = tape_write_filemark(vol->device, 1, true, true, false);
-	if (ret < 0) {
-		ltfsmsg(ACK0038E, ret);
-		return LTFSCK_OPERATIONAL_ERROR;
-	}
-
-	return LTFSCK_NO_ERRORS;
-}
-
-int _rollback_ip(struct ltfs_volume *vol, struct other_check_opts *opt, struct tape_offset *position)
-{
+	struct ltfs_check_opts c;
+	struct ltfs_check_result r;
 	int ret;
 
-	if (position)
-		ltfsmsg(ACK0033D, "IP", (int)position->partition, (unsigned long long)position->block);
+	_check_opts(&c, opt);
+	memset(&r, 0, sizeof(r));
+	ret = ltfs_check_volume(&c, &r, vol);
 
-	if(opt->erase_history && position) {
-		ret = _erase_history(vol, opt, position);
-		if (ret != LTFSCK_NO_ERRORS)
-			ltfsmsg(ACK0043E, ret);
-	} else {
-		ret = ltfs_write_index(ltfs_ip_id(vol), SYNC_ROLLBACK, LTFS_FULL_INDEX, vol);
-		if (ret < 0) {
-			ltfsmsg(ACK0044E, ret);
-			ret = LTFSCK_OPERATIONAL_ERROR;
-		}
+	switch (r.stage) {
+	case LTFS_CHECK_DONE:
+		ltfsmsg(ACK0019I);
+		/* Corrected only when the check wrote to the medium (an index, a recovered EOD) */
+		ret = (r.verdict == LTFS_CHECK_CORRECTED) ? LTFSCK_CORRECTED : LTFSCK_NO_ERRORS;
+		break;
+	case LTFS_CHECK_LABELS:
+		ltfsmsg(ACK0058E, LTFSCK_OPERATIONAL_ERROR);
+		ret = LTFSCK_UNCORRECTED;
+		break;
+	case LTFS_CHECK_WORM_STATUS:
+		ret = LTFSCK_OPERATIONAL_ERROR;
+		break;
+	case LTFS_CHECK_WORM:
+		ltfsmsg(ACK0086E, "Deep Recovery");
+		ret = LTFSCK_USAGE_SYNTAX_ERROR;
+		break;
+	case LTFS_CHECK_EOD_RECOVERY:
+		ltfsmsg(ACK0069E, ret);
+		ret = LTFSCK_UNCORRECTED;
+		break;
+	default: /* LTFS_CHECK_MOUNT */
+		if(ret == -LTFS_BOTH_EOD_MISSING && opt->deep_recovery) {
+			/* CM corrupted? try -o force_mount_no_eod */
+			ltfsmsg(ACK0071E);
+			ltfsmsg(ACK0072E);
+		} else if (ret == -LTFS_UNSUPPORTED_INDEX_VERSION) {
+			ltfsmsg(ACK0077E);
+			ltfsmsg(ACK0078E);
+		} else /* Could not mount. Please format (mkaltfs) or check (altfsck). */
+			ltfsmsg(ACK0018E);
+		ret = LTFSCK_UNCORRECTED;
+		break;
 	}
 
+	ltfs_check_result_free(&r);
 	return ret;
-}
-
-int _rollback_dp(struct ltfs_volume *vol, struct other_check_opts *opt, struct tape_offset *position)
-{
-	int ret;
-
-	ltfsmsg(ACK0033D, "DP", (int)position->partition, (unsigned long long)position->block);
-
-	if(opt->erase_history && position) {
-		ret = _erase_history(vol, opt, position);
-		if (ret != LTFSCK_NO_ERRORS)
-			ltfsmsg(ACK0039E, ret);
-	} else {
-		ltfs_set_commit_message_reason(SYNC_ROLLBACK, vol);
-		ret = ltfs_write_index(ltfs_dp_id(vol), SYNC_ROLLBACK, LTFS_FULL_INDEX, vol);
-		if (ret < 0) {
-			ltfsmsg(ACK0040E, ret);
-			ret = LTFSCK_OPERATIONAL_ERROR;
-		}
-	}
-
-	return ret;
-}
-
-int _rollback(struct ltfs_volume *vol, struct other_check_opts *opt, struct rollback_info *rb)
-{
-	int ret, index_num;
-
-	index_num = num_of_index(rb->target_info);
-
-	if (index_num == 1) {
-		ltfsmsg(ACK0048I);
-		print_index_array(vol, rb->target_info, opt);
-
-		if (opt->op_mode == MODE_ROLLBACK) {
-			ret = ltfs_get_partition_readonly(ltfs_ip_id(vol), vol);
-			if (! ret || ret == -LTFS_NO_SPACE || ret == -LTFS_LESS_SPACE)
-				ret = ltfs_get_partition_readonly(ltfs_dp_id(vol), vol);
-			if (ret < 0 && ret != -LTFS_NO_SPACE && ret != -LTFS_LESS_SPACE) { /* Try to roll back even in low space condition. */
-				ltfsmsg(ACK0041E);
-				return LTFSCK_OPERATIONAL_ERROR;
-			}
-
-			/* Set target index and append position */
-			vol->index = rb->target;
-			if (! opt->erase_history)
-				vol->index->generation = rb->current->generation;
-			ltfs_set_index_dirty(true, false, vol->index);
-
-			/* no need to call set_ip_append_position becuase WORM cart cannot be rollbacked */
-			ret = tape_set_append_position(
-				vol->device, ltfs_part_id2num(ltfs_ip_id(vol), vol), rb->current_pos.block - 1);
-			if (ret < 0) {
-				ltfsmsg(ACK0057E, ret);
-				return LTFSCK_OPERATIONAL_ERROR;
-			}
-
-			if (rb->target_info->selfptr.partition == ltfs_ip_id(vol)) {
-				/* Recover from an index on index partition */
-				ltfsmsg(ACK0042I);
-				ret = _rollback_dp(vol, opt, &(rb->target->backptr));
-				if (ret != LTFSCK_NO_ERRORS)
-					return ret;
-				ret = _rollback_ip(vol, opt, &(rb->target->selfptr));
-				if (ret != LTFSCK_NO_ERRORS)
-					return ret;
-			} else if (rb->target_info->selfptr.partition == ltfs_dp_id(vol)) {
-				/* Recover from an index on data partition */
-				ltfsmsg(ACK0046I);
-				ret = _rollback_dp(vol, opt, &rb->target->selfptr);
-				if (ret != LTFSCK_NO_ERRORS)
-					return ret;
-				ret = _rollback_ip(vol, opt, NULL);
-				if (ret != LTFSCK_NO_ERRORS)
-					return ret;
-			} else {
-				ltfsmsg(ACK0045E, rb->target->selfptr.partition);
-				return LTFSCK_OPERATIONAL_ERROR;
-			}
-		}
-	}  else {
-		ltfsmsg(ACK0049E, index_num);
-		print_index_array(vol, rb->target_info, opt);
-		return LTFSCK_OPERATIONAL_ERROR;
-	}
-
-	return LTFSCK_NO_ERRORS;
 }
 
 int rollback(struct ltfs_volume *vol, struct other_check_opts *opt)
 {
+	struct ltfs_check_opts c;
+	struct ltfs_check_result r;
 	int ret;
-	struct rollback_info  r;
-	bool is_worm;
 
-	memset(&r, 0, sizeof(struct rollback_info));
+	_check_opts(&c, opt);
+	memset(&r, 0, sizeof(r));
+	ret = ltfs_rollback(&c, &r, vol);
 
-	/* Load tape and read labels */
-	ret = load_tape(vol);
-	if (ret !=  LTFSCK_NO_ERRORS) {
-		ltfsmsg(ACK0050E, ret);
-		return ret;
-	}
-
-	ret = tape_get_worm_status(vol->device, &is_worm);
-	if (ret < 0) {
-		return LTFSCK_OPERATIONAL_ERROR;
-	}
-
-	if (is_worm && opt->op_mode == MODE_ROLLBACK) {
+	switch (r.stage) {
+	case LTFS_CHECK_DONE:
+		if (r.current) {
+			/* Cartridge is concistent and genaration is latest. No operation is needed */
+			ltfsmsg(ACK0047I);
+			ret = LTFSCK_NO_ERRORS;
+		} else {
+			ltfsmsg(ACK0064I);
+			ret = LTFSCK_CORRECTED;
+		}
+		break;
+	case LTFS_CHECK_LABELS:
+		ltfsmsg(ACK0050E, LTFSCK_OPERATIONAL_ERROR);
+		ret = LTFSCK_OPERATIONAL_ERROR;
+		break;
+	case LTFS_CHECK_WORM:
 		ltfsmsg(ACK0086E, "Rollback");
-		return LTFSCK_USAGE_SYNTAX_ERROR;
-	}
-
-	/* Attempt to mount a medium to confirm the consistency */
-	ret = ltfs_mount(false, false, false, false, 0, vol);
-	if (ret < 0) {
+		ret = LTFSCK_USAGE_SYNTAX_ERROR;
+		break;
+	case LTFS_CHECK_MOUNT:
 		if(ret == -LTFS_BOTH_EOD_MISSING)
 			ltfsmsg(ACK0074E);
 		else
 			ltfsmsg(ACK0065E);
-		return LTFSCK_UNCORRECTED;
-	}
-	else {
-		r.current = vol->index;
-		r.current_pos = ltfs_get_index_selfpointer(vol);
-		ltfsmsg(ACK0059D, ltfs_get_index_generation(vol),
-				(int)r.current_pos.partition, (unsigned long long)r.current_pos.block);
-		ltfs_set_commit_message_reason(SYNC_ROLLBACK, vol);
-		ltfs_unmount(SYNC_ROLLBACK, vol);
-		vol->index = NULL;
-	}
-
-	/* Cartridge is concistent and genaration is latest. No operation is needed */
-	if (opt->point_gen == r.current->generation) {
-		ltfsmsg(ACK0047I);
-		return LTFSCK_NO_ERRORS;
-	}
-
-	/* Find target index */
-	ret = ltfs_traverse_index_backward(vol, ltfs_ip_id(vol), opt->point_gen, false,
-									   search_index_by_gen, (void *)(&(r.target_info)), (void *)opt);
-	if (ret == -LTFS_NO_INDEX) {
-		if (opt->erase_history) {
-			ret = ltfs_traverse_index_forward(vol, ltfs_dp_id(vol), opt->point_gen, false,
-											  search_index_by_gen, (void *)(&(r.target_info)), (void *)opt);
-			if (ret == -LTFS_NO_INDEX) {
-				ltfsmsg(ACK0052E, ret);
-				return LTFSCK_OPERATIONAL_ERROR;
-			} else if (ret < 0) {
-				ltfsmsg(ACK0052E, ret);
-				return LTFSCK_OPERATIONAL_ERROR;;
-			}
-		} else {
-			ret = ltfs_traverse_index_backward(vol, ltfs_dp_id(vol), opt->point_gen, false,
-											   search_index_by_gen, (void *)(&(r.target_info)), (void *)opt);
-			if (ret !=  LTFSCK_NO_ERRORS) {
-				ltfsmsg(ACK0052E, ret);
-				return LTFSCK_OPERATIONAL_ERROR;
-			}
-		}
-	} else if ( ret < 0) {
+		ret = LTFSCK_UNCORRECTED;
+		break;
+	case LTFS_CHECK_FIND_IP:
+		/* The code of libaltfs is what the command returns here, as it always did */
 		ltfsmsg(ACK0051E, ret);
-		return ret;
-	}
-
-	/* Copy current index to data partition */
-	r.target = vol->index;
-	if (opt->op_mode == MODE_ROLLBACK && !opt->erase_history) {
-		struct tape_offset selfptr = ltfs_get_index_selfpointer(vol);
-		ltfsmsg(ACK0060I);
-		ret = ltfs_get_partition_readonly(ltfs_ip_id(vol), vol);
-		if (! ret || ret == -LTFS_NO_SPACE || ret == -LTFS_LESS_SPACE)
-			ret = ltfs_get_partition_readonly(ltfs_dp_id(vol), vol);
-		if (ret < 0 && ret != -LTFS_NO_SPACE && ret != -LTFS_LESS_SPACE) { /* Try to roll back even in low space condition. */
-			ltfsmsg(ACK0041E);
-			return LTFSCK_OPERATIONAL_ERROR;
-		}
-		vol->index = r.current;
-		ltfs_set_index_dirty(true, false, vol->index);
-		ret = _rollback_dp(vol, opt, &selfptr);
-	}
-
-	/* Roll back */
-	if (r.target_info)
-		ret = _rollback(vol, opt, &r);
-	else {
+		break;
+	case LTFS_CHECK_FIND_DP:
+		ltfsmsg(ACK0052E, ret);
+		ret = LTFSCK_OPERATIONAL_ERROR;
+		break;
+	case LTFS_CHECK_READONLY:
+		ltfsmsg(ACK0041E);
+		ret = LTFSCK_OPERATIONAL_ERROR;
+		break;
+	case LTFS_CHECK_NO_POINT:
 		ltfsmsg(ACK0053E);
 		ret = LTFSCK_OPERATIONAL_ERROR;
-		goto out_destroy;
+		break;
+	case LTFS_CHECK_MANY_POINTS:
+		ltfsmsg(ACK0049E, _num_of_index(r.point));
+		print_index_array(vol, r.point, opt);
+		ret = LTFSCK_OPERATIONAL_ERROR;
+		break;
+	case LTFS_CHECK_APPEND_POSITION:
+		ltfsmsg(ACK0057E, ret);
+		ret = LTFSCK_OPERATIONAL_ERROR;
+		break;
+	case LTFS_CHECK_BAD_POINT:
+		ltfsmsg(ACK0045E, r.point->selfptr.partition);
+		ret = LTFSCK_OPERATIONAL_ERROR;
+		break;
+	case LTFS_CHECK_REMOUNT:
+		ltfsmsg(ACK0018E);
+		ret = LTFSCK_UNCORRECTED;
+		break;
+	default: /* LTFS_CHECK_WORM_STATUS, LTFS_CHECK_ROLLBACK_DP, LTFS_CHECK_ROLLBACK_IP */
+		ret = LTFSCK_OPERATIONAL_ERROR;
+		break;
 	}
 
-	/* Check consistency after roll back and recovery if nessesary */
-	if(ret == 0) {
-		ret = ltfs_mount(true, true, false, false, 0, vol);
-		if (ret < 0) {
-			ltfsmsg(ACK0018E);
-			ret = LTFSCK_UNCORRECTED;
-			goto out_destroy;
-		}
-		ltfsmsg(ACK0064I);
-		ret = LTFSCK_CORRECTED;
-	}
-
-out_destroy:
-	destroy_index_array(r.target_info);
-
-	return ret;
-}
-
-int list_rollback_points_normal(struct ltfs_volume *vol, struct other_check_opts *opt)
-{
-	int ret = LTFSCK_NO_ERRORS, fd = -1;
-
-	/* Load tape and read labels */
-	ret = load_tape(vol);
-	if (ret !=  LTFSCK_NO_ERRORS) {
-		ltfsmsg(ACK0054E, ret);
-		return ret;
-	}
-
-	/* Attempt to mount a medium to confirm the consistency */
-	ret = ltfs_mount(false, false, false, false, 0, vol);
-	if (ret < 0) {
-		if(ret == -LTFS_BOTH_EOD_MISSING)
-			ltfsmsg(ACK0073W);
-		else {
-			ltfsmsg(ACK0065E);
-			return LTFSCK_UNCORRECTED;
-		}
-	}
-
-	/* Configure index capturing */
-	if (opt->capture_dir) {
-		/* Confirm the directory and construct read cache path */
-		ret = asprintf(&vol->index_cache_path_r, "%s/reading_index.xml", opt->capture_dir);
-
-		if (ret > 0) {
-			fd = open(vol->index_cache_path_r, O_WRONLY | O_BINARY | O_CREAT,
-					  S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
-			if (fd < 0) {
-				ltfsmsg(ACK0090W, opt->capture_dir, errno);
-				free(vol->index_cache_path_r);
-				vol->index_cache_path_r = NULL;
-			} else {
-				ltfsmsg(ACK0091I, opt->capture_dir);
-				close(fd);
-				fd = -1;
-			}
-		} else {
-			ltfsmsg(ALC0002E, "capture_dir");
-			ltfs_volume_free(&vol);
-			return 1;
-		}
-	} else {
-		ltfsmsg(ACK0092I);
-	}
-
-	/* Print header */
-	_print_index_header(opt->full_index_info);
-
-	/* read index from the index partition */
-	if(opt->traverse_mode == TRAVERSE_FORWARD)
-		ret = ltfs_traverse_index_forward(vol, ltfs_ip_id(vol), opt->point_gen, true,
-										  print_a_index_noheader, NULL, (void *)opt);
-	else
-		ret = ltfs_traverse_index_backward(vol, ltfs_ip_id(vol), opt->point_gen, true,
-										   print_a_index_noheader, NULL, (void *)opt);
-	if (ret !=  LTFSCK_NO_ERRORS) {
-		ltfsmsg(ACK0055E, ret);
-		return ret;
-	}
-
-	/* read index from the data partition */
-	if(opt->traverse_mode == TRAVERSE_FORWARD)
-		ret = ltfs_traverse_index_forward(vol, ltfs_dp_id(vol), opt->point_gen, true,
-										  print_a_index_noheader, NULL, (void *)opt);
-	else
-		ret = ltfs_traverse_index_backward(vol, ltfs_dp_id(vol), opt->point_gen, true,
-										   print_a_index_noheader, NULL, (void *)opt);
-	if (ret !=  LTFSCK_NO_ERRORS) {
-		ltfsmsg(ACK0056E, ret);
-	}
-
-	return ret;
-}
-
-int list_rollback_points_no_eod(struct ltfs_volume *vol, struct other_check_opts *opt)
-{
-	int ret = LTFSCK_NO_ERRORS;
-	bool is_worm;
-
-	/* Load tape and read labels */
-	ret = load_tape(vol);
-	if (ret !=  LTFSCK_NO_ERRORS) {
-		ltfsmsg(ACK0054E, ret);
-		return ret;
-	}
-
-	ret = tape_get_worm_status(vol->device, &is_worm);
-	if (ret < 0 || !is_worm) {
-		ltfsmsg(ACK0086E, "Salvage Rollback Points");
-		return LTFSCK_USAGE_SYNTAX_ERROR;
-	}
-
-	/* Check EOD status to reject normal tape. */
-	ret = ltfs_check_eod_status(vol);
-	if (ret == 0) {
-		ltfsmsg(ACK0087E);
-		return LTFSCK_USAGE_SYNTAX_ERROR;
-	}
-
-	/* Read index from the data partition */
-	/* We don't need to read IP because index in DP is always newer (or same) than IP in case of WORM */
-	ret = ltfs_traverse_index_no_eod(vol, ltfs_dp_id(vol), opt->point_gen, true,
-									  print_a_index_noheader, NULL, (void *)opt);
-	if (ret !=  LTFSCK_NO_ERRORS) {
-		ltfsmsg(ACK0056E, ret);
-	}
-
+	ltfs_check_result_free(&r);
 	return ret;
 }
 
 int list_rollback_points(struct ltfs_volume *vol, struct other_check_opts *opt)
 {
+	struct ltfs_check_opts c;
+	struct ltfs_check_result r;
 	int ret;
 
-	if (opt->salvage_points) {
-		ret = list_rollback_points_no_eod(vol, opt);
-	}
-	else {
-		ret = list_rollback_points_normal(vol, opt);
+	_check_opts(&c, opt);
+	memset(&r, 0, sizeof(r));
+	ret = ltfs_list_rollback_points(&c, &r, vol);
+
+	switch (r.stage) {
+	case LTFS_CHECK_DONE:
+		ret = LTFSCK_NO_ERRORS;
+		break;
+	case LTFS_CHECK_LABELS:
+		ltfsmsg(ACK0054E, LTFSCK_OPERATIONAL_ERROR);
+		ret = LTFSCK_OPERATIONAL_ERROR;
+		break;
+	case LTFS_CHECK_MOUNT:
+		ltfsmsg(ACK0065E);
+		ret = LTFSCK_UNCORRECTED;
+		break;
+	case LTFS_CHECK_WORM:
+		ltfsmsg(ACK0086E, "Salvage Rollback Points");
+		ret = LTFSCK_USAGE_SYNTAX_ERROR;
+		break;
+	case LTFS_CHECK_EOD_PRESENT:
+		ltfsmsg(ACK0087E);
+		ret = LTFSCK_USAGE_SYNTAX_ERROR;
+		break;
+	case LTFS_CHECK_CAPTURE:
+		ret = 1;
+		break;
+	case LTFS_CHECK_TRAVERSE_IP:
+		/* The code of libaltfs is what the command returns here, as it always did */
+		ltfsmsg(ACK0055E, ret);
+		break;
+	default: /* LTFS_CHECK_TRAVERSE_DP */
+		ltfsmsg(ACK0056E, ret);
+		break;
 	}
 
+	ltfs_check_result_free(&r);
 	return ret;
 }
 

@@ -36,9 +36,10 @@
 **
 ** COMPONENT NAME:  IBM Linear Tape File System
 **
-** FILE NAME:       ltfs_fsops_raw.h
+** FILE NAME:       volume_access.h
 **
-** DESCRIPTION:     Defines raw file and directory operations (no I/O scheduler).
+** DESCRIPTION:     Defines the access to a volume under the I/O scheduler: the data of a
+**                  file as extents on the tape.
 **
 ** AUTHORS:         Brian Biskeborn
 **                  IBM Almaden Research Center
@@ -66,7 +67,7 @@
  *    - -LTFS_NO_DENTRY if the path does not exist
  *    - Another negative value if an internal error occurs
  */
-int ltfs_fsraw_open(const char *path, bool open_write, struct dentry **d, struct ltfs_volume *vol);
+int volume_access_open(const char *path, bool open_write, struct dentry **d, struct ltfs_volume *vol);
 
 /**
  * Close a previously opened file or directory.
@@ -77,7 +78,7 @@ int ltfs_fsraw_open(const char *path, bool open_write, struct dentry **d, struct
  *    - 0 on success
  *    - -LTFS_NULL_ARG if 'd' is NULL
  */
-int ltfs_fsraw_close(struct dentry *d);
+int volume_access_close(struct dentry *d);
 
 /**
  * Write data blocks to the tape.
@@ -98,7 +99,7 @@ int ltfs_fsraw_close(struct dentry *d);
  *    - -LTFS_BAD_ARG if repetitions > 1 and count is not a multiple of vol->label->blocksize
  *    - Another negative value if an internal error occurred or if writing to the device failed
  */
-int ltfs_fsraw_write_data(char partition, const char *buf, size_t count, uint64_t repetitions,
+int volume_access_write_data(char partition, const char *buf, size_t count, uint64_t repetitions,
 	tape_block_t *startblock, struct ltfs_volume *vol);
 
 /**
@@ -116,7 +117,7 @@ int ltfs_fsraw_write_data(char partition, const char *buf, size_t count, uint64_
  *    - -LTFS_NO_MEMORY if allocating memory for a new extent failed
  *    - Another negative value if an internal error occurs
  */
-int ltfs_fsraw_add_extent(struct dentry *d, struct extent_info *ext, bool update_time,
+int volume_access_add_extent(struct dentry *d, struct extent_info *ext, bool update_time,
 	struct ltfs_volume *vol);
 
 /**
@@ -129,7 +130,7 @@ int ltfs_fsraw_add_extent(struct dentry *d, struct extent_info *ext, bool update
  *    - 0 on success
  *    - Negative value if an internal error occurs
  */
-int ltfs_fsraw_cleanup_extent(struct dentry *d, struct tc_position err_pos, unsigned long blocksize, struct ltfs_volume *vol);
+int volume_access_cleanup_extent(struct dentry *d, struct tc_position err_pos, unsigned long blocksize, struct ltfs_volume *vol);
 
 /**
  * Write data to a file without buffering.
@@ -148,7 +149,7 @@ int ltfs_fsraw_cleanup_extent(struct dentry *d, struct tc_position err_pos, unsi
  *    - -LTFS_BAD_PARTNUM if 'partition' is not a valid partition ID
  *    - Another negative value if an internal error occurs or if writing to the device fails
  */
-int ltfs_fsraw_write(struct dentry *d, const char *buf, size_t count, off_t offset, char partition,
+int volume_access_write(struct dentry *d, const char *buf, size_t count, off_t offset, char partition,
 	bool update_time, struct ltfs_volume *vol);
 
 /**
@@ -165,7 +166,7 @@ int ltfs_fsraw_write(struct dentry *d, const char *buf, size_t count, off_t offs
  *    - -LTFS_NULL_ARG if any of the input arguments are NULL
  *    - Another negative value if an internal error or device error occurred
  */
-ssize_t ltfs_fsraw_read(struct dentry *d, char *buf, size_t count, off_t offset,
+ssize_t volume_access_read(struct dentry *d, char *buf, size_t count, off_t offset,
 	struct ltfs_volume *vol);
 
 /**
@@ -179,7 +180,7 @@ ssize_t ltfs_fsraw_read(struct dentry *d, char *buf, size_t count, off_t offset,
  *    - -LTFS_NULL_ARG if any of the input arguments are NULL
  *    - Another negative value if an internal error occurs
  */
-int ltfs_fsraw_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol);
+int volume_access_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol);
 
 /**
  * Get another reference on a dentry.
@@ -187,12 +188,12 @@ int ltfs_fsraw_truncate(struct dentry *d, off_t length, struct ltfs_volume *vol)
  * @param vol LTFS volume.
  * @retval The same dentry on success, or NULL if either of the input arguments are NULL.
  */
-struct dentry *ltfs_fsraw_get_dentry(struct dentry *d, struct ltfs_volume *vol);
+struct dentry *volume_access_get_dentry(struct dentry *d, struct ltfs_volume *vol);
 
 /**
  * Release a reference on a dentry.
  * @param d Dentry to release.
  * @param vol LTFS volume.
  */
-void ltfs_fsraw_put_dentry(struct dentry *d, struct ltfs_volume *vol);
+void volume_access_put_dentry(struct dentry *d, struct ltfs_volume *vol);
 
