@@ -451,10 +451,38 @@ jobs:
           ALTFS_PREFIX: ${{ github.workspace }}/_install
         run: bash tests/scenarios/run.sh -v
 
+      # The two suites reach the drivers of the file backends only. The
+      # library check on mhVTL, a virtual tape library, adds the sg tape
+      # driver and the sg changer driver to the figures. Its own job above
+      # says whether the check passes; here a failure must not hide the
+      # figures of the suites, so the steps go on, and the upload to
+      # Codecov is skipped, because a report without the sg drivers would
+      # show as a drop of the project figure.
+      - name: Install mhVTL
+        id: mhvtl
+        continue-on-error: true
+        run: |
+          uname -r
+          sudo tests/mhvtl/install-mhvtl.sh
+
+      - name: Library check on mhVTL
+        id: library_check
+        if: steps.mhvtl.outcome == 'success'
+        continue-on-error: true
+        run: |
+          sudo tests/realdrive/library-check.sh \
+            --prefix "${GITHUB_WORKSPACE}/_install" \
+            --changer XYZZY_A --drive 00XYZZY_A1 \
+            --tape E01001L8 --tape2 E01002L8 --erase-tapes
+
+      # The build links the vendor files of the tape drivers into the
+      # directory of the sg driver, and gcov names them by the link. The
+      # sed gives them the path that the repository has.
       - name: Collect coverage
         run: |
           lcov --capture --directory . --output-file coverage.info \
                --ignore-errors source,gcov
+          sed -i -E 's#^(SF:.*/src/tape_drivers)/linux/sg/(hp_tape|ibm_tape|quantum_tape|vendor_compat|open_factor)\.c$#\1/\2.c#' coverage.info
           lcov --remove coverage.info \
                '/usr/*' '*/tests/*' \
                --output-file coverage.info \
@@ -468,6 +496,7 @@ jobs:
           path: coverage.info
 
       - name: Upload coverage to Codecov
+        if: steps.library_check.outcome == 'success'
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
