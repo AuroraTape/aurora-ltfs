@@ -122,4 +122,5 @@ nobase_pkginclude_HEADERS = \
 	tape_drivers/ssc_op_codes.h \
 	tape_drivers/tape_drivers.h \
 	libaltfschanger/changer_ops.h \
-	libaltfschanger/changer.h
+	libaltfschanger/changer.h \
+	libaltfschanger/tapelib.h

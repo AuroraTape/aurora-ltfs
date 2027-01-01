@@ -560,8 +560,8 @@ def cmd_show(args):
     print("  cartridges %s, unlabeled %s, drives %s, free slots %s, free I/E slots %s"
           % tuple(cell(changer.get(k)) for k in
                   ("tapes", "unlabeled", "drives", "storage_free", "ie_free")))
-    print("  volumes %s, operations in progress %s, inventory of %s"
-          % (cell(own.get("volumes")), cell(own.get("jobs")),
+    print("  volumes %s, actions in progress %s, inventory of %s"
+          % (cell(own.get("volumes")), cell(own.get("running_actions")),
              cell(changer.get("inventory_time"))))
 
     rows = []
@@ -569,13 +569,13 @@ def cmd_show(args):
         for d in read_objects(os.path.join(root, name, "list")):
             a, c = d.get("altfs", {}), d.get("changer", {})
             last = "-"
-            if a.get("last_job"):
-                last = "%s %s: %s" % (a["last_job"], cell(a.get("last_tape")),
+            if a.get("last_action"):
+                last = "%s %s: %s" % (a["last_action"], cell(a.get("last_tape")),
                                       cell(a.get("last_result")))
             rows.append((cell(d.get("serial")), cell(d.get("status")), cell(c.get("tape")),
-                         cell(a.get("volume")), cell(a.get("job")), last))
+                         cell(a.get("volume")), cell(a.get("action")), last))
     print()
-    print_table(("DRIVE", "STATUS", "CARTRIDGE", "VOLUME", "OPERATION", "LAST OPERATION"), rows)
+    print_table(("DRIVE", "STATUS", "CARTRIDGE", "VOLUME", "ACTION", "LAST ACTION"), rows)
 
     rows = []
     for name in ("tapes", os.path.join("excluded", "tapes")):

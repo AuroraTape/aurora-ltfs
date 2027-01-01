@@ -24,7 +24,7 @@ it at run time.
 | `altfs_ordered_copy` | `src/cmd/altfs_ordered_copy/` | Python; copies files in tape order using the `ltfs.*` extended attributes of a mounted volume |
 | libaltfs | `src/libltfs/` | The library: volume, index and dentry structures, the file system operations, the tape layer, index XML, plugin loading, messages and tracing. `ltfs_check.c` holds the check, the rollback and the list of rollback points of a volume (`ltfs_check_volume()`, `ltfs_rollback()`, `ltfs_list_rollback_points()`, `ltfs_erase_history()`): it mounts with the recovery flags of `ltfs_mount()`, recovers a missing EOD, and rolls back with `ltfs_traverse_index_*()` and `ltfs_write_index()`. The functions return libaltfs error codes and a result structure and print nothing, so any program that holds a volume can call them |
 | tape backends | `src/tape_drivers/` | One plugin per operating system interface: `linux/sg`, `osx/iokit`, `freebsd/cam`, `netbsd/scsipi-ibmtape`, and the drive-less `generic/file` (a directory that emulates a cartridge) and `generic/itdtimg` (a drive dump image). Vendor-specific tables and helpers shared by all of them are in `ibm_tape.c`, `hp_tape.c`, `quantum_tape.c` and `vendor_compat.c` |
-| libaltfschanger | `src/libaltfschanger/` | The changer layer (`changer.c`): the only holder of a changer plugin's operation table. Keeps a table of the cartridges and drives of one library, rebuilt from a full READ ELEMENT STATUS, and moves cartridges by barcode and drive serial after reading the elements the move touches; re-reads what a unit attention reports and never repeats a move whose outcome is unknown. Knows nothing of volumes or tape drives |
+| libaltfschanger | `src/libaltfschanger/` | The changer layer (`changer.c`): the only holder of a changer plugin's operation table. Keeps a table of the cartridges and drives of one library, rebuilt from a full READ ELEMENT STATUS, and moves cartridges by barcode and drive serial after reading the elements the move touches; re-reads what a unit attention reports and never repeats a move whose outcome is unknown. It knows nothing of volumes or tape drives. On top of it, the tape library (`tapelib*.c`, Linux): which drives and cartridges are used, the actions on them (move, mount, format, check), what is known of each cartridge and drive, and the tree of files that shows all of this, offered as the operation table `tapelib_fsops`. A front end gives it the functions that serve a mounted volume (`struct tapelib_host`) |
 | changer backends | `src/changer_drivers/` | One plugin per changer interface: `linux/sg` (SMC commands over `/dev/sg`, found by INQUIRY peripheral type 08h and opened by serial number, with path failover across the `/dev/sg` devices that reach the same changer), and the drive-less `generic/file`, a tape library emulated on a directory whose drive files are the drive-link files of the `generic/file` tape backend. `smc.c` builds the SMC command blocks and interprets their data for every OS interface; `smc_sense.c` maps SMC sense data to `EDEV_*` for all of them. The operation table is `src/libaltfschanger/changer_ops.h` |
 | I/O schedulers | `src/iosched/` | `unified.c`, the default scheduler, and `fcfs.c`, a minimal first-come-first-served implementation that `-o iosched_backend=fcfs` selects; it exists as a reference, not for use |
 | key managers | `src/kmi/` | `simple.c` (the key comes from the mount options) and `flatfile.c` (from a file) |
@@ -93,11 +93,20 @@ operation the daemon supports (plus `setattr_x` and `fsetattr_x` on macOS).
 Each handler fetches the daemon's state,
 `struct ltfs_fuse_data`, from `fuse_get_context()->private_data`, converts
 the FUSE arguments (paths, `struct stat`, open flags), calls one or a few
-`volume_fsops_*()` functions, and converts the result at the boundary with
+functions of the operation table it was given (`struct ltfs_fsops`,
+`src/libltfs/ltfs_fsops.h`), and converts the result at the boundary with
 `errormap_fuse_error()` (`src/libltfs/arch/errormap.c`): a libaltfs code
 such as `-LTFS_RDONLY_FILE` becomes `-EACCES`, an unknown code `-EIO`, and
 a value that already looks like an errno is passed through. The bridge
 itself never returns `-errno` from libaltfs paths.
+
+The table is `volume_fsops` for a volume, whose functions are the
+`volume_fsops_*()` described below, and `tapelib_fsops` of libaltfschanger
+for the mount of a tape library. The bridge knows which of the two it
+serves: mount, unmount and `statfs` are not in the table, and the handlers
+branch on it for the owner of the files and for direct I/O. `altfs.c` has
+the sequence up to `fuse_main()` for both, and for a tape library the
+functions that serve each mounted volume in a child process.
 
 The bridge keeps the only state that FUSE needs and libaltfs does not: a
 hash table of open file handles (`file_table`, one `struct file_info` per

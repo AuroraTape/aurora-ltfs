@@ -72,6 +72,7 @@ extern "C" {
 #include <fuse.h>
 #include "libltfs/ltfs.h"
 #include "libltfs/volume_fsops.h"
+#include "libaltfschanger/tapelib.h"
 #include "libltfs/plugin.h"
 #include "libltfs/uthash.h"
 
@@ -121,7 +122,8 @@ struct ltfs_fuse_data {
 	char *index_rules;             /**< Index rules (overrides the ones specified at format time) */
 
 	struct ltfs_volume *data;            /**< LTFS data */
-	const struct ltfs_fsops *fsops; /**< File system operations the callbacks call */
+	const struct ltfs_fsops *fsops;      /**< File system operations the callbacks call */
+	struct tapelib *tapelib;             /**< The tape library whose tree this mount shows, NULL for a volume */
 
 	struct config_file *config;            /**< Plugin configuration data */
 	struct libltfs_plugin tape_plugin;     /**< Tape drive plugin */
@@ -151,7 +153,7 @@ struct ltfs_fuse_data {
 	int append_only_mode;          /**< Use append-only mode */
 
 	/* A volume of a library mount: set up in the parent, served by a child */
-	bool in_library;               /**< single_drive_setup() / single_drive_serve() run in a library parent / child */
+	bool in_tapelib;               /**< single_drive_setup() / single_drive_serve() run in a library parent / child */
 	bool device_opened;            /**< The device of 'data' is open (a library parent keeps it over the mounts) */
 	int setup_error;               /**< libaltfs error code of the last failed single_drive_setup(), 0 if unknown */
 	struct fuse *fuse;             /**< In a library child: the FUSE instance, from the mount to the unmount */
@@ -232,11 +234,5 @@ struct file_info {
  * Actually used in libltfs for handling periodic sync
 #define REQ_SYNC        fffe
 */
-
-/* What a library mount knows of a library is kept under <this>/<serial>/state; cache is next to it */
-#define TAPELIB_DEFAULT_DATA_DIR "/var/lib/altfs/tapelib"
-
-int library_probe(struct ltfs_fuse_data *priv);
-int library_main(struct fuse_args *args, struct ltfs_fuse_data *priv);
 
 #endif /* __ltfs_fuse_h__ */

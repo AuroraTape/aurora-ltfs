@@ -8,7 +8,7 @@ volume appears as a directory named after its barcode.
 
 The mount of a tape library is available on Linux.
 
-This guide covers starting such a mount, reading its state, the operations and
+This guide covers starting such a mount, reading its state, the actions and
 running it as a service. The mount options are in
 [altfs(8)](reference/altfs.md) and the service commands in
 [altfsctl(8)](reference/altfsctl.md).
@@ -16,7 +16,7 @@ running it as a service. The mount options are in
 ## What the mount does and does not do
 
 - Nothing moves on its own. A cartridge goes into a drive, and its volume is
-  mounted, only when an operation asks for it. Opening a path never loads a
+  mounted, only when an action asks for it. Opening a path never loads a
   cartridge.
 - A volume is used through its own directory, `<mount point>/<BARCODE>/`, the
   same way as the volume of a single drive. No file spans two cartridges.
@@ -88,7 +88,7 @@ excluded/drives/          drives the mount does not use
 <BARCODE>/                a mounted volume
 ```
 
-The files can be read, and the operations asked for, by root and by the user
+The files can be read, and the actions asked for, by root and by the user
 who started the mount. Under the service that user is `altfs`.
 
 ## Reading the state
@@ -106,7 +106,7 @@ by where the value comes from:
 
 | Group | Source |
 | --- | --- |
-| `altfs` | The mount: the running operation, the last one and its result, the volume, `actions` |
+| `altfs` | The mount: the running action, the last one and its result, the volume, `available_actions` |
 | `changer` | The medium changer: where the cartridge is, whether a drive is full |
 | `ltfsformat` | The LTFS volume on the cartridge, as the last mount found it |
 | `media` | The drive, about the cartridge: kind, capacity, write protection |
@@ -116,9 +116,9 @@ A value that is not known is `null`. `ltfsformat` and the capacity in `media`
 are known once the cartridge was mounted; they are kept across restarts of the
 mount. Capacities are in MiB.
 
-`actions` names the operations that would be accepted right now. It is the
+`available_actions` names the actions that would be accepted right now. It is the
 state at the time of the read: the answer that counts is the result of the
-operation.
+action.
 
 `altfsctl show` prints the same texts as tables:
 
@@ -126,7 +126,7 @@ operation.
 $ altfsctl show /mnt/lib
 Library FLIB0001: AVAILABLE (OK)
   ...
-DRIVE   STATUS     CARTRIDGE  VOLUME   OPERATION  LAST OPERATION
+DRIVE   STATUS     CARTRIDGE  VOLUME   ACTION     LAST ACTION
 DRV001  AVAILABLE  AAA001L5   mounted  -          mount AAA001L5: 0
 CARTRIDGE   STATUS           WHERE         MOUNT  GiB  FREE GiB  READ ERRORS
 AAA001L5    WRITABLE         DRV001        rw     2.9  2.8       0
@@ -167,7 +167,7 @@ cartridge has left the library.
 | `EXCLUDED` | INFO | The mount does not use it |
 | `INACCESSIBLE` | WARNING | The changer cannot reach it |
 | `OPEN_FAILED` | ERROR | The drive could not be opened |
-| `DEVICE_ERROR` | ERROR | An operation failed with an error of the drive itself. It takes no cartridge until it is taken out of use and into use again |
+| `DEVICE_ERROR` | ERROR | An action failed with an error of the drive itself. It takes no cartridge until it is taken out of use and into use again |
 | `STUCK` | ERROR | A cartridge could not be moved out |
 | `NEED_CLEANING` | WARNING | The drive asks for cleaning and is empty |
 | `AVAILABLE` | OK | In use by the mount |
@@ -181,11 +181,11 @@ cartridge has left the library.
 
 Cleaning is left to the automatic cleaning of the library.
 
-## Operations
+## Actions
 
-An operation is a `mv`. It returns as soon as the request is accepted, and the
+An action is a `mv`. It returns as soon as the request is accepted, and the
 work goes on in the background. Read the cartridge or the drive to see how it
-ended: `altfs.job` is the running operation, `altfs.last_job` the one that
+ended: `altfs.action` is the running action, `altfs.last_action` the one that
 ended last, and `altfs.last_result` its result, `0` for success or an LTFS
 error code.
 
@@ -208,18 +208,18 @@ The `mv` itself fails when the request cannot be accepted:
 | Error | Reason |
 | --- | --- |
 | `ENOENT` | No such cartridge or drive, or the cartridge is excluded |
-| `EBUSY` | An operation is running on the drive or the cartridge, or the drive is in the wrong state for it |
+| `EBUSY` | An action is running on the drive or the cartridge, or the drive is in the wrong state for it |
 | `EIO` | The drive has an error of its own |
 | `EROFS` | A format, an unformat, a check or a rollback of a cartridge that the drive reads and does not write, such as an LTO-5 cartridge in an LTO-7 drive. Move it to a drive that writes it |
 | `EAGAIN` | The changer cannot move cartridges now: the library is `NOT_READY` or `STALE` |
 | `EACCES` | Not root and not the user of the mount |
-| `EPERM` | The rename is not an operation |
+| `EPERM` | The rename is not an action |
 
-One operation runs on a drive at a time, and one on a cartridge.
+One action runs on a drive at a time, and one on a cartridge.
 
 A cartridge that was put in at the panel of the library shows up after the
-next operation, because only operations ask the changer. `mv
-tape-library/status tape-library/refresh` is the operation that does nothing
+next action, because only actions ask the changer. `mv
+tape-library/status tape-library/refresh` is the action that does nothing
 else.
 
 Taking a cartridge or a drive out of use is remembered across restarts of the
@@ -230,8 +230,8 @@ mount.
 ```
 # cd /mnt/lib
 # mv tapes/AAA001L5 drives/DRV001/mount
-# python3 -m json.tool < tapes/AAA001L5 | grep -e '"job"' -e last_result
-        "job": null,
+# python3 -m json.tool < tapes/AAA001L5 | grep -e '"action"' -e last_result
+        "action": null,
         "last_result": 0,
 # cp -a /data/project AAA001L5/
 # mv drives/DRV001/AAA001L5 tapes/
@@ -302,12 +302,12 @@ way. They do what [altfsck(8)](reference/altfsck.md) does for a single drive.
 | | `list` | List the indexes the volume can go back to, and change nothing. Takes `tape` only |
 
 `altfs.check` in the text of the cartridge and of the drive tells what the last
-of these operations found: `result`, `verdict` (`consistent`, `corrected` or
+of these actions found: `result`, `verdict` (`consistent`, `corrected` or
 `failed`), `stage` (where it stopped), and the index generation before and
 after. It is kept until the mount ends.
 
 To see which generations a volume can go back to, ask for the list and read
-`rollback-points` of the drive when the operation has ended:
+`rollback-points` of the drive when the action has ended:
 
 ```
 # echo '{"tape":"AAA001L5","list":true}' > drives/DRV001/rollback
