@@ -64,7 +64,7 @@
 #include "arch/time_internal.h"
 #include "libltfs/arch/osx/osx_string.h"
 #include "iosched.h"
-#include "ltfs_fsops.h"
+#include "volume_fsops.h"
 #include "xattr.h"
 #include "inc_journal.h"
 
@@ -1468,7 +1468,7 @@ int ltfs_split_symlink(struct ltfs_volume *vol)
 	asprintf( &lfdir, "/%s", LTFS_LOSTANDFOUND_DIR );
 	ret = fs_path_lookup(lfdir, 0, &workd, vol->index);
 	if ( ret==-LTFS_NO_DENTRY  ) {
-		ret = ltfs_fsops_create( lfdir, true, false, false, &workd, vol);
+		ret = volume_fsops_create( lfdir, true, false, false, &workd, vol);
 		if ( ret<0 ) {
 			free(lfdir);
 			return ret;
@@ -1479,7 +1479,7 @@ int ltfs_split_symlink(struct ltfs_volume *vol)
 		free(lfdir);
 		return ret;
 	}
-	ret = ltfs_fsops_close( workd, true, true, true, vol);
+	ret = volume_fsops_close( workd, true, true, true, vol);
 	path=strdup(lfdir);
 
 	/* loop for conflicted files */
@@ -1504,12 +1504,12 @@ int ltfs_split_symlink(struct ltfs_volume *vol)
 			}
 
 			if( !basedir ) {
-				ret = ltfs_fsops_create( path, true, false, false, &workd, vol);
+				ret = volume_fsops_create( path, true, false, false, &workd, vol);
 				if ( ret<0 )
 					goto err_out_func;
 
 			}
-			ret = ltfs_fsops_close( workd, true, true, true, vol);
+			ret = volume_fsops_close( workd, true, true, true, vol);
 			tok = next_tok;
 			next_tok=strtok( NULL, "/" );
 		}
@@ -1519,13 +1519,13 @@ int ltfs_split_symlink(struct ltfs_volume *vol)
 		ret = fs_path_lookup(path, 0, &workd, vol->index);
 		if ( ret == 0 ) {
 			/* delete same name old symlink */
-			ret = ltfs_fsops_unlink( path, &id, vol);
+			ret = volume_fsops_unlink( path, &id, vol);
 			if (ret<0)
 				goto err_out_func;
 		} else if ( ret != -LTFS_NO_DENTRY )
 			goto err_out_func;
 
-		ret = ltfs_fsops_symlink_path( (const char*)d->target.name, (const char*)path, &id, vol );
+		ret = volume_fsops_symlink_path( (const char*)d->target.name, (const char*)path, &id, vol );
 		if (ret<0)
 			goto err_out_func;
 
@@ -1543,7 +1543,7 @@ int ltfs_split_symlink(struct ltfs_volume *vol)
 			ret = xattr_do_remove(d, LTFS_LIVELINK_EA_NAME, true, vol);
 			if (ret<0)
 				goto err_out_func;
-			ret = ltfs_fsops_close( workd, true, true, true, vol);
+			ret = volume_fsops_close( workd, true, true, true, vol);
 			if (ret<0)
 				goto err_out_func;
 		}

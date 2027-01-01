@@ -36,7 +36,7 @@
 **
 ** COMPONENT NAME:  IBM Linear Tape File System
 **
-** FILE NAME:       ltfs_fsops_raw.h
+** FILE NAME:       volume_fsops_raw.h
 **
 ** DESCRIPTION:     Defines raw file and directory operations (no I/O scheduler).
 **

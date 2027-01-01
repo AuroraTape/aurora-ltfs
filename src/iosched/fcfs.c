@@ -48,7 +48,7 @@
 */
 
 #include "libltfs/ltfs.h"
-#include "libltfs/ltfs_fsops_raw.h"
+#include "libltfs/volume_fsops_raw.h"
 #include "libltfs/iosched_ops.h"
 
 struct fcfs_data {

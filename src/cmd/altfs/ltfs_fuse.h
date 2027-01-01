@@ -71,6 +71,7 @@ extern "C" {
 #include "libltfs/ltfs_fuse_version.h"
 #include <fuse.h>
 #include "libltfs/ltfs.h"
+#include "libltfs/volume_fsops.h"
 #include "libltfs/plugin.h"
 #include "libltfs/uthash.h"
 
@@ -120,6 +121,7 @@ struct ltfs_fuse_data {
 	char *index_rules;             /**< Index rules (overrides the ones specified at format time) */
 
 	struct ltfs_volume *data;            /**< LTFS data */
+	const struct ltfs_fsops *fsops; /**< File system operations the callbacks call */
 
 	struct config_file *config;            /**< Plugin configuration data */
 	struct libltfs_plugin tape_plugin;     /**< Tape drive plugin */

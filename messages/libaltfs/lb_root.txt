@@ -34,7 +34,7 @@
 //
 
 root:table {
-	// libaltfs base (ltfs, ltfs_internal, ltfs_fsops_raw)
+	// libaltfs base (ltfs, ltfs_internal, volume_fsops_raw)
 	messages:table {
 		prefix:string { "ALB" }
 

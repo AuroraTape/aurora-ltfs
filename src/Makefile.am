@@ -76,7 +76,7 @@ noinst_HEADERS = \
 	libltfs/kmi.h \
 	libltfs/label.h \
 	libltfs/ltfs_endian.h \
-	libltfs/ltfs_fsops_raw.h \
+	libltfs/volume_fsops_raw.h \
 	libltfs/ltfs_fuse_version.h \
 	libltfs/ltfs_internal.h \
 	libltfs/pathname.h \
@@ -95,6 +95,7 @@ nobase_pkginclude_HEADERS = \
 	libltfs/dcache_ops.h \
 	libltfs/iosched_ops.h \
 	libltfs/kmi_ops.h \
+	libltfs/volume_fsops.h \
 	libltfs/ltfs_fsops.h \
 	libltfs/tape_ops.h \
 	libltfs/ltfs_error.h \

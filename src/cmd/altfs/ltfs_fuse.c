@@ -59,7 +59,7 @@
 #include <limits.h> /* for ULONG_MAX */
 
 #include "ltfs_fuse.h"
-#include "libltfs/ltfs_fsops.h"
+#include "libltfs/volume_fsops.h"
 #include "libltfs/iosched.h"
 #include "libltfs/pathname.h"
 #include "libltfs/xattr.h"
@@ -271,7 +271,7 @@ int ltfs_fuse_fgetattr(const char *path, struct stat *stbuf, struct fuse_file_in
 
 	ltfsmsg(AFS0026D, _dentry_name(path, file->file_info));
 
-	ret = ltfs_fsops_getattr(file->file_info->dentry_handle, &attr, priv->data);
+	ret = priv->fsops->getattr(file->file_info->dentry_handle, &attr, priv->data);
 
 	if (ret == 0)
 		_ltfs_fuse_attr_to_stat(stbuf, &attr, priv);
@@ -293,7 +293,7 @@ int ltfs_fuse_getattr(const char *path, struct stat *stbuf)
 
 	ltfsmsg(AFS0027D, path);
 
-	ret = ltfs_fsops_getattr_path(path, &attr, &id, priv->data);
+	ret = priv->fsops->getattr_path(path, &attr, &id, priv->data);
 
 	if (ret == 0)
 		_ltfs_fuse_attr_to_stat(stbuf, &attr, priv);
@@ -350,7 +350,7 @@ static int _ltfs_fuse_check_writable_path(const char *path, struct ltfs_fuse_dat
 	ltfs_file_id id;
 	int ret;
 
-	ret = ltfs_fsops_getattr_path(path, &attr, &id, priv->data);
+	ret = priv->fsops->getattr_path(path, &attr, &id, priv->data);
 	if (ret < 0)
 		return ret;
 
@@ -431,7 +431,7 @@ int ltfs_fuse_open(const char *path, struct fuse_file_info *fi)
 	open_write = (((fi->flags & O_WRONLY) == O_WRONLY) || ((fi->flags & O_RDWR) == O_RDWR));
 
 	/* Open the file */
-	ret = ltfs_fsops_open(path, open_write, true, (struct dentry **)&dentry_handle, priv->data);
+	ret = priv->fsops->open(path, open_write, true, &dentry_handle, priv->data);
 	if (ret < 0) {
 		ltfs_request_trace(FUSE_REQ_EXIT(REQ_OPEN), ret, 0);
 		return errormap_fuse_error(ret);
@@ -443,11 +443,11 @@ int ltfs_fuse_open(const char *path, struct fuse_file_info *fi)
 	if (open_write) {
 		struct dentry_attr attr;
 
-		ret = ltfs_fsops_getattr(dentry_handle, &attr, priv->data);
+		ret = priv->fsops->getattr(dentry_handle, &attr, priv->data);
 		if (ret == 0)
 			ret = _ltfs_fuse_check_writable(path, &attr);
 		if (ret < 0) {
-			ltfs_fsops_close(dentry_handle, false, open_write, true, priv->data);
+			priv->fsops->close(dentry_handle, false, open_write, true, priv->data);
 			ret = errormap_fuse_error(ret);
 			ltfs_request_trace(FUSE_REQ_EXIT(REQ_OPEN), ret, 0);
 			return ret;
@@ -462,7 +462,7 @@ int ltfs_fuse_open(const char *path, struct fuse_file_info *fi)
 	if (! file_info || ! file) {
 		if (file_info)
 			_file_close(file_info, priv);
-		ltfs_fsops_close(dentry_handle, false, open_write, true, priv->data);
+		priv->fsops->close(dentry_handle, false, open_write, true, priv->data);
 		ltfs_request_trace(FUSE_REQ_EXIT(REQ_OPEN), -ENOMEM, 0);
 		return -ENOMEM;
 	}
@@ -516,7 +516,7 @@ static int _ltfs_fuse_do_flush(struct ltfs_file_handle *file, struct ltfs_fuse_d
 	ltfs_mutex_unlock(&file->lock);
 
 	if (dirty) {
-		ret = ltfs_fsops_flush(file->file_info->dentry_handle, false, priv->data);
+		ret = priv->fsops->flush(file->file_info->dentry_handle, false, priv->data);
 		if (ret < 0)
 			ltfsmsg(AFS0019E, caller);
 		else {
@@ -546,7 +546,7 @@ int ltfs_fuse_release(const char *path, struct fuse_file_info *fi)
 #ifdef __APPLE__
 	/* macFUSE's FSKit backend sends neither FLUSH nor FSYNC, so a file
 	 * written through it still has data in the I/O scheduler when it is
-	 * released, and ltfs_fsops_close() would count the file's blocks
+	 * released, and volume_fsops_close() would count the file's blocks
 	 * before that data is written. Do here what the FLUSH that precedes
 	 * every RELEASE on the other backends does; with the macFUSE kernel
 	 * extension that FLUSH has already cleared the dirty flag and this
@@ -569,7 +569,7 @@ int ltfs_fuse_release(const char *path, struct fuse_file_info *fi)
 	ltfs_mutex_unlock(&file->file_info->lock);
 
 	open_write = (((fi->flags & O_WRONLY) == O_WRONLY) || ((fi->flags & O_RDWR) == O_RDWR));
-	ret = ltfs_fsops_close(file->file_info->dentry_handle, dirty, open_write, true, priv->data);
+	ret = priv->fsops->close(file->file_info->dentry_handle, dirty, open_write, true, priv->data);
 	if (write_index) {
 		ltfs_set_commit_message_reason(SYNC_CLOSE, priv->data);
 		ltfs_sync_index(SYNC_CLOSE, true, LTFS_INDEX_AUTO, priv->data);
@@ -599,7 +599,7 @@ int ltfs_fuse_opendir(const char *path, struct fuse_file_info *fi)
 	open_write = (((fi->flags & O_WRONLY) == O_WRONLY) || ((fi->flags & O_RDWR) == O_RDWR));
 
 	/* Open the file */
-	ret = ltfs_fsops_open(path, open_write, false, (struct dentry **)&dentry_handle,
+	ret = priv->fsops->open(path, open_write, false, &dentry_handle,
 						  priv->data);
 	if (ret < 0) {
 		ltfs_request_trace(FUSE_REQ_EXIT(REQ_OPENDIR), ret, 0);
@@ -613,7 +613,7 @@ int ltfs_fuse_opendir(const char *path, struct fuse_file_info *fi)
 	if (! file_info || ! file) {
 		if (file_info)
 			_file_close(file_info, priv);
-		ltfs_fsops_close(dentry_handle, false, false, false, priv->data);
+		priv->fsops->close(dentry_handle, false, false, false, priv->data);
 		ltfs_request_trace(FUSE_REQ_EXIT(REQ_OPENDIR), -ENOMEM, 0);
 		return -ENOMEM;
 	}
@@ -639,7 +639,7 @@ int ltfs_fuse_releasedir(const char *path, struct fuse_file_info *fi)
 
 	uid = ((struct dentry *)(file->file_info->dentry_handle))->uid;
 
-	ret = ltfs_fsops_close(file->file_info->dentry_handle, false, false, false, priv->data);
+	ret = priv->fsops->close(file->file_info->dentry_handle, false, false, false, priv->data);
 
 	_file_close(file->file_info, priv);
 	_free_ltfs_file_handle(file);
@@ -699,6 +699,10 @@ int ltfs_fuse_utimens(const char *path, const struct timespec ts[2])
 	ltfs_file_id id;
 	int ret;
 
+	/* The table in use has no such operation */
+	if (! priv->fsops->utimens_path)
+		return -ENOSYS;
+
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_UTIMENS), 0, 0);
 
 	tsTmp[0] = ltfs_timespec_from_timespec(&ts[0]);
@@ -728,7 +732,7 @@ int ltfs_fuse_utimens(const char *path, const struct timespec ts[2])
 			return 0;
 		}
 
-		ret = ltfs_fsops_getattr_path(path, &attr, &id, priv->data);
+		ret = priv->fsops->getattr_path(path, &attr, &id, priv->data);
 		if (ret < 0) {
 			ltfs_request_trace(FUSE_REQ_EXIT(REQ_UTIMENS), ret, id.uid);
 			ltfsmsg(ALC0014E, "utimens", path, 0, 0);
@@ -742,7 +746,7 @@ int ltfs_fuse_utimens(const char *path, const struct timespec ts[2])
 #endif
 
 	ltfsmsg(AFS0034D, path);
-	ret = ltfs_fsops_utimens_path(path, tsTmp, &id, priv->data);
+	ret = priv->fsops->utimens_path(path, tsTmp, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_UTIMENS), ret, id.uid);
 
@@ -763,10 +767,14 @@ int ltfs_fuse_chmod(const char *path, mode_t mode)
 	int ret;
 	bool new_readonly = (mode & 0222) ? false : true;
 
+	/* The table in use has no such operation */
+	if (! priv->fsops->set_readonly_path)
+		return -ENOSYS;
+
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_CHMOD), (uint64_t)mode, 0);
 
 	ltfsmsg(AFS0035D, path);
-	ret = ltfs_fsops_set_readonly_path(path, new_readonly, &id, priv->data);
+	ret = priv->fsops->set_readonly_path(path, new_readonly, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_CHMOD), ret, id.uid);
 
@@ -819,7 +827,7 @@ int ltfs_fuse_create(const char *path, mode_t mode, struct fuse_file_info *fi)
 	overwrite = ((!(fi->flags & O_RDONLY) && !(fi->flags & O_APPEND) && !(fi->flags & O_NONBLOCK)) || (fi->flags & O_TRUNC));
 
 	/* Create the file */
-	ret = ltfs_fsops_create(path, false, readonly, overwrite, (struct dentry **)&dentry_handle, priv->data);
+	ret = priv->fsops->create(path, false, readonly, overwrite, &dentry_handle, priv->data);
 	if (ret < 0) {
 		_free_file_info(file_info);
 		_free_ltfs_file_handle(file);
@@ -873,10 +881,10 @@ int ltfs_fuse_mkdir(const char *path, mode_t mode)
 
 	ltfsmsg(AFS0037D, path);
 
-	ret = ltfs_fsops_create(path, true, false, false, (struct dentry **)&dentry_handle, priv->data);
+	ret = priv->fsops->create(path, true, false, false, &dentry_handle, priv->data);
 	if (ret == 0) {
 		uid = ((struct dentry *)dentry_handle)->uid;
-		ltfs_fsops_close(dentry_handle, false, false, false, priv->data);
+		priv->fsops->close(dentry_handle, false, false, false, priv->data);
 	}
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_MKDIR), ret, uid);
@@ -906,7 +914,7 @@ int ltfs_fuse_truncate(const char *path, off_t length)
 	}
 #endif
 
-	ret = ltfs_fsops_truncate_path(path, length, &id, priv->data);
+	ret = priv->fsops->truncate_path(path, length, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_TRUNCATE), ret, id.uid);
 
@@ -923,7 +931,7 @@ int ltfs_fuse_ftruncate(const char *path, off_t length, struct fuse_file_info *f
 
 	ltfsmsg(AFS0039D, _dentry_name(path, file->file_info), (long long) length);
 
-	ret = ltfs_fsops_truncate(file->file_info->dentry_handle, length, priv->data);
+	ret = priv->fsops->truncate(file->file_info->dentry_handle, length, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_FTRUNCATE), ret,
 					   ((struct dentry *)(file->file_info->dentry_handle))->uid);
@@ -1040,7 +1048,7 @@ int ltfs_fuse_unlink(const char *path)
 
 	ltfsmsg(AFS0040D, path);
 
-	ret = ltfs_fsops_unlink(path, &id, priv->data);
+	ret = priv->fsops->unlink(path, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_UNLINK), ret, id.uid);
 
@@ -1057,7 +1065,7 @@ int ltfs_fuse_rmdir(const char *path)
 
 	ltfsmsg(AFS0041D, path);
 
-	ret = ltfs_fsops_unlink(path, &id, priv->data);
+	ret = priv->fsops->unlink(path, &id, priv->data);
 
  	ltfs_request_trace(FUSE_REQ_EXIT(REQ_RMDIR), ret, id.uid);
 
@@ -1074,7 +1082,7 @@ int ltfs_fuse_rename(const char *from, const char *to)
 
 	ltfsmsg(AFS0042D, from, to);
 
-	ret = ltfs_fsops_rename(from, to, &id, priv->data);
+	ret = priv->fsops->rename(from, to, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_RENAME), ret, id.uid);
 
@@ -1135,7 +1143,7 @@ int ltfs_fuse_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
 		return -ENOBUFS;
 	}
 
-	ret = ltfs_fsops_readdir(file->file_info->dentry_handle, buf, _ltfs_fuse_filldir,
+	ret = priv->fsops->readdir(file->file_info->dentry_handle, buf, _ltfs_fuse_filldir,
 							 filler, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_READDIR), ret,
@@ -1154,7 +1162,7 @@ int ltfs_fuse_write(const char *path, const char *buf, size_t size, off_t offset
 
 	ltfsmsg(AFS0044D, _dentry_name(path, file->file_info), (long long)offset, size);
 
-	ret = ltfs_fsops_write(file->file_info->dentry_handle, buf, size, offset, true, priv->data);
+	ret = priv->fsops->write(file->file_info->dentry_handle, buf, size, offset, true, priv->data);
 
 	if (ret == 0) {
 		ltfs_mutex_lock(&file->lock);
@@ -1186,7 +1194,7 @@ int ltfs_fuse_read(const char *path, char *buf, size_t size, off_t offset, struc
 
 	ltfsmsg(AFS0045D, _dentry_name(path, file->file_info), (long long)offset, size);
 
-	ret = ltfs_fsops_read(file->file_info->dentry_handle, buf, size, offset, priv->data);
+	ret = priv->fsops->read(file->file_info->dentry_handle, buf, size, offset, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_READ), (uint64_t)ret,
 					   ((struct dentry *)(file->file_info->dentry_handle))->uid);
@@ -1205,6 +1213,10 @@ int ltfs_fuse_setxattr(const char *path, const char *name, const char *value, si
 	struct ltfs_fuse_data *priv = fuse_get_context()->private_data;
 	ltfs_file_id id;
 	int ret;
+
+	/* The table in use has no such operation */
+	if (! priv->fsops->setxattr)
+		return -ENOSYS;
 
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_SETXATTR), (uint64_t)size, 0);
 
@@ -1234,7 +1246,7 @@ int ltfs_fuse_setxattr(const char *path, const char *name, const char *value, si
 	}
 #endif
 
-	ret = ltfs_fsops_setxattr(path, name, value, size, flags, &id, priv->data);
+	ret = priv->fsops->setxattr(path, name, value, size, flags, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_SETXATTR), ret, id.uid);
 
@@ -1251,6 +1263,10 @@ int ltfs_fuse_getxattr(const char *path, const char *name, char *value, size_t s
 	struct ltfs_fuse_data *priv = fuse_get_context()->private_data;
 	ltfs_file_id id;
 	int ret;
+
+	/* The table in use has no such operation */
+	if (! priv->fsops->getxattr)
+		return -ENOSYS;
 
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_GETXATTR), (uint64_t)size, 0);
 
@@ -1276,7 +1292,7 @@ int ltfs_fuse_getxattr(const char *path, const char *name, char *value, size_t s
 	}
 #endif /* __APPLE__ */
 
-	ret = ltfs_fsops_getxattr(path, name, value, size, &id, priv->data);
+	ret = priv->fsops->getxattr(path, name, value, size, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_GETXATTR), ret, id.uid);
 
@@ -1289,11 +1305,15 @@ int ltfs_fuse_listxattr(const char *path, char *list, size_t size)
 	ltfs_file_id id;
 	int ret;
 
+	/* The table in use has no such operation */
+	if (! priv->fsops->listxattr)
+		return -ENOSYS;
+
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_LISTXATTR), (uint64_t)size, 0);
 
 	ltfsmsg(AFS0048D, path);
 
-	ret = ltfs_fsops_listxattr(path, list, size, &id, priv->data);
+	ret = priv->fsops->listxattr(path, list, size, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_LISTXATTR), ret, id.uid);
 
@@ -1305,6 +1325,10 @@ int ltfs_fuse_removexattr(const char *path, const char *name)
 	struct ltfs_fuse_data *priv = fuse_get_context()->private_data;
 	ltfs_file_id id;
 	int ret;
+
+	/* The table in use has no such operation */
+	if (! priv->fsops->removexattr)
+		return -ENOSYS;
 
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_REMOVEXATTR), 0, 0);
 
@@ -1321,7 +1345,7 @@ int ltfs_fuse_removexattr(const char *path, const char *name)
 	}
 #endif
 
-	ret = ltfs_fsops_removexattr(path, name, &id, priv->data);
+	ret = priv->fsops->removexattr(path, name, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_REMOVEXATTR), ret, id.uid);
 
@@ -1456,7 +1480,7 @@ void ltfs_fuse_umount(void *userdata)
 	 * Please note that when we run in library mode the I/O scheduler
 	 * is destroyed individually for each mounted volume.
 	 */
-	ltfs_fsops_flush(NULL, true, priv->data);
+	priv->fsops->flush(NULL, true, priv->data);
 	if (iosched_initialized(priv->data))
 		iosched_destroy(priv->data);
 
@@ -1475,9 +1499,13 @@ int ltfs_fuse_symlink(const char* to, const char* from)
 	ltfs_file_id id;
 	int ret;
 
+	/* The table in use has no such operation */
+	if (! priv->fsops->symlink_path)
+		return -ENOSYS;
+
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_SYMLINK), 0, 0);
 
-	ret = ltfs_fsops_symlink_path(to, from, &id, priv->data);
+	ret = priv->fsops->symlink_path(to, from, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_SYMLINK), ret, id.uid);
 
@@ -1490,9 +1518,13 @@ int ltfs_fuse_readlink(const char* path, char* buf, size_t size)
 	ltfs_file_id id;
 	int ret;
 
+	/* The table in use has no such operation */
+	if (! priv->fsops->readlink_path)
+		return -ENOSYS;
+
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_READLINK), (uint64_t)size, 0);
 
-	ret = ltfs_fsops_readlink_path(path, buf, size, &id, priv->data);
+	ret = priv->fsops->readlink_path(path, buf, size, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_READLINK), ret, id.uid);
 

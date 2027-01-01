@@ -686,6 +686,8 @@ int main(int argc, char **argv)
 	priv->verbose = LTFS_INFO;
 	priv->allow_other = (geteuid() == 0) ? 1 : 0;
 	priv->pid_orig = getpid();
+	/* The callbacks serve the files of a volume */
+	priv->fsops = &volume_fsops;
 
 	/* Check for LANG variable and set it to a working UTF-8 locale if it is unset or
 	 * pointing at an uninstalled locale. Otherwise libfuse's iconv module help calls

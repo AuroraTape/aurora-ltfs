@@ -48,9 +48,9 @@ serves file operations.
   |  struct fuse_operations ltfs_ops; one handler per FUSE call;             |
   |  open-file table; errno conversion with errormap_fuse_error()            |
   +--------------------------------------------------------------------------+
-       |  ltfs_fsops_*()                       libaltfs error codes (-LTFS_*)
+       |  volume_fsops_*()                       libaltfs error codes (-LTFS_*)
   +--------------------------------------------------------------------------+
-  |  libaltfs: file system operations         src/libltfs/ltfs_fsops.c       |
+  |  libaltfs: file system operations         src/libltfs/volume_fsops.c       |
   |  path lookup, dentry tree, attributes, xattrs (xattr.c), rename, unlink; |
   |  takes the volume lock, waits for revalidation                           |
   +--------------------------------------------------------------------------+
@@ -62,7 +62,7 @@ serves file operations.
   +--------------------------------------------------------------------------+
        |  ltfs_fsraw_read/write()
   +--------------------------------------------------------------------------+
-  |  libaltfs: raw format layer               src/libltfs/ltfs_fsops_raw.c   |
+  |  libaltfs: raw format layer               src/libltfs/volume_fsops_raw.c   |
   |  extents <-> tape blocks: seek to the block of an extent, read it;       |
   |  append a block, record the extent in the dentry, mark the index dirty   |
   +--------------------------------------------------------------------------+
@@ -93,7 +93,7 @@ operation the daemon supports (plus `setattr_x` and `fsetattr_x` on macOS).
 Each handler fetches the daemon's state,
 `struct ltfs_fuse_data`, from `fuse_get_context()->private_data`, converts
 the FUSE arguments (paths, `struct stat`, open flags), calls one or a few
-`ltfs_fsops_*()` functions, and converts the result at the boundary with
+`volume_fsops_*()` functions, and converts the result at the boundary with
 `errormap_fuse_error()` (`src/libltfs/arch/errormap.c`): a libaltfs code
 such as `-LTFS_RDONLY_FILE` becomes `-EACCES`, an unknown code `-EIO`, and
 a value that already looks like an errno is passed through. The bridge
@@ -113,7 +113,7 @@ file) and calls `ltfs_unmount()`, which writes the final index.
 
 ### File system operations
 
-`ltfs_fsops.c` is libaltfs's own file system API, independent of FUSE; the
+`volume_fsops.c` is libaltfs's own file system API, independent of FUSE; the
 commands use parts of it too (`altfsck`, `altfsindextool`). Every
 operation:
 
@@ -125,11 +125,11 @@ operation:
 3. does the work on the dentry and marks the index dirty
    (`ltfs_set_index_dirty()`) when metadata changed.
 
-Data goes through the scheduler: `ltfs_fsops_write()` and
-`ltfs_fsops_read()` call `iosched_write()` and `iosched_read()`;
-`ltfs_fsops_open()` takes a `use_iosched` flag, and the bridge passes
-`false` only for directories (`opendir`). `ltfs_fsops_close()` counts the
-file's blocks (`ltfs_fsops_update_used_blocks()`) before `iosched_close()`
+Data goes through the scheduler: `volume_fsops_write()` and
+`volume_fsops_read()` call `iosched_write()` and `iosched_read()`;
+`volume_fsops_open()` takes a `use_iosched` flag, and the bridge passes
+`false` only for directories (`opendir`). `volume_fsops_close()` counts the
+file's blocks (`volume_fsops_update_used_blocks()`) before `iosched_close()`
 hands the last partial request to the tape, so the figure the index gets
 is the one the scheduler saw.
 
@@ -177,7 +177,7 @@ selects it, but every write then becomes a tape block of its own.
 
 ### The raw format layer and the tape layer
 
-`ltfs_fsops_raw.c` maps between a file's extents and tape blocks. For a
+`volume_fsops_raw.c` maps between a file's extents and tape blocks. For a
 read, it walks the dentry's `extentlist`, fills holes with zeros, and for
 each extent computes the block that holds the next byte, seeks there if the
 drive is not already positioned on it (`tape_seek()`), and reads one block
@@ -208,7 +208,7 @@ revalidation.
 
 `dcache_ops.h` describes a fourth plugin type, a dentry cache that would
 keep the directory tree on disk instead of in memory, with a disk image,
-advisory locks and per-name caches. `ltfs_fsops.c` calls it wherever a
+advisory locks and per-name caches. `volume_fsops.c` calls it wherever a
 dentry is opened, created, renamed or flushed, but always behind
 `dcache_initialized()`, and nothing in this tree initialises it: there is
 no dcache backend under `src/`, `altfs` has no option to name one, and
@@ -330,7 +330,7 @@ The syncs that happen on their own are chosen by the `sync_type` mount
 option in the bridge: `time` (the default, every 5 minutes by the thread of
 `periodic_sync.c`), `close` (after a file written through was released) or
 `unmount` (none until unmount). The `ltfs.sync` attribute and
-`ltfs_fsops_volume_sync()` flush the scheduler and sync on request.
+`volume_fsops_volume_sync()` flush the scheduler and sync on request.
 
 **Unmount** (`ltfs_unmount()`): with the volume locked for write, a full
 index is written to the index partition if the index is dirty or the last
@@ -395,13 +395,13 @@ tree until each layer has been carved out.
 ```
 
 - **File system operations** stay the API that the bridge and the
-  commands call, today `ltfs_fsops.c`: path semantics, the read-only
+  commands call, today `volume_fsops.c`: path semantics, the read-only
   flag, extended attributes, the volume lock and the wait for
   revalidation. A second front end, such as an S3 interface, calls this
   layer exactly as the FUSE bridge does.
 - **The object layer** is a file, a directory or a symbolic link as an
   object: lookup, create, open, rename, unlink, readdir. Today this is
-  spread over `ltfs_fsops.c` and `fs.c`. It asks the dentry plugin for the
+  spread over `volume_fsops.c` and `fs.c`. It asks the dentry plugin for the
   tree and hands reads and writes to the I/O scheduler.
 - **The dentry plugin** holds the directory tree. The in-memory tree of
   today, `struct dentry` with its `child_list` hash table, becomes the
@@ -412,7 +412,7 @@ tree until each layer has been carved out.
   writes of the object layer, moves blocks through the tape layer, and
   records the resulting extents in the metadata layer. Today that is
   `unified.c` with its `alt_extentlist`, and `ltfs_fsraw_add_extent()` in
-  `ltfs_fsops_raw.c`, which this layer absorbs.
+  `volume_fsops_raw.c`, which this layer absorbs.
 - **The metadata layer** is what the index describes, in memory: the
   attributes and extents of every dentry, the extended attributes, and the
   state of the index generation (dirty flags, counters, the journal of an

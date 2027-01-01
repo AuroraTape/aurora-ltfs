@@ -13,7 +13,7 @@ where they live in the code, and what the user sees.
 The code is in `src/libltfs/tape.c` and `src/libltfs/tape.h` (the error
 classes, the device lock and its fence), `src/libltfs/ltfs.c`
 (`ltfs_revalidate()` and the locking wrappers that call it),
-`src/libltfs/ltfs_fsops_raw.c` (the read and write paths) and, for failover,
+`src/libltfs/volume_fsops_raw.c` (the read and write paths) and, for failover,
 `src/tape_drivers/linux/sg/sg_tape.c` and
 `src/tape_drivers/netbsd/scsipi-ibmtape/scsipi_ibmtape.c`.
 
@@ -144,9 +144,9 @@ Every library entry point that talks to the drive is a locking wrapper of the
 same shape, and the shape is the mechanism. There are two kinds. The outer
 wrappers take the volume lock and revalidate themselves: in `ltfs.c`
 `ltfs_test_unit_ready()`, `ltfs_capacity_data()`, `ltfs_sync_index()` and
-`ltfs_unmount()`; in `ltfs_fsops_raw.c` `ltfs_fsraw_read()`,
-`ltfs_fsraw_write()` and `ltfs_fsraw_write_data()`; in `ltfs_fsops.c`
-`ltfs_fsops_setxattr()` and, for the virtual `ltfs.*` attributes that are
+`ltfs_unmount()`; in `volume_fsops_raw.c` `ltfs_fsraw_read()`,
+`ltfs_fsraw_write()` and `ltfs_fsraw_write_data()`; in `volume_fsops.c`
+`volume_fsops_setxattr()` and, for the virtual `ltfs.*` attributes that are
 read from the drive, the getxattr path of `xattr.c`, which calls
 `ltfs_revalidate()` and returns `-LTFS_RESTART_OPERATION` so that its caller
 starts over. The inner helpers only take the device lock and, on a
