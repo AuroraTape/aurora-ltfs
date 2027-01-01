@@ -124,8 +124,14 @@ class Mount:
     def pids(self):
         """The processes of this mount, the oldest first: the parent, then one per volume."""
         out = subprocess.run(["pgrep", "-f", f"devname={self.lib.dir} "], capture_output=True, text=True).stdout
-        return sorted((int(p) for p in out.split()),
-                      key=lambda p: (os.stat(f"/proc/{p}").st_ctime if os.path.exists(f"/proc/{p}") else 0, p))
+        started = []
+        for pid in (int(p) for p in out.split()):
+            # A process can end after pgrep has seen it: it is not one of the mount any more
+            try:
+                started.append((os.stat(f"/proc/{pid}").st_ctime, pid))
+            except FileNotFoundError:
+                pass
+        return [pid for _, pid in sorted(started)]
 
     def umount(self):
         if os.path.ismount(self.mnt):
