@@ -7,6 +7,8 @@ Scans src/**/*.{c,h} and contrib/**/*.{c,h} for message IDs and
 messages/**/*.txt for the same pattern in :string lines. Reports unused
 (defined but not referenced in source) and undefined (referenced in source
 but not defined) message IDs.
+A source line that starts with "//unused" is skipped: it is a retired row of
+the error map, whose message is commented out in the same way.
 
 The 4-character number field is either four digits (added on HEAD) or one
 of the letter-bearing release-branch shapes (e.g. AFSA001E for 1.0.x,
@@ -52,6 +54,10 @@ def scan_source():
                 filepath = os.path.join(dirpath, f)
                 with open(filepath, 'r') as fd:
                     for line in fd:
+                        # A retired row of the error map (see ltfs_error.h): its
+                        # message is commented out with the same prefix
+                        if line.lstrip().startswith('//unused'):
+                            continue
                         for m in re_msgid_source.finditer(line):
                             msg_used.add(m.group(1))
 

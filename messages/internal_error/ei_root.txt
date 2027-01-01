@@ -110,79 +110,79 @@ root:table {
 		AEI1057E:string { "Requested plug-in is not known" }
 		AEI1058E:string { "Cannot parse policy string" }
 		AEI1059E:string { "Operation is valid only on directories" }
-		AEI1060E:string { "Failed to find the target tape volume" }
+		//unused AEI1060E:string { "Failed to find the target tape volume" }
 		AEI1061E:string { "Cannot change the data placement policy" }
 		AEI1062E:string { "Block size is too small" }
 		AEI1063E:string { "Bar code has the wrong length" }
 		AEI1064E:string { "Bar code contains invalid characters" }
-		AEI1065E:string { "Insufficient number of drives available to move between tapes" }
+		//unused AEI1065E:string { "Insufficient number of drives available to move between tapes" }
 		AEI1066E:string { "Device lock request denied" }
 		AEI1067E:string { "Medium revalidation in progress" }
 		AEI1068E:string { "Medium revalidation failed" }
-		AEI1069E:string { "Library is in the full slot condition" }
-		AEI1070E:string { "Library is in the slot shortage condition" }
-		AEI1071E:string { "Library is in an error condition" }
-		AEI1072E:string { "Unexpected tape medium found" }
-		AEI1073E:string { "No home slot is assigned" }
-		AEI1074E:string { "Attempt to move active cartridge to IE slot" }
-		AEI1075E:string { "There are no IE slots available" }
-		AEI1076E:string { "Cannot move the tape to the requested location: failed to specify a valid target" }
-		AEI1077E:string { "Unsupported cartridge in LTFS" }
-		AEI1078E:string { "Cartridge is stuck in the drive" }
+		//unused AEI1069E:string { "Library is in the full slot condition" }
+		//unused AEI1070E:string { "Library is in the slot shortage condition" }
+		//unused AEI1071E:string { "Library is in an error condition" }
+		//unused AEI1072E:string { "Unexpected tape medium found" }
+		//unused AEI1073E:string { "No home slot is assigned" }
+		//unused AEI1074E:string { "Attempt to move active cartridge to IE slot" }
+		//unused AEI1075E:string { "There are no IE slots available" }
+		//unused AEI1076E:string { "Cannot move the tape to the requested location: failed to specify a valid target" }
+		//unused AEI1077E:string { "Unsupported cartridge in LTFS" }
+		//unused AEI1078E:string { "Cartridge is stuck in the drive" }
 		AEI1079E:string { "The operation is not allowed" }
-		AEI1080E:string { "This operation is not allowed on a duplicate cartridge" }
-		AEI1081E:string { "This operation is not allowed on an unsupported cartridge" }
-		AEI1082E:string { "This operation is not allowed on an inaccessible cartridge" }
-		AEI1083E:string { "This operation is not allowed on an unformatted cartridge" }
+		//unused AEI1080E:string { "This operation is not allowed on a duplicate cartridge" }
+		//unused AEI1081E:string { "This operation is not allowed on an unsupported cartridge" }
+		//unused AEI1082E:string { "This operation is not allowed on an inaccessible cartridge" }
+		//unused AEI1083E:string { "This operation is not allowed on an unformatted cartridge" }
 		AEI1084E:string { "This operation is not allowed on an invalid cartridge" }
-		AEI1085E:string { "This operation is not allowed on a cartridge with an error" }
-		AEI1086E:string { "This operation is not allowed on a cartridge with a critical error" }
-		AEI1087E:string { "This operation is not allowed on a cleaning cartridge" }
-		AEI1088E:string { "This operation is not allowed on a read-only cartridge" }
-		AEI1089E:string { "This cartridge is already included in the file system" }
-		AEI1090E:string { "This cartridge is not included in the file system" }
-		AEI1091E:string { "Cannot move the cartridge to the IE slot: the cartridge must be removed from the file system" }
-		AEI1092E:string { "This operation is not allowed on a cartridge without a bar code" }
-		AEI1093E:string { "Cannot remove the drive: 'Critical' cartridge is loaded" }
-		AEI1094E:string { "Cannot add the drive: the drive is already added" }
-		AEI1095E:string { "Unexpected inventory rebuild error (have to manage within LTFS itself)" }
-		AEI1096E:string { "Library failed to get inventory. Try to unmount LTFS and re-mount LTFS again" }
+		//unused AEI1085E:string { "This operation is not allowed on a cartridge with an error" }
+		//unused AEI1086E:string { "This operation is not allowed on a cartridge with a critical error" }
+		//unused AEI1087E:string { "This operation is not allowed on a cleaning cartridge" }
+		//unused AEI1088E:string { "This operation is not allowed on a read-only cartridge" }
+		//unused AEI1089E:string { "This cartridge is already included in the file system" }
+		//unused AEI1090E:string { "This cartridge is not included in the file system" }
+		//unused AEI1091E:string { "Cannot move the cartridge to the IE slot: the cartridge must be removed from the file system" }
+		//unused AEI1092E:string { "This operation is not allowed on a cartridge without a bar code" }
+		//unused AEI1093E:string { "Cannot remove the drive: 'Critical' cartridge is loaded" }
+		//unused AEI1094E:string { "Cannot add the drive: the drive is already added" }
+		//unused AEI1095E:string { "Unexpected inventory rebuild error (have to manage within LTFS itself)" }
+		//unused AEI1096E:string { "Library failed to get inventory. Try to unmount LTFS and re-mount LTFS again" }
 		AEI1097E:string { "Operation needs to be restarted" }
-		AEI1098E:string { "No target drive is found" }
-		AEI1099E:string { "No supported filesystem type for dcache is in this system" }
-		AEI1100E:string { "The disk image already exists" }
-		AEI1101E:string { "The disk image is already mounted" }
-		AEI1102E:string { "The disk image is not mounted" }
-		AEI1103E:string { "/etc/mtab is not a regular file" }
-		AEI1104E:string { "Failed to open /etc/mtab" }
-		AEI1105E:string { "Failed to lock /etc/mtab" }
-		AEI1106E:string { "Failed to seek /etc/mtab" }
-		AEI1107E:string { "Failed to update /etc/mtab" }
-		AEI1108E:string { "Failed to flush /etc/mtab" }
-		AEI1109E:string { "Failed to unlock /etc/mtab" }
-		AEI1110E:string { "Failed to close /etc/mtab" }
-		AEI1111E:string { "Failed to copy /etc/mtab to temporary file" }
-		AEI1112E:string { "Failed to open the temporary file for /etc/mtab" }
-		AEI1113E:string { "Failed to seek the temporary file for /etc/mtab" }
-		AEI1114E:string { "Failed to create a directory tree for the disk image" }
-		AEI1115E:string { "Failed to cache dentry due to limitation of host filesystem" }
-		AEI1116E:string { "The disk image reached the maximum size" }
+		//unused AEI1098E:string { "No target drive is found" }
+		//unused AEI1099E:string { "No supported filesystem type for dcache is in this system" }
+		//unused AEI1100E:string { "The disk image already exists" }
+		//unused AEI1101E:string { "The disk image is already mounted" }
+		//unused AEI1102E:string { "The disk image is not mounted" }
+		//unused AEI1103E:string { "/etc/mtab is not a regular file" }
+		//unused AEI1104E:string { "Failed to open /etc/mtab" }
+		//unused AEI1105E:string { "Failed to lock /etc/mtab" }
+		//unused AEI1106E:string { "Failed to seek /etc/mtab" }
+		//unused AEI1107E:string { "Failed to update /etc/mtab" }
+		//unused AEI1108E:string { "Failed to flush /etc/mtab" }
+		//unused AEI1109E:string { "Failed to unlock /etc/mtab" }
+		//unused AEI1110E:string { "Failed to close /etc/mtab" }
+		//unused AEI1111E:string { "Failed to copy /etc/mtab to temporary file" }
+		//unused AEI1112E:string { "Failed to open the temporary file for /etc/mtab" }
+		//unused AEI1113E:string { "Failed to seek the temporary file for /etc/mtab" }
+		//unused AEI1114E:string { "Failed to create a directory tree for the disk image" }
+		//unused AEI1115E:string { "Failed to cache dentry due to limitation of host filesystem" }
+		//unused AEI1116E:string { "The disk image reached the maximum size" }
 		AEI1117E:string { "Cannot find data key" }
 		AEI1118E:string { "A function is called in invalid sequence" }
 		AEI1119E:string { "Cannot update the root directory" }
 		AEI1120E:string { "Conflicting symlink tag and extent tag in XML" }
-		AEI1121E:string { "Failed to initialize the network connection of admin channel" }
-		AEI1122E:string { "Insufficient number of drives available for the operation" }
-		AEI1123E:string { "Invalid volume serial number" }
+		//unused AEI1121E:string { "Failed to initialize the network connection of admin channel" }
+		//unused AEI1122E:string { "Insufficient number of drives available for the operation" }
+		//unused AEI1123E:string { "Invalid volume serial number" }
 		AEI1124E:string { "Volume has no space to write a file" }
 		AEI1125E:string { "Volume is in physical and/or logical write protect mode" }
 		AEI1126E:string { "Write error has previously occurred on the current mount" }
-		AEI1127E:string { "Unexpected length of barcode label is set on the cartridge" }
+		//unused AEI1127E:string { "Unexpected length of barcode label is set on the cartridge" }
 		AEI1128E:string { "Conversion from string to value has failed, may be an invalid string" }
-		AEI1129E:string { "Failed to initialize admin session" }
-		AEI1130E:string { "Invalid message on admin_channel" }
-		AEI1131E:string { "Invalid password to log in via admin_channel" }
-		AEI1132E:string { "Login credentials are not yet valid" }
+		//unused AEI1129E:string { "Failed to initialize admin session" }
+		//unused AEI1130E:string { "Invalid message on admin_channel" }
+		//unused AEI1131E:string { "Invalid password to log in via admin_channel" }
+		//unused AEI1132E:string { "Login credentials are not yet valid" }
 		AEI1133E:string { "Deep recovery cannot be performed to a WORM cartridge" }
 		AEI1134E:string { "WORM cartridge cannot be rollbacked" }
 		AEI1135E:string { "Salvage list is valid only for WORM cartridge" }
@@ -197,55 +197,55 @@ root:table {
 		AEI1144E:string { "Multiple target indexes were found on the cartridge" }
 		AEI1145E:string { "Salvage list is not required for this cartridge" }
 		AEI1146E:string { "This operation is not allowed for worm enabled entry" }
-		AEI1147E:string { "Specified cartridge has opened files" }
-		AEI1148E:string { "The inventory is being rebuilt" }
-		AEI1149E:string { "There is another LE process using the library" }
-		AEI1150E:string { "Cannot find cartridge" }
-		AEI1151E:string { "Cannot lock cache files" }
-		AEI1152E:string { "Cannot unlock cache files" }
-		AEI1153E:string { "Error in file operation(open,stat,truncate,etc)" }
-		AEI1154E:string { "Read error (cartridge repository)" }
-		AEI1155E:string { "Write error (cartridge repository)" }
-		AEI1156E:string { "Invalid operation(invalid arg, op, etc)" }
+		//unused AEI1147E:string { "Specified cartridge has opened files" }
+		//unused AEI1148E:string { "The inventory is being rebuilt" }
+		//unused AEI1149E:string { "There is another LE process using the library" }
+		//unused AEI1150E:string { "Cannot find cartridge" }
+		//unused AEI1151E:string { "Cannot lock cache files" }
+		//unused AEI1152E:string { "Cannot unlock cache files" }
+		//unused AEI1153E:string { "Error in file operation(open,stat,truncate,etc)" }
+		//unused AEI1154E:string { "Read error (cartridge repository)" }
+		//unused AEI1155E:string { "Write error (cartridge repository)" }
+		//unused AEI1156E:string { "Invalid operation(invalid arg, op, etc)" }
 		AEI1157E:string { "Error in file operation (mkdir,stat,rename, etc)" }
-		AEI1158E:string { "Cannot use the cartridge" }
+		//unused AEI1158E:string { "Cannot use the cartridge" }
 		AEI1159E:string { "Cannot find lock entry" }
 		AEI1160E:string { "Cannot mount/unmount" }
 		AEI1161E:string { "Cannot find device" }
 		AEI1162E:string { "Failed to set/get Extended Attribute" }
-		AEI1163E:string { "Failed to perform file tree walk" }
-		AEI1164E:string { "Failed to update time stamp" }
-		AEI1165E:string { "Block device is required" }
-		AEI1166E:string { "Disk quota exceeded" }
-		AEI1167E:string { "Too many open files in system" }
-		AEI1168E:string { "Link dir exists" }
-		AEI1169E:string { "No dmap entry" }
-		AEI1170E:string { "Host filesystem returns recoverable error" }
-		AEI1171E:string { "No additional cache space" }
+		//unused AEI1163E:string { "Failed to perform file tree walk" }
+		//unused AEI1164E:string { "Failed to update time stamp" }
+		//unused AEI1165E:string { "Block device is required" }
+		//unused AEI1166E:string { "Disk quota exceeded" }
+		//unused AEI1167E:string { "Too many open files in system" }
+		//unused AEI1168E:string { "Link dir exists" }
+		//unused AEI1169E:string { "No dmap entry" }
+		//unused AEI1170E:string { "Host filesystem returns recoverable error" }
+		//unused AEI1171E:string { "No additional cache space" }
 		AEI1172E:string { "Write file mark attempt at BOP partition 0" }
 		AEI1173E:string { "I/O scheduler is not initialized" }
 		// 1174 - 1179 unused (reserved by ltfs_error.h)
 		AEI1180E:string { "I/O error on cache operation" }
-		AEI1181E:string { "Cache files are corrupted and discarded" }
+		//unused AEI1181E:string { "Cache files are corrupted and discarded" }
 		AEI1182E:string { "Long write lock is acquired" }
-		AEI1183E:string { "Incompatible cache file is detected" }
-		AEI1184E:string { "Dcache is not initialized yet" }
-		AEI1185E:string { "The multi-node config file is locked" }
-		AEI1186E:string { "Failed to create POSIX message queue" }
+		//unused AEI1183E:string { "Incompatible cache file is detected" }
+		//unused AEI1184E:string { "Dcache is not initialized yet" }
+		//unused AEI1185E:string { "The multi-node config file is locked" }
+		//unused AEI1186E:string { "Failed to create POSIX message queue" }
 		AEI1187E:string { "Failed to fork process" }
-		AEI1188E:string { "No ACK message is received from child process" }
-		AEI1189E:string { "Node type detection is failed" }
-		AEI1190E:string { "Invalid message is detected in node detection" }
-		AEI1191E:string { "Failed to degate other nodes" }
-		AEI1192E:string { "Failed to operate against a cluster-wide lock" }
+		//unused AEI1188E:string { "No ACK message is received from child process" }
+		//unused AEI1189E:string { "Node type detection is failed" }
+		//unused AEI1190E:string { "Invalid message is detected in node detection" }
+		//unused AEI1191E:string { "Failed to degate other nodes" }
+		//unused AEI1192E:string { "Failed to operate against a cluster-wide lock" }
 		AEI1193E:string { "Received a request against an unmounted cartridge" }
 		AEI1194E:string { "Read only combination of density code and drive generation" }
-		AEI1195E:string { "Drive selection is needed again" }
+		//unused AEI1195E:string { "Drive selection is needed again" }
 		AEI1196E:string { "Mutex is already locked" }
-		AEI1197E:string { "This tape is already being used" }
-		AEI1198E:string { "The tape is already removed" }
-		AEI1199E:string { "You need to move tape to a storage slot first before the operation" }
-		AEI1200E:string { "The operation needs to be started again" }
+		//unused AEI1197E:string { "This tape is already being used" }
+		//unused AEI1198E:string { "The tape is already removed" }
+		//unused AEI1199E:string { "You need to move tape to a storage slot first before the operation" }
+		//unused AEI1200E:string { "The operation needs to be started again" }
 		AEI1201E:string { "Locate returns write-perm error" }
 		AEI1202E:string { "Failed to open a stats DB" }
 		AEI1203E:string { "There is no trailing FM after an index" }
@@ -317,9 +317,9 @@ root:table {
 		AEI6006E:string { "The element is empty where a cartridge was expected" }
 		AEI6007E:string { "No empty storage or import/export element" }
 		AEI6008E:string { "The library changed under us; the inventory was re-read" }
-		AEI6009E:string { "The cartridge has no readable barcode" }
+		//unused AEI6009E:string { "The cartridge has no readable barcode" }
 		AEI6010E:string { "The cartridge is a cleaning cartridge" }
-		AEI6011E:string { "The cartridge in the drive is not the one its barcode says" }
+		//unused AEI6011E:string { "The cartridge in the drive is not the one its barcode says" }
 		AEI6012E:string { "The cartridge is in the import/export station; move it to storage first" }
 		AEI6013E:string { "The import/export station cannot be used" }
 		AEI6014E:string { "The medium changer is not ready (door or magazine open)" }
