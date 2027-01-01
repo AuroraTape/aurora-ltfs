@@ -418,8 +418,14 @@ int tapelib_tape_exchange(struct tapelib *tl, const char *serial, const char *ba
 
 /** Mount the volume of a cartridge with a drive. The cartridge is moved there if needed. */
 int tapelib_volume_mount(struct tapelib *tl, const char *barcode, const char *serial);
-/** Unmount the volume of the cartridge in a drive. The cartridge stays in the drive. */
-int tapelib_volume_unmount(struct tapelib *tl, const char *barcode, const char *serial);
+/**
+ * Unmount the volume of the cartridge in a drive. The cartridge stays in the drive.
+ * Without force, an open file or a process inside the volume refuses the unmount
+ * (-LTFS_VOLUME_BUSY as the result of the action). With force, the volume goes at once:
+ * what was written is on the tape with its index, and the files that were open fail from
+ * then on.
+ */
+int tapelib_volume_unmount(struct tapelib *tl, const char *barcode, const char *serial, bool force);
 
 /*
  * The actions on the volume of the cartridge in a drive. The cartridge is the one in the

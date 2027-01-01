@@ -678,6 +678,43 @@ def test_unmount_is_refused_while_a_file_is_open(library):
     assert (vol / "file").read_text() == "kept and written"
 
 
+def test_forced_unmount_does_not_wait_for_an_open_file(library):
+    m = library(opts=VOLUMES, cartridges={D1: "AAA001L5"})
+    _formatted(m, "AAA001L5")
+    tapes, drive, vol = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "AAA001L5"
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+
+    fd = os.open(vol / "file", os.O_WRONLY | os.O_CREAT)
+    os.write(fd, b"written before the unmount")
+    os.rename(drive / "AAA001L5", drive / "unmount")
+    assert int(_done(tapes / "AAA001L5", "unmount")["last_result"]) == LTFS_VOLUME_BUSY
+
+    # The forced one goes through: the volume is gone, the cartridge stays, the library goes on
+    os.rename(drive / "AAA001L5", drive / "unmount-force")
+    tape = _done(tapes / "AAA001L5", "unmount")
+    assert tape["last_result"] == 0 and tape["volume"] is None and tape["where"] == "drive"
+    assert not os.path.ismount(vol) and len(m.pids()) == 1
+    assert not (drive / "unmount-force").exists()
+    # The file that was open answers no more
+    with pytest.raises(OSError) as e:
+        os.write(fd, b"after")
+    assert e.value.errno == errno.ENOTCONN
+    with pytest.raises(OSError):
+        os.close(fd)
+
+    # What was written before is on the tape
+    os.rename(drive / "AAA001L5", drive / "mount")
+    _mounted(m, "AAA001L5")
+    assert (vol / "file").read_text() == "written before the unmount"
+    # A volume that is not mounted has nothing to force
+    os.rename(drive / "AAA001L5", drive / "unmount-force")
+    assert _done(tapes / "AAA001L5", "unmount")["last_result"] == 0
+    with pytest.raises(OSError) as e:
+        os.rename(drive / "AAA001L5", drive / "unmount-force")
+    assert e.value.errno == errno.EINVAL
+
+
 def test_mount_that_fails_leaves_the_cartridge_in_the_drive(library):
     m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})
     _formatted(m, "AAA002L5")

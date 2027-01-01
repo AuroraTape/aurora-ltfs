@@ -543,7 +543,9 @@ static int tree_rename(const char *from, const char *to, ltfs_file_id *id, void 
 		if (! strcmp(t.tape, MOUNT))
 			return tapelib_volume_mount(tl, f.tape, f.drive);
 		if (! strcmp(t.tape, UNMOUNT))
-			return tapelib_volume_unmount(tl, f.tape, f.drive);
+			return tapelib_volume_unmount(tl, f.tape, f.drive, false);
+		if (! strcmp(t.tape, UNMOUNT_FORCE))
+			return tapelib_volume_unmount(tl, f.tape, f.drive, true);
 		/* Another cartridge in the place of this one */
 		if (strcmp(f.tape, t.tape))
 			return tapelib_tape_exchange(tl, f.drive, f.tape, t.tape);

@@ -194,7 +194,8 @@ error code.
 | `mv tapes/<B> drives/<S>/` | Moves the cartridge into the drive and loads it |
 | `mv tapes/<B> drives/<S>/mount` | Moves it into the drive and mounts its volume on `<B>/` |
 | `mv drives/<S>/<B> drives/<S>/mount` | Mounts the volume of the cartridge in the drive |
-| `mv drives/<S>/<B> drives/<S>/unmount` | Unmounts the volume. The cartridge stays in the drive |
+| `mv drives/<S>/<B> drives/<S>/unmount` | Unmounts the volume. The cartridge stays in the drive. An open file or a process inside the volume refuses it |
+| `mv drives/<S>/<B> drives/<S>/unmount-force` | Unmounts the volume whatever is open. What was written is on the tape with its index. A file that was open fails from then on (`ENOTCONN`) |
 | `mv drives/<S>/<B> tapes/` | Unmounts if needed and moves the cartridge back to storage |
 | `mv drives/<S>/<B> drives/<S>/<B2>` | Puts cartridge `<B2>` in the place of `<B>`. If `<B>` was mounted, `<B2>` is mounted |
 | `mv tapes/<B> excluded/tapes/` | Takes the cartridge out of use. It has to be in storage |
