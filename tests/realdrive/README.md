@@ -1,9 +1,10 @@
 # Real-drive checks
 
 CI has no tape hardware: it exercises Aurora LTFS through the `file` backend
-only. The scripts in this directory are run by hand on a host with a real tape
-drive, before a release and when a change touches the drive or the system
-integration.
+and, for the basic flow of a tape library mount, through a virtual tape
+library ([tests/mhvtl](../mhvtl/README.md)). The scripts in this directory
+are run by hand on a host with a real tape drive, before a release and when a
+change touches the drive or the system integration.
 
 They are **not** run by the test runners (`tests/fsapi`, `tests/scenarios`).
 `tests/scenarios/test_realdrive_scripts.py` runs them in their dry-run modes

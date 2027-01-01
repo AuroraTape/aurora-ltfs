@@ -22,7 +22,7 @@ in front of `PATH` and `LD_LIBRARY_PATH`.
 | `tests/fsapi` | The file system API as an application sees it on a mounted volume: one module per system call family (`stat`, `rename`, `xattr`, `utime`, ...). | All |
 | `tests/xplat` | Reading and recovering volumes that another machine wrote. Needs `ALTFS_IMAGE_DIR`, the output of `tests/xplat/make_images.py`; without it the module skips. | No |
 | `tests/realdrive` | Shell scripts run by hand, as root, on a host with a tape drive. Not pytest. `tests/scenarios/test_realdrive_scripts.py` runs their dry-run modes on the `file` backend so CI notices when they break. | Yes |
-| `tests/mhvtl` | Scripts run by hand that put mhVTL, a virtual tape library, in a virtual machine and run the library check of `tests/realdrive` on it: the `sg` changer plugin and the `sg` tape backend without a library. Not pytest. | Yes |
+| `tests/mhvtl` | Scripts that install mhVTL, a virtual tape library, and run the library check of `tests/realdrive` on it: the `sg` changer plugin and the `sg` tape backend without a library. CI runs them in a job of its own; by hand they run in a virtual machine. Not pytest. | Yes |
 
 A new test is a `test_*.py` module in `tests/scenarios` or `tests/fsapi`.
 Start the module with a docstring that says what behaviour it pins down and
@@ -295,6 +295,7 @@ or the newer helpers (`crash_altfs_daemon`, `common.recovery`,
 |:--|:--|:--|
 | FS API + scenarios (`scenario.yml`) | Ubuntu 24.04 | `tests/fsapi` and `tests/scenarios` in full, `--enable-warning-as-error`; then builds the cross-platform images and checks them with `tests/xplat` |
 | Volume checks (`scenario.yml`) | macOS 15, FreeBSD 14.3 | `tests/xplat` on the Linux images; FreeBSD also writes its own and Linux reads them back. Tier 2, non-blocking |
+| Library check on mhVTL (`scenario.yml`) | Ubuntu 24.04 | `tests/realdrive/library-check.sh` on mhVTL, a virtual tape library whose kernel module the job builds and loads: the `sg` changer plugin and the `sg` tape backend. Tier 2, non-blocking |
 | Coverage (`scenario.yml`) | Ubuntu 24.04 | The two suites again on a `--coverage` build (`-O0 -g -fprofile-update=atomic`), `lcov`, upload to Codecov |
 | Build (`build.yml`) | Ubuntu 24.04, Rocky Linux 9, Debian 13, Ubuntu 26.04, Rocky Linux 10 | Build only |
 | Build (`build.yml`) | macOS 15 | Build, then `tests/scenarios -m "not mount"`; the hosted runners cannot mount. Non-blocking |

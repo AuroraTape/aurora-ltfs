@@ -56,8 +56,21 @@ make -C "$SRC/kernel" install >"$SRC/install-kernel.log" 2>&1 || { tail -20 "$SR
 echo "== start"
 systemctl daemon-reload
 systemctl start mhvtl.target
+# The devices are there when each has its sg node and answers an INQUIRY of
+# its serial number: the daemons take a moment after the unit has started
+ready() {
+	local nodes node
+	nodes="$(lsscsi -g | awk '/ mediumx | tape /{print $NF}')"
+	[ "$(echo "$nodes" | grep -c '^/dev/sg')" -ge 2 ] || return 1
+	for node in $nodes; do
+		[ -c "$node" ] || return 1
+		sg_inq --page=0x80 "$node" >/dev/null 2>&1 || return 1
+	done
+}
 for _ in $(seq 1 60); do
-	[ "$(lsscsi | grep -c 'mediumx')" -ge 1 ] && [ "$(lsscsi | grep -c ' tape ')" -ge 1 ] && break
+	udevadm settle 2>/dev/null || true
+	ready && break
 	sleep 1
 done
-lsscsi -g | grep 'mediumx\| tape ' || { echo "mhVTL shows no device" >&2; exit 1; }
+lsscsi -g | grep ' mediumx \| tape ' || true
+ready || { echo "mhVTL: a device is missing or does not answer" >&2; exit 1; }

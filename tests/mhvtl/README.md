@@ -6,8 +6,9 @@ devices, so Aurora LTFS reaches them through the `sg` changer plugin and the
 `sg` tape backend, the same code that a real library is driven with.
 
 The scripts here run the check of a tape library mount
-([tests/realdrive/library-check.sh](../realdrive/README.md)) on mhVTL. They
-are run by hand. The test runners do not run them.
+([tests/realdrive/library-check.sh](../realdrive/README.md)) on mhVTL. CI
+runs them in a job of its own (`Library check on mhVTL` in `scenario.yml`),
+and they can be run by hand. The test runners do not run them.
 
 What this tells and what it does not:
 
