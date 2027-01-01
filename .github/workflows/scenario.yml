@@ -102,6 +102,75 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The library check of tests/realdrive on mhVTL, a virtual tape library
+  # (tests/mhvtl): the sg changer plugin and the sg tape backend on SCSI
+  # devices. It loads a kernel module, so it runs on the runner itself and not
+  # in a container. Tier 2, non-blocking: the module of mhVTL is built for the
+  # kernel of the runner image, and a new kernel may break that build.
+  mhvtl-library-check:
+    name: Library check on mhVTL (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 30
+    env:
+      DEBIAN_FRONTEND: noninteractive
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf \
+            automake \
+            libtool \
+            make \
+            gcc \
+            pkg-config \
+            libfuse-dev \
+            libxml2-dev \
+            libicu-dev \
+            uuid-dev \
+            icu-devtools \
+            fuse \
+            python3
+
+      - name: autogen
+        run: ./autogen.sh
+
+      - name: configure
+        run: ./configure --prefix="${GITHUB_WORKSPACE}/_install" --enable-warning-as-error
+
+      - name: make
+        run: make -j"$(nproc)"
+
+      - name: make install
+        run: make install
+
+      - name: Install mhVTL
+        run: |
+          uname -r
+          sudo tests/mhvtl/install-mhvtl.sh
+
+      # The library and the cartridges of the configuration that mhVTL
+      # installs. E01001L8 is formatted.
+      - name: Library check
+        run: |
+          sudo tests/realdrive/library-check.sh \
+            --prefix "${GITHUB_WORKSPACE}/_install" \
+            --changer XYZZY_A --drive 00XYZZY_A1 \
+            --tape E01001L8 --tape2 E01002L8 --erase-tapes
+
+      - name: Logs
+        if: failure()
+        run: |
+          lsscsi -g || true
+          sudo sh -c 'tail -n 60 /var/tmp/library-check.*/mount.log' || true
+          sudo journalctl -n 400 --no-pager | grep -i 'altfs\|vtl' | tail -100 || true
+          sudo dmesg | tail -40 || true
+
   # Read and recover on macOS what Linux wrote (issue #141). The hosted
   # macOS runners cannot mount (macFUSE kext / FSKit need an interactive
   # approval), so this is how the index reader, altfsck's recovery and the
