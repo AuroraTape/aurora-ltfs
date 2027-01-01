@@ -1181,16 +1181,13 @@ static int request_check(struct tapelib *tl, const char *serial, const char *bar
  * write returns when the request is accepted; "check" in the texts of the drive and of
  * the cartridge tells what the operation found.
  */
-int tl_check_request(struct tapelib *tl, const char *serial, bool rollback, const char *text)
+/* Start a check, a rollback or a list of the volume in a drive, with what was asked of it */
+static int check_start(struct tapelib *tl, const char *serial, const char *barcode, enum action action,
+					  const struct check_opts *opts)
 {
-	char barcode[CHANGER_VOLTAG_MAX + 1];
-	struct check_opts opts;
 	struct drive *d;
 	int ret;
 
-	ret = tl_check_parse(text, rollback, barcode, sizeof(barcode), &opts);
-	if (ret < 0)
-		return ret;
 	ret = request_check(tl, serial, barcode);
 	if (ret < 0)
 		return ret;
@@ -1200,10 +1197,47 @@ int tl_check_request(struct tapelib *tl, const char *serial, bool rollback, cons
 	d = tl_drive_record(tl, serial, false);
 	ret = ! d ? -LTFS_DRIVE_NOT_USED : d->action ? -LTFS_DRIVE_ACTION_RUNNING : 0;
 	if (ret == 0)
-		d->check = opts;
+		d->check = *opts;
 	pthread_mutex_unlock(&tl->lock);
 	if (ret == 0)
-		ret = tl_action_start(tl, serial, opts.list ? ACTION_LIST : rollback ? ACTION_ROLLBACK : ACTION_CHECK, barcode);
+		ret = tl_action_start(tl, serial, action, barcode);
+	pthread_mutex_unlock(&tl->request_lock);
+	return ret;
+}
+
+int tl_check_request(struct tapelib *tl, const char *serial, bool rollback, const char *text)
+{
+	char barcode[CHANGER_VOLTAG_MAX + 1];
+	struct check_opts opts;
+	int ret;
+
+	ret = tl_check_parse(text, rollback, barcode, sizeof(barcode), &opts);
+	if (ret < 0)
+		return ret;
+	return check_start(tl, serial, barcode, opts.list ? ACTION_LIST : rollback ? ACTION_ROLLBACK : ACTION_CHECK,
+					   &opts);
+}
+
+/* Start a format or an unformat of the cartridge in a drive, with what was asked of it */
+static int format_start(struct tapelib *tl, const char *serial, const char *barcode, bool unformat,
+					  const struct format_opts *opts)
+{
+	struct drive *d;
+	int ret;
+
+	ret = request_check(tl, serial, barcode);
+	if (ret < 0)
+		return ret;
+
+	pthread_mutex_lock(&tl->request_lock);
+	pthread_mutex_lock(&tl->lock);
+	d = tl_drive_record(tl, serial, false);
+	ret = ! d ? -LTFS_DRIVE_NOT_USED : d->action ? -LTFS_DRIVE_ACTION_RUNNING : 0;
+	if (ret == 0)
+		d->format = *opts;
+	pthread_mutex_unlock(&tl->lock);
+	if (ret == 0)
+		ret = tl_action_start(tl, serial, unformat ? ACTION_UNFORMAT : ACTION_FORMAT, barcode);
 	pthread_mutex_unlock(&tl->request_lock);
 	return ret;
 }
@@ -1219,28 +1253,12 @@ int tl_format_request(struct tapelib *tl, const char *serial, bool unformat, con
 {
 	char barcode[CHANGER_VOLTAG_MAX + 1];
 	struct format_opts opts;
-	struct drive *d;
 	int ret;
 
 	ret = tl_format_parse(text, unformat, barcode, sizeof(barcode), &opts);
 	if (ret < 0)
 		return ret;
-
-	ret = request_check(tl, serial, barcode);
-	if (ret < 0)
-		return ret;
-
-	pthread_mutex_lock(&tl->request_lock);
-	pthread_mutex_lock(&tl->lock);
-	d = tl_drive_record(tl, serial, false);
-	ret = ! d ? -LTFS_DRIVE_NOT_USED : d->action ? -LTFS_DRIVE_ACTION_RUNNING : 0;
-	if (ret == 0)
-		d->format = opts;
-	pthread_mutex_unlock(&tl->lock);
-	if (ret == 0)
-		ret = tl_action_start(tl, serial, unformat ? ACTION_UNFORMAT : ACTION_FORMAT, barcode);
-	pthread_mutex_unlock(&tl->request_lock);
-	return ret;
+	return format_start(tl, serial, barcode, unformat, &opts);
 }
 
 /* A move or a mount of a cartridge with a drive: the checks, on the tables as they are now */
@@ -1392,6 +1410,79 @@ int tapelib_volume_unmount(struct tapelib *tl, const char *barcode, const char *
 	look(tl);
 	ret = drive_holds(tl, serial, barcode);
 	return ret < 0 ? ret : tl_action_start(tl, serial, ACTION_UNMOUNT, barcode);
+}
+
+int tapelib_volume_format(struct tapelib *tl, const char *barcode, const char *serial,
+						  const struct tapelib_format_opts *opts)
+{
+	struct format_opts o;
+
+	memset(&o, 0, sizeof(o));
+	if (opts) {
+		if ((opts->volume_name && strlen(opts->volume_name) >= sizeof(o.volume_name)) ||
+			(opts->rules && strlen(opts->rules) >= sizeof(o.rules)) || opts->density < 0)
+			return -LTFS_BAD_ARG;
+		if (opts->volume_name)
+			strcpy(o.volume_name, opts->volume_name);
+		if (opts->rules)
+			strcpy(o.rules, opts->rules);
+		o.blocksize = opts->blocksize;
+		o.density = opts->density;
+		o.force = opts->force;
+		o.no_compression = opts->no_compression;
+		o.keep_capacity = opts->keep_capacity;
+		o.destructive = opts->destructive;
+	}
+	return format_start(tl, serial, barcode, false, &o);
+}
+
+int tapelib_volume_unformat(struct tapelib *tl, const char *barcode, const char *serial,
+							const struct tapelib_unformat_opts *opts)
+{
+	struct format_opts o;
+
+	memset(&o, 0, sizeof(o));
+	if (opts) {
+		o.destructive = opts->destructive;
+		o.long_wipe = opts->long_wipe;
+	}
+	return format_start(tl, serial, barcode, true, &o);
+}
+
+int tapelib_volume_check(struct tapelib *tl, const char *barcode, const char *serial,
+						 const struct tapelib_check_opts *opts)
+{
+	struct check_opts o;
+
+	memset(&o, 0, sizeof(o));
+	if (opts) {
+		o.deep_recovery = opts->deep_recovery;
+		o.full_recovery = opts->full_recovery;
+	}
+	return check_start(tl, serial, barcode, ACTION_CHECK, &o);
+}
+
+int tapelib_volume_rollback(struct tapelib *tl, const char *barcode, const char *serial,
+							const struct tapelib_rollback_opts *opts)
+{
+	struct check_opts o;
+
+	if (! opts || ! opts->generation)
+		return -LTFS_BAD_ARG;
+	memset(&o, 0, sizeof(o));
+	o.generation = opts->generation;
+	o.erase_history = opts->erase_history;
+	o.dry_run = opts->dry_run;
+	return check_start(tl, serial, barcode, ACTION_ROLLBACK, &o);
+}
+
+int tapelib_volume_list_rollback_points(struct tapelib *tl, const char *barcode, const char *serial)
+{
+	struct check_opts o;
+
+	memset(&o, 0, sizeof(o));
+	o.list = true;
+	return check_start(tl, serial, barcode, ACTION_LIST, &o);
 }
 
 int tapelib_drive_wait(struct tapelib *tl, const char *serial, int *result)
