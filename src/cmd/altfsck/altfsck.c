@@ -124,7 +124,7 @@ int _ltfsck_validate_options(struct other_check_opts *opt);
 void print_criteria_info(struct ltfs_volume *vol);
 
 /* Command line options */
-static const char *short_options = "i:e:g:v:rnfzlmjkqhpoV";
+static const char *short_options = "i:e:g:v:rnfzlmjkqhoV";
 static struct option long_options[] = {
 	{"config",               1, 0, 'i'},
 	{"backend",              1, 0, 'e'},
@@ -360,7 +360,7 @@ int main(int argc, char **argv)
 				++num_of_o;
 				break;
 			case 'V':
-				ltfsresult(ACK0085I, "ltfsck", PACKAGE_VERSION);
+				ltfsresult(ACK0085I, "altfsck", PACKAGE_VERSION);
 				ltfsresult(ACK0085I, "LTFS Format Specification", LTFS_INDEX_VERSION_STR);
 				return 0;
 			case '?':
@@ -412,7 +412,7 @@ int main(int argc, char **argv)
 	ltfs_set_log_level(log_level);
 	ltfs_set_syslog_level(syslog_level);
 
-	/* Starting ltfsck */
+	/* Starting altfsck */
 	ltfsmsg(ACK0001I, PACKAGE_NAME, PACKAGE_VERSION, log_level);
 
 	/* Show command line arguments */
@@ -422,7 +422,7 @@ int main(int argc, char **argv)
 	cmd_args = calloc(1, cmd_args_len + 1);
 	if (!cmd_args) {
 		/* Memory allocation failed */
-		ltfsmsg(ALC0002E, "ltfsck (arguments)");
+		ltfsmsg(ALC0002E, "altfsck (arguments)");
 		return LTFSCK_OPERATIONAL_ERROR;
 	}
 	strcat(cmd_args, argv[0]);
@@ -924,7 +924,7 @@ int check_ltfs_volume(struct ltfs_volume *vol, struct other_check_opts *opt)
 		} else if (ret == -LTFS_UNSUPPORTED_INDEX_VERSION) {
 			ltfsmsg(ACK0077E);
 			ltfsmsg(ACK0078E);
-		} else /* Could not mount. Please format (mkltfs) or check (ltfsck). */
+		} else /* Could not mount. Please format (mkaltfs) or check (altfsck). */
 			ltfsmsg(ACK0018E);
 		ret = LTFSCK_UNCORRECTED;
 		break;

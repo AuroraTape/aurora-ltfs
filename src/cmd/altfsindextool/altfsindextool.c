@@ -685,7 +685,7 @@ int main(int argc, char **argv)
 				show_usage(argv[0], opt.config);
 				return 0;
 			case 'V':
-				ltfsresult(AIX0047I, "ltfsindextool", PACKAGE_VERSION);
+				ltfsresult(AIX0047I, "altfsindextool", PACKAGE_VERSION);
 				ltfsresult(AIX0047I, "LTFS Format Specification", LTFS_INDEX_VERSION_STR);
 				return 0;
 			case '?':
@@ -744,7 +744,7 @@ int main(int argc, char **argv)
 	ltfs_set_log_level(log_level);
 	ltfs_set_syslog_level(syslog_level);
 
-	/* Starting ltfsindextool */
+	/* Starting altfsindextool */
 	ltfsmsg(AIX0001I, PACKAGE_NAME, PACKAGE_VERSION, log_level);
 
 	/* Show command line arguments */
@@ -754,7 +754,7 @@ int main(int argc, char **argv)
 	cmd_args = calloc(1, cmd_args_len + 1);
 	if (!cmd_args) {
 		/* Memory allocation failed */
-		ltfsmsg(ALC0002E, "ltfsindextool (arguments)");
+		ltfsmsg(ALC0002E, "altfsindextool (arguments)");
 		return INDEXTOOL_OPERATIONAL_ERROR;
 	}
 	strcat(cmd_args, argv[0]);

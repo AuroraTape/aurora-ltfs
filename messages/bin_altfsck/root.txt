@@ -33,13 +33,13 @@
 //  AA_Copyright_END
 //
 
-// Messages for ltfsck.
+// Messages for altfsck.
 root:table {
 	messages:table {
 		prefix:string { "ACK" }
 		end_id: int { 16499 }
 
-		ACK0001I:string { "Starting ltfsck, %s version %s, log level %d" }
+		ACK0001I:string { "Starting altfsck, %s version %s, log level %d" }
 		ACK0002E:string { "Cannot allocate LTFS volume structure" }
 		ACK0003E:string { "Option validation failed" }
 		ACK0004E:string { "Must provide search criteria using -g" }
@@ -104,14 +104,14 @@ root:table {
 		ACK0062I:string { "List indexes in backward direction strategy" }
 		ACK0063E:string { "Unexpected traverse strategy" }
 		ACK0064I:string { "Volume is rolled back successfully" }
-		ACK0065E:string { "Volume is inconsistent. Try to recover consistency with ltfsck first" }
+		ACK0065E:string { "Volume is inconsistent. Try to recover consistency with altfsck first" }
 		ACK0066I:string { "Launched by \"%s\"" }
 		ACK0067I:string { "%s" }
 		ACK0068I:string { "GCC version is %s" }
 		ACK0069E:string { "Cannot recover missing EOD (%d)" }
 		ACK0070E:string { "Cannot set up tape drive (%s)" }
-		ACK0071E:string { "Cannot recover the cartridge with ltfsck" }
-		ACK0072E:string { "CM in the cartridge might be corrupted. Try to run ltfs with the \"-o force_mount_no_eod\" option" }
+		ACK0071E:string { "Cannot recover the cartridge with altfsck" }
+		ACK0072E:string { "CM in the cartridge might be corrupted. Try to run altfs with the \"-o force_mount_no_eod\" option" }
 		// unused 16095
 		ACK0073W:string { "Both EODs are missing. Attempt to list index information" }
 		ACK0074E:string { "Both EODs are missing. Roll back operation is not permitted" }
