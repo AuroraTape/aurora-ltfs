@@ -177,6 +177,60 @@ int tapelib_volume_mount(struct tapelib *tl, const char *barcode, const char *se
 /** Unmount the volume of the cartridge in a drive. The cartridge stays in the drive. */
 int tapelib_volume_unmount(struct tapelib *tl, const char *barcode, const char *serial);
 
+/*
+ * The actions on the volume of the cartridge in a drive. The cartridge is the one in the
+ * drive, or the action is refused (-LTFS_TAPE_NOT_IN_DRIVE): move it there first. A
+ * cartridge with a recorded read error is refused (-LTFS_TAPE_HAS_READ_ERRORS), and so is
+ * one that the drive only reads (-LTFS_DRIVE_READS_ONLY). opts may be NULL for the
+ * defaults, except for a rollback.
+ */
+
+/** What a format is asked for. All zero: the defaults. */
+struct tapelib_format_opts {
+	const char *volume_name;  /**< NULL for none; less than 256 bytes */
+	const char *rules;        /**< data placement rules, NULL for none; less than 512 bytes */
+	unsigned long blocksize;  /**< 0: the default, or what the drive can take when that is less */
+	int density;              /**< density code to write; 0: what the drive writes by default */
+	bool force;               /**< also over a volume that is there */
+	bool no_compression;
+	bool keep_capacity;
+	bool destructive;         /**< FORMAT MEDIUM in its destructive form */
+};
+
+/** What an unformat is asked for. All zero: the defaults. */
+struct tapelib_unformat_opts {
+	bool destructive;         /**< FORMAT MEDIUM in its destructive form */
+	bool long_wipe;           /**< a long erase of the whole tape after it */
+};
+
+/** What a check is asked for. All zero: check, and repair what needs no more than that. */
+struct tapelib_check_opts {
+	bool deep_recovery;       /**< recover a missing EOD */
+	bool full_recovery;       /**< keep the blocks after the last index in _ltfs_lostandfound */
+};
+
+/** What a rollback is asked for. */
+struct tapelib_rollback_opts {
+	unsigned int generation;  /**< the index generation to go back to; not 0 */
+	bool erase_history;       /**< drop the indexes after it */
+	bool dry_run;             /**< find the index and write nothing */
+};
+
+/** Format the cartridge in a drive. It stays there, not mounted. */
+int tapelib_volume_format(struct tapelib *tl, const char *barcode, const char *serial,
+						  const struct tapelib_format_opts *opts);
+/** Take the volume off the cartridge in a drive. The cartridge stays in the drive. */
+int tapelib_volume_unformat(struct tapelib *tl, const char *barcode, const char *serial,
+							const struct tapelib_unformat_opts *opts);
+/** Check the volume of the cartridge in a drive, and repair it. */
+int tapelib_volume_check(struct tapelib *tl, const char *barcode, const char *serial,
+						 const struct tapelib_check_opts *opts);
+/** Take the volume of the cartridge in a drive back to an earlier index. -LTFS_BAD_ARG without a generation. */
+int tapelib_volume_rollback(struct tapelib *tl, const char *barcode, const char *serial,
+							const struct tapelib_rollback_opts *opts);
+/** List the indexes that the volume can go back to. The tree gives the list as drives/<serial>/rollback-points. */
+int tapelib_volume_list_rollback_points(struct tapelib *tl, const char *barcode, const char *serial);
+
 /**
  * Wait until no action runs on a drive.
  * @param result out: 0, or the LTFS error code of the action that ended last. May be NULL.
