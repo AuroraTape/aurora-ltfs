@@ -88,7 +88,8 @@ tape backend and key manager registered in `altfs.conf`.
 
 **I/O schedulers** collect the writes of the applications into tape blocks.
 `unified` is the default and the one to use; `fcfs` is a first-come,
-first-served sample. `-o iosched_backend=none` writes without a scheduler.
+first-served sample. A mount needs a scheduler: there is no way to run without
+one.
 
 **Key managers** (KMI) hold the encryption keys, see the next section. The
 default is `none`.

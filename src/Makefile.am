@@ -76,7 +76,7 @@ noinst_HEADERS = \
 	libltfs/kmi.h \
 	libltfs/label.h \
 	libltfs/ltfs_endian.h \
-	libltfs/volume_fsops_raw.h \
+	libltfs/volume_access.h \
 	libltfs/ltfs_fuse_version.h \
 	libltfs/ltfs_internal.h \
 	libltfs/pathname.h \

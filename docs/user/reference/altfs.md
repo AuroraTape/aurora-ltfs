@@ -147,7 +147,7 @@ Do not update index if only access times have changed (default)
 tape backend to use (default: )
 
 **-o iosched_backend=** *name*  
-I/O scheduler implementation to use (default: , use "none" to disable)
+I/O scheduler implementation to use (default: unified). A mount needs one: it cannot be disabled.
 
 **-o kmi_backend=** *name*  
 Key manager interface implementation to use (default: none, use "none" to disable)

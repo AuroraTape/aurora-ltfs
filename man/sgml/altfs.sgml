@@ -399,7 +399,7 @@
         <varlistentry>
           <term><option>-o iosched_backend=<replaceable>name</replaceable></option></term>
           <listitem>
-            <para>I/O scheduler implementation to use (default: , use "none" to disable)</para>
+            <para>I/O scheduler implementation to use (default: unified). A mount needs one: it cannot be disabled.</para>
           </listitem>
         </varlistentry>
         <varlistentry>

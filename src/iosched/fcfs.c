@@ -48,7 +48,7 @@
 */
 
 #include "libltfs/ltfs.h"
-#include "libltfs/volume_fsops_raw.h"
+#include "libltfs/volume_access.h"
 #include "libltfs/iosched_ops.h"
 
 struct fcfs_data {
@@ -112,7 +112,7 @@ int fcfs_open(const char *path, bool open_write, struct dentry **dentry, void *i
 	CHECK_ARG_NULL(dentry, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(iosched_handle, -LTFS_NULL_ARG);
 
-	return ltfs_fsraw_open(path, open_write, dentry, priv->vol);
+	return volume_access_open(path, open_write, dentry, priv->vol);
 }
 
 /**
@@ -127,7 +127,7 @@ int fcfs_close(struct dentry *d, bool flush, void *iosched_handle)
 	CHECK_ARG_NULL(d, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(iosched_handle, -LTFS_NULL_ARG);
 
-	return ltfs_fsraw_close(d);
+	return volume_access_close(d);
 }
 
 /**
@@ -149,7 +149,7 @@ ssize_t fcfs_read(struct dentry *d, char *buf, size_t size, off_t offset, void *
 	CHECK_ARG_NULL(buf, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(iosched_handle, -LTFS_NULL_ARG);
 
-	return ltfs_fsraw_read(d, buf, size, offset, priv->vol);
+	return volume_access_read(d, buf, size, offset, priv->vol);
 }
 
 /**
@@ -172,7 +172,7 @@ ssize_t fcfs_write(struct dentry *d, const char *buf, size_t size, off_t offset,
 	CHECK_ARG_NULL(buf, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(iosched_handle, -LTFS_NULL_ARG);
 
-	return ltfs_fsraw_write(d, buf, size, offset, ltfs_dp_id(priv->vol), true, priv->vol);
+	return volume_access_write(d, buf, size, offset, ltfs_dp_id(priv->vol), true, priv->vol);
 }
 
 /**
@@ -200,7 +200,7 @@ int fcfs_truncate(struct dentry *d, off_t length, void *iosched_handle)
 	CHECK_ARG_NULL(d, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(iosched_handle, -LTFS_NULL_ARG);
 
-	return ltfs_fsraw_truncate(d, length, priv->vol);
+	return volume_access_truncate(d, length, priv->vol);
 }
 
 /**

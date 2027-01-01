@@ -114,7 +114,7 @@ make distclean
 ### Important Files to Understand
 
 - `src/libltfs/ltfs_internal.c`  - This is low level function called from ltfs.c
-- `src/libltfs/volume_fsops_raw.c` - This is low level function to handle LTFS format called sequence is FUSE->FUSE-LTFS bridge->ltfs internal filesystem operations->I/O scheduler->low level function to handle LTFS format
+- `src/libltfs/volume_access.c` - This is low level function to handle LTFS format called sequence is FUSE->FUSE-LTFS bridge->ltfs internal filesystem operations->I/O scheduler->low level function to handle LTFS format
 
 # Tech Stack
 - Language: C99 with gcc

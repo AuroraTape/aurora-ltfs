@@ -148,7 +148,7 @@ exception, not the pattern.
   the layers above that add context of their own. A write that fails on the
   drive produces a chain: the backend's `ATG0065E` with the command, the tape
   layer's `ALP0051E` with the code and the note that the volume drops to
-  read-only, `ALB0042E` from `ltfs_fsraw_write()`, and the caller's message
+  read-only, `ALB0042E` from `volume_access_write()`, and the caller's message
   (`ALB0034E Cannot unmount: failed to write an index` at unmount). Read the
   chain from the drive upwards; the first line names the command, the last
   what the user was doing. There is no rule that a code is logged exactly
@@ -166,7 +166,7 @@ exception, not the pattern.
   `EDEV_NEED_FAILOVER`; on a write it first checks with READ POSITION whether
   the block landed and reports success when it did.
 - Revalidation belongs to libaltfs. When a code satisfies `NEED_REVAL()`,
-  the caller in `ltfs.c`, `volume_fsops.c`, `volume_fsops_raw.c` or `xattr.c`
+  the caller in `ltfs.c`, `volume_fsops.c`, `volume_access.c` or `xattr.c`
   calls `ltfs_revalidate()` and restarts the operation from the beginning
   (`goto start`). While it runs, `ltfs_get_volume_lock()` makes every other
   operation wait; when it fails, or when `IS_UNEXPECTED_MOVE()` holds,
