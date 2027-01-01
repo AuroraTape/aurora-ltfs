@@ -473,6 +473,15 @@ int tapelib_open(struct tapelib **handle, const struct tapelib_opts *opts)
 		ltfsmsg(ALC0002E, "tapelib");
 		return -LTFS_NO_MEMORY;
 	}
+	tl->alive[0] = tl->alive[1] = -1;
+	/* Without the pipe a child does not learn that this process is gone: the mount goes on */
+	if (pipe(tl->alive) == 0) {
+		fcntl(tl->alive[0], F_SETFD, FD_CLOEXEC);
+		fcntl(tl->alive[1], F_SETFD, FD_CLOEXEC);
+	} else {
+		ltfsmsg(ACL0070W, errno);
+		tl->alive[0] = tl->alive[1] = -1;
+	}
 	pthread_mutex_init(&tl->lock, NULL);
 	pthread_mutex_init(&tl->request_lock, NULL);
 	pthread_mutex_init(&tl->sum_lock, NULL);
@@ -577,6 +586,10 @@ void tapelib_close(struct tapelib *tl)
 			free(r);
 		}
 	}
+	if (tl->alive[0] >= 0)
+		close(tl->alive[0]);
+	if (tl->alive[1] >= 0)
+		close(tl->alive[1]);
 	fuse_opt_free_args(&tl->tape_args);
 	free(tl->mountpoint);
 	free(tl->state_dir);

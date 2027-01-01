@@ -254,12 +254,58 @@ static void child_close_devices(struct tapelib *tl, const struct drive *mine)
 	changer_close_raw(tl->ch);
 }
 
+/* What the thread of the child that watches the parent needs */
+struct parent_watch {
+	int fd;
+	char tape[CHANGER_VOLTAG_MAX + 1];
+	char drive[TAPE_SERIAL_LEN_MAX + 1];
+};
+
+/*
+ * In the child: wait until the parent is gone. The pipe has no writer then, and the read
+ * returns the end of the file. No one can ask for the unmount any more, and the volume is
+ * out of reach under a tree that answers no more: the child ends the way it is told to,
+ * with the signal that the parent sends for a stop. It writes what it holds and the index.
+ */
+static void *parent_watch_main(void *arg)
+{
+	struct parent_watch *w = arg;
+	char c;
+	ssize_t n;
+
+	do {
+		n = read(w->fd, &c, 1);
+	} while (n > 0 || (n < 0 && errno == EINTR));
+	if (n == 0) {
+		ltfsmsg(ACL0069W, w->tape, w->drive);
+		kill(getpid(), SIGTERM);
+	}
+	return NULL;
+}
+
 /* The child: this thread alone, the mounted volume and the open drive */
 static void child_serve(struct tapelib *tl, struct drive *d)
 {
+	static struct parent_watch watch;
+	pthread_attr_t attr;
+	pthread_t thread;
 	int ret;
 
 	child_close_devices(tl, d);
+	/* The writing end is the parent's alone: with a copy here, the pipe would never end */
+	if (tl->alive[1] >= 0) {
+		close(tl->alive[1]);
+		tl->alive[1] = -1;
+	}
+	if (tl->alive[0] >= 0) {
+		watch.fd = tl->alive[0];
+		snprintf(watch.tape, sizeof(watch.tape), "%s", d->action_tape);
+		snprintf(watch.drive, sizeof(watch.drive), "%s", d->serial);
+		pthread_attr_init(&attr);
+		pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+		pthread_create(&thread, &attr, parent_watch_main, &watch);
+		pthread_attr_destroy(&attr);
+	}
 	/* The drive is open in this process too: the front end has nothing to open again */
 	ret = tl->host.serve(d->mount, tl->host.priv);
 	fflush(NULL);

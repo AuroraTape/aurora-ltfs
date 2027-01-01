@@ -349,6 +349,12 @@ library mount uses it.
 Stopping the instance unmounts every volume and returns every cartridge. The
 unit allows 11 minutes for that.
 
+If the process of the mount ends without a stop (it crashed, or it was killed),
+each volume that was mounted writes its index and ends by itself. The
+cartridges stay in their drives. The mount point answers no more
+(`Transport endpoint is not connected`): take it away with
+`fusermount -u -z <mount point>` before the mount is started again.
+
 ## Files
 
 | Path | Content |

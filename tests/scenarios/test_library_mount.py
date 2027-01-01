@@ -771,6 +771,44 @@ def test_mounts_and_unmounts_that_are_refused(library):
     assert os.path.ismount(m.mnt / "AAA001L5")
 
 
+@pytest.mark.parametrize("open_file", [False, True], ids=["closed", "open"])
+def test_volumes_end_by_themselves_when_the_parent_is_gone(library, open_file):
+    m = library(drives="DRV001:DRV002", opts=VOLUMES, cartridges={D1: "AAA001L5", D2: "AAA002L5"})
+    _formatted(m, "AAA001L5", "AAA002L5")
+    fd = None
+    for serial, barcode in (("DRV001", "AAA001L5"), ("DRV002", "AAA002L5")):
+        os.rename(m.mnt / "drives" / serial / barcode, m.mnt / "drives" / serial / "mount")
+        _mounted(m, barcode, serial)
+        (m.mnt / barcode / "closed").write_text("closed before " + barcode)
+    if open_file:
+        fd = os.open(m.mnt / "AAA001L5" / "open", os.O_WRONLY | os.O_CREAT)
+        os.write(fd, b"open before")
+    assert len(m.pids()) == 3
+
+    # The parent goes without a word. Nobody can ask the children for an unmount any more:
+    # each of them writes its index and ends, with or without an open file
+    os.kill(m.pids()[0], signal.SIGKILL)
+    assert _wait(lambda: not m.pids(), timeout=30)
+    if fd is not None:
+        with pytest.raises(OSError):
+            os.close(fd)
+    # What the parent left in the tree answers no more, and is taken away by hand
+    with pytest.raises(OSError):
+        os.listdir(m.mnt)
+    subprocess.run(["fusermount", "-u", "-z", str(m.mnt)], check=True)
+
+    # The cartridges are where they were, and the volumes have what was written
+    r = m.mount("drives=DRV001:DRV002", *VOLUMES)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert m.lib.content(D1) == "AAA001L5" and m.lib.content(D2) == "AAA002L5"
+    for serial, barcode in (("DRV001", "AAA001L5"), ("DRV002", "AAA002L5")):
+        os.rename(m.mnt / "drives" / serial / barcode, m.mnt / "drives" / serial / "mount")
+        _mounted(m, barcode, serial)
+        assert (m.mnt / barcode / "closed").read_text() == "closed before " + barcode
+    if open_file:
+        assert (m.mnt / "AAA001L5" / "open").read_text() == "open before"
+
+
 def test_volume_whose_process_dies_is_cleaned_up_after(library):
     m = library(opts=VOLUMES, cartridges={D1: "AAA001L5"})
     _formatted(m, "AAA001L5")
