@@ -82,14 +82,9 @@ serves file operations.
 ```
 
 Each layer only calls the one below it, and the plugins are reached through
-function tables, never by name. One include is an exception to the layering:
-`src/libltfs/plugin.c` includes `libaltfschanger/changer_ops.h` to know
-`sizeof(struct changer_ops)` when it validates a changer plugin's ABI
-descriptor before calling `changer_get_ops()`. The include is compile-time
-only; libaltfschanger still owns the changer table and `changer.c` and
-`altfschanger` are its only callers. Everything from the bridge down to the
-tape backend runs in the `altfs` process; the FUSE library calls the bridge
-from its own worker threads, so every layer must be thread safe.
+function tables, never by name. Everything from the bridge down to the tape
+backend runs in the `altfs` process; the FUSE library calls the bridge from
+its own worker threads, so every layer must be thread safe.
 
 ### The FUSE bridge
 
@@ -365,14 +360,17 @@ which returns the operation table, and `<prefix>_get_message_bundle_name()`,
 which names the plugin's message catalog so that its messages join the
 program's. `plugin_load()` validates the descriptor before it calls
 `<prefix>_get_ops()` or reads the table; `BACKENDS.md` ("Plugin ABI") lists
-the checks and the migration rules. The five types and their interfaces:
+the checks and the migration rules. libaltfs does not include the changer
+table's header, so a changer plugin is loaded with `changer_plugin_load()`
+of libaltfschanger, which gives `sizeof(struct changer_ops)` to
+`plugin_load_table()`. The five types and their interfaces:
 
 | Type | Interface | Operations | Used by |
 |:--|:--|:--|:--|
 | `tape` | `src/libltfs/tape_ops.h`, `struct tape_ops` | 56, from `open` and `load` to `read`, `write`, `locate`, MAM and encryption | every command |
 | `iosched` | `src/libltfs/iosched_ops.h`, `struct iosched_ops` | 11 | `altfs` only |
 | `kmi` | `src/libltfs/kmi_ops.h`, `struct kmi_ops` | 5: `init`, `destroy`, `get_key`, `help_message`, `parse_opts` | every command, when `-o kmi_backend` names one; the tape layer asks it for the key when the drive needs one (`tape_load_tape()`, `tape_read()`) |
-| `changer` | `src/libaltfschanger/changer_ops.h`, `struct changer_ops` | 16: `open`, `close`, `is_connected`, `test_unit_ready`, `inquiry`, `get_serialnumber`, `get_info`, `get_device_list`, `get_elements`, `move`, `exchange`, `prevent_medium_removal`, `allow_medium_removal`, `scan`, `help_message`, `parse_opts` | libaltfschanger, and `altfschanger` for the plugin commands |
+| `changer` | `src/libaltfschanger/changer_ops.h`, `struct changer_ops` | 17: `open`, `close`, `is_connected`, `test_unit_ready`, `inquiry`, `get_serialnumber`, `get_info`, `get_device_list`, `get_elements`, `move`, `exchange`, `prevent_medium_removal`, `allow_medium_removal`, `scan`, `help_message`, `parse_opts`, `close_raw` | libaltfschanger, and `altfschanger` for the plugin commands |
 | `dcache` | `src/libltfs/dcache_ops.h`, `struct dcache_ops` | dormant, see above; becomes the dentry plugin in the target layering | nothing |
 
 `config_file.c` also accepts the type `crepos` in a configuration file;

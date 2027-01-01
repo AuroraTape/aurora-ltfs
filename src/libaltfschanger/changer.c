@@ -65,6 +65,7 @@
 #include "libltfs/ltfs.h"
 #include "libltfs/ltfs_error.h"
 #include "libltfs/ltfslogging.h"
+#include "libltfs/plugin.h"
 #include "libltfs/ltfstrace.h"
 
 extern char changer_layer_dat[];
@@ -126,6 +127,11 @@ const char *changer_tape_state_name(enum changer_tape_state state)
 		case CHANGER_TAPE_CLEANING:       return "cleaning";
 		default:                          return "unknown";
 	}
+}
+
+int changer_plugin_load(struct libltfs_plugin *pl, const char *name, struct config_file *config)
+{
+	return plugin_load_table(pl, "changer", name, config, sizeof(struct changer_ops));
 }
 
 int changer_load_messages(void **handle)

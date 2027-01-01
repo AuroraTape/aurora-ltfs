@@ -69,7 +69,6 @@
 #include "kmi.h"
 #include "iosched_ops.h"
 #include "dcache_ops.h"
-#include "libaltfschanger/changer_ops.h"
 
 /** Static description of one plugin type known to plugin_load(). */
 struct plugin_type_info {
@@ -77,7 +76,8 @@ struct plugin_type_info {
 	const char *symbol_ops;      /**< Exported operation table accessor */
 	const char *symbol_messages; /**< Exported message bundle accessor */
 	uint32_t type;               /**< enum ltfs_plugin_type_id */
-	uint32_t table_size;         /**< sizeof(struct X_ops) expected by the host */
+	uint32_t table_size;         /**< sizeof(struct X_ops) expected by the host, 0 when the
+	                                  table belongs to a layer above libaltfs */
 };
 
 /**
@@ -85,6 +85,9 @@ struct plugin_type_info {
  * @param type Plugin type name from altfs.conf.
  * @param[out] info Filled on success.
  * @return true when the type is supported, false otherwise.
+ *
+ * libaltfs knows a changer plugin by its symbol names only. The operation table
+ * is defined by libaltfschanger, which gives its size to plugin_load_table().
  */
 static bool get_plugin_type_info(const char *type, struct plugin_type_info *info)
 {
@@ -105,7 +108,7 @@ static bool get_plugin_type_info(const char *type, struct plugin_type_info *info
 		info->symbol_ops = "changer_get_ops";
 		info->symbol_messages = "changer_get_message_bundle_name";
 		info->type = LTFS_PLUGIN_TYPE_CHANGER;
-		info->table_size = (uint32_t)sizeof(struct changer_ops);
+		info->table_size = 0;
 	} else if (! strcmp(type, "dcache")) {
 		info->symbol_abi = "dcache_get_plugin_abi";
 		info->symbol_ops = "dcache_get_ops";
@@ -169,29 +172,26 @@ static int check_plugin_abi(const char *type, const char *name,
 	return 0;
 }
 
-int plugin_load(struct libltfs_plugin *pl, const char *type, const char *name,
-	struct config_file *config)
+/**
+ * Load a plugin and validate its ABI descriptor against type_info.
+ * @param pl Plugin structure to populate.
+ * @param type Plugin type name from altfs.conf.
+ * @param name The name of the plugin to load.
+ * @param config Configuration structure to search for the plugin path.
+ * @param type_info Symbols, type and table size the host expects.
+ * @return 0 on success or a negative value on error.
+ */
+static int load_plugin(struct libltfs_plugin *pl, const char *type, const char *name,
+	struct config_file *config, const struct plugin_type_info *info)
 {
 	int ret;
 	const char *lib_path, *message_bundle_name;
 	void *message_bundle_data;
-	struct plugin_type_info type_info;
+	struct plugin_type_info type_info = *info;
 	const struct ltfs_plugin_abi *abi;
 	const struct ltfs_plugin_abi *(*get_abi)(void) = NULL;
 	void *(*get_ops)(void) = NULL;
 	const char *(*get_messages)(void **) = NULL;
-
-	CHECK_ARG_NULL(pl, -LTFS_NULL_ARG);
-	CHECK_ARG_NULL(type, -LTFS_NULL_ARG);
-	CHECK_ARG_NULL(name, -LTFS_NULL_ARG);
-	CHECK_ARG_NULL(config, -LTFS_NULL_ARG);
-
-	memset(pl, 0, sizeof(*pl));
-
-	if (! get_plugin_type_info(type, &type_info)) {
-		ltfsmsg(ALP0137E, type, name);
-		return -LTFS_PLUGIN_LOAD;
-	}
 
 	lib_path = config_file_get_lib(type, name, config);
 	if (! lib_path) {
@@ -268,6 +268,50 @@ int plugin_load(struct libltfs_plugin *pl, const char *type, const char *name,
 	}
 
 	return 0;
+}
+
+int plugin_load(struct libltfs_plugin *pl, const char *type, const char *name,
+	struct config_file *config)
+{
+	struct plugin_type_info type_info;
+
+	CHECK_ARG_NULL(pl, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(type, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(name, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(config, -LTFS_NULL_ARG);
+
+	memset(pl, 0, sizeof(*pl));
+
+	/* A type without a table size here is loaded with plugin_load_table() */
+	if (! get_plugin_type_info(type, &type_info) || type_info.table_size == 0) {
+		ltfsmsg(ALP0137E, type, name);
+		return -LTFS_PLUGIN_LOAD;
+	}
+
+	return load_plugin(pl, type, name, config, &type_info);
+}
+
+int plugin_load_table(struct libltfs_plugin *pl, const char *type, const char *name,
+	struct config_file *config, size_t table_size)
+{
+	struct plugin_type_info type_info;
+
+	CHECK_ARG_NULL(pl, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(type, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(name, -LTFS_NULL_ARG);
+	CHECK_ARG_NULL(config, -LTFS_NULL_ARG);
+
+	memset(pl, 0, sizeof(*pl));
+
+	/* Only for a type whose table libaltfs does not define, and with a size to compare */
+	if (! get_plugin_type_info(type, &type_info) || type_info.table_size != 0
+		|| table_size == 0 || table_size > UINT32_MAX) {
+		ltfsmsg(ALP0137E, type, name);
+		return -LTFS_PLUGIN_LOAD;
+	}
+	type_info.table_size = (uint32_t)table_size;
+
+	return load_plugin(pl, type, name, config, &type_info);
 }
 
 int plugin_unload(struct libltfs_plugin *pl)

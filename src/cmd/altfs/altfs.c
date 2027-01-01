@@ -2038,7 +2038,7 @@ static int tapelib_probe(struct ltfs_fuse_data *priv)
 		return 0;
 
 	memset(&plugin, 0, sizeof(plugin));
-	ret = plugin_load(&plugin, "changer", backend, priv->config);
+	ret = changer_plugin_load(&plugin, backend, priv->config);
 	if (ret < 0) {
 		/* A backend that was asked for by name has to be there */
 		if (! priv->changer_backend_name)
@@ -2089,7 +2089,7 @@ static int tapelib_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	if (! backend)
 		backend = config_file_get_default_plugin("changer", priv->config);
 	memset(&plugin, 0, sizeof(plugin));
-	ret = plugin_load(&plugin, "changer", backend, priv->config);
+	ret = changer_plugin_load(&plugin, backend, priv->config);
 	if (ret < 0) {
 		ltfsmsg(AFS0164E, backend, ret);
 		return 1;

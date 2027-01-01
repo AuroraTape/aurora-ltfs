@@ -11,7 +11,7 @@ five tables, four declared in `src/libltfs/` and the medium changer table in
 | I/O scheduler | `struct iosched_ops` | `iosched_ops.h` | `iosched.c` | `src/iosched/` (`unified`, `fcfs`) |
 | Dentry cache | `struct dcache_ops` | `dcache_ops.h` | `dcache.c` | none in this tree |
 | Key manager (KMI) | `struct kmi_ops` | `kmi_ops.h` | `kmi.c` | `src/kmi/` (`simple`, `flatfile`) |
-| Medium changer | `struct changer_ops` | `changer_ops.h` | `libaltfschanger/changer.c` | `src/changer_drivers/generic/file/` (`file`) |
+| Medium changer | `struct changer_ops` | `changer_ops.h` | `libaltfschanger/changer.c` | `src/changer_drivers/` (`sg`, `file`) |
 
 The dispatch layer is the only code that holds a pointer to the table. The
 rest of libaltfs calls `tape_*()`, `iosched_*()`, `dcache_*()` and `kmi_*()`
@@ -82,7 +82,13 @@ plugin provides. `src/libltfs/plugin_abi.h` defines the descriptor and
 
 `plugin_load()` resolves and calls the descriptor accessor first and
 validates the descriptor before it resolves or calls `<prefix>_get_ops()` or
-reads any entry of the table. A plugin rejected there is unloaded and the
+reads any entry of the table. It knows the size of the tape, I/O scheduler,
+dentry cache and KMI tables, which libaltfs declares. The changer table is
+declared by libaltfschanger, the layer above, so `plugin.c` does not include
+its header: a changer plugin is loaded with `changer_plugin_load()`
+(`src/libaltfschanger/changer.c`), which gives `sizeof(struct changer_ops)`
+to `plugin_load_table()`, and the same checks run with that size. A plugin
+rejected there is unloaded and the
 load returns `-LTFS_PLUGIN_LOAD` with a diagnostic naming the plugin type and
 name:
 
@@ -93,24 +99,25 @@ name:
 | descriptor `type` is not the configured plugin type | `ALP0134E` |
 | `abi_version` is not `LTFS_PLUGIN_ABI_VERSION` | `ALP0135E` |
 | `table_size` is not `sizeof(struct X_ops)` | `ALP0136E` |
-| plugin type is unknown or `crepos` | `ALP0137E` |
+| plugin type is unknown or `crepos`, or `changer` is given to `plugin_load()` | `ALP0137E` |
 
 Only a plugin that passes these checks is asked for its operation table; a
 missing table accessor (`ALP0007E`), a missing message bundle accessor
 (`ALP0009E`) or a `NULL` table (`ALP0008E`) is rejected as well.
 
-ABI version 2 has no nullable optional slots. The table is a dense array of
-function pointers in the order its header declares, and every entry is
-required. For the tape, I/O scheduler, KMI and dentry cache tables the
+The table is a dense array of function pointers in the order its header
+declares. Every entry is required, except `close_raw` of the changer table,
+which may be `NULL` in a plugin that holds no descriptor. For the tape, I/O scheduler, KMI and dentry cache tables the
 dispatch layers reject `NULL` with `-LTFS_PLUGIN_INCOMPLETE`. The changer
 table is the exception: `_check_ops()` in `src/libaltfschanger/changer.c`
 checks only `open`, `close`, `test_unit_ready`, `get_info`, `get_elements`,
 `move`, `exchange`, `scan`, `prevent_medium_removal` and
 `allow_medium_removal`, so a `NULL` in any other entry (`is_connected`,
 `inquiry`, `get_serialnumber`, `get_device_list`, `help_message`,
-`parse_opts`) passes the check. `altfschanger` calls some of those entries
-without a `NULL` check, and its direct path calls `ops->open` without
-`_check_ops()` at all, so a changer plugin must initialise every entry. A
+`parse_opts`, `close_raw`) passes the check. `altfschanger` calls some of
+those entries without a `NULL` check, and its direct path calls `ops->open`
+without `_check_ops()` at all, so a changer plugin must initialise every
+entry but `close_raw`. A
 backend that does not support an operation represents it as a required entry
 that returns the contract's unsupported error (usually
 `-EDEV_UNSUPPORTED_FUNCTION`) or does nothing where the contract allows it.
