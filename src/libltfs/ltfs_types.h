@@ -97,6 +97,8 @@ struct dentry_attr {
 	bool readonly;
 	bool isdir;
 	bool isslink;
+	uint32_t perm;   /* permission bits when the table of the operations sets them, 0 when
+	                  * the front end works them out from readonly */
 };
 
 #endif /* __ltfs_types_h__ */

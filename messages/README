@@ -140,6 +140,7 @@ with its own prefix.
     bin_mkaltfs            AMK
     changer_generic_file   ACF
     changer_layer          ACL
+    changer_linux_sg       ACG
     internal_error         AED, AEI  (see "Internal error codes")
     iosched_fcfs           AIF
     iosched_unified        AIU

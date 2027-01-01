@@ -11,6 +11,12 @@ if PLATFORM_LINUX
 PLAT_OPT += plugin tape sg __LIBDIR__/altfs/libtape-sg.so
 endif
 
+PLAT_CHG =
+
+if PLATFORM_LINUX
+PLAT_CHG += plugin changer sg __LIBDIR__/altfs/libchanger-sg.so
+endif
+
 if PLATFORM_MAC
 PLAT_OPT += plugin tape iokit __LIBDIR__/altfs/libtape-iokit.so
 endif
@@ -24,7 +30,7 @@ PLAT_OPT += plugin tape scsipi-ibmtape __LIBDIR__/altfs/libtape-scsipi-ibmtape.s
 endif
 
 altfs.conf: altfs.conf.in Makefile
-	${SED} -e "s!__PLATFORM_DRIVERS__!${PLAT_OPT}!" $(srcdir)/altfs.conf.in >altfs.conf.in1
+	${SED} -e "s!__PLATFORM_DRIVERS__!${PLAT_OPT}!" -e "s!__PLATFORM_CHANGERS__!${PLAT_CHG}!" $(srcdir)/altfs.conf.in >altfs.conf.in1
 	${SED} -e "s!__LIBDIR__!@libdir@!" altfs.conf.in1 >altfs.conf
 	rm altfs.conf.in1
 	mv altfs.conf altfs.conf.tmp

@@ -70,6 +70,14 @@
 #include "libltfs/index_criteria.h"
 #include "libltfs/kmi.h"
 #include "libltfs/tape.h"
+#include "libltfs/config_file.h"
+#ifdef __linux__
+#include <spawn.h>
+#include <sys/wait.h>
+#include "libaltfschanger/changer.h"
+
+extern char **environ;
+#endif
 
 /* Defined in src/ltfs.c */
 extern struct fuse_operations ltfs_ops;
@@ -90,6 +98,8 @@ enum {
 
 /* Forward declarations */
 int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv);
+static int tapelib_probe(struct ltfs_fuse_data *priv);
+static int tapelib_main(struct fuse_args *args, struct ltfs_fuse_data *priv);
 
 static struct fuse_opt ltfs_options_pass1[] = {
 	LTFS_OPT("config_file=%s",         config_file, 0),
@@ -106,6 +116,9 @@ static struct fuse_opt ltfs_options[] = {
 	LTFS_OPT("atime",                  atime, 1),
 	LTFS_OPT("noatime",                atime, 0),
 	LTFS_OPT("tape_backend=%s",        tape_backend_name, 0),
+	LTFS_OPT("changer_backend=%s",     changer_backend_name, 0),
+	LTFS_OPT("drives=%s",              drives, 0),
+	LTFS_OPT("tapelib_data_dir=%s",    tapelib_data_dir, 0),
 	LTFS_OPT("iosched_backend=%s",     iosched_backend_name, 0),
 	LTFS_OPT("kmi_backend=%s",         kmi_backend_name, 0),
 	LTFS_OPT("umask=%s",               force_umask, 0),
@@ -151,6 +164,7 @@ void single_drive_advanced_usage(const char *default_device, const char *default
 		ltfsresult(AFS0136I, default_device);          /* -o devname=<dev> (default: %s) */
 	else
 		ltfsresult(AFS0100I);                          /* -o devname=<dev> */
+	ltfsresult(AFS0166I);                              /* a medium changer mounts its library */
 	ltfsresult(AFS0105I, LTFS_CONFIG_FILE);            /* -o config_file=<file> */
 	ltfsresult(AFS0101I, LTFS_DEFAULT_WORK_DIR);       /* -o work_directory=<dir> */
 	ltfsresult(AFS0106I);                              /* -o atime */
@@ -179,6 +193,9 @@ void single_drive_advanced_usage(const char *default_device, const char *default
 	ltfsresult(AFS0128I);                              /* -o symlink_type=type */
 	ltfsresult(AFS0127I);                              /* -o capture_index */
 	ltfsresult(AFS0163I);                              /* -o index_cache_dir */
+	ltfsresult(AFS0167I);                              /* -o changer_backend */
+	ltfsresult(AFS0168I);                              /* -o drives */
+	ltfsresult(AFS0170I, TAPELIB_DEFAULT_DATA_DIR);    /* -o tapelib_data_dir */
 	ltfsresult(AFS0129I);                              /* -o scsi_append_only_mode=<on|off> */
 	ltfsresult(AFS0103I);                              /* -V, --version */
 	ltfsresult(AFS0104I);                              /* -h, --help */
@@ -668,6 +685,7 @@ static int show_device_list(struct ltfs_fuse_data *priv)
 int main(int argc, char **argv)
 {
 	int ret, i, cmd_args_len;
+	bool is_tapelib = false;
 	struct fuse_args args = FUSE_ARGS_INIT(argc, argv);
 	struct ltfs_fuse_data *priv = (struct ltfs_fuse_data *) calloc(1, sizeof(struct ltfs_fuse_data));
 	char *lang, **mount_options, *cmd_args;
@@ -678,6 +696,8 @@ int main(int argc, char **argv)
 	priv->verbose = LTFS_INFO;
 	priv->allow_other = (geteuid() == 0) ? 1 : 0;
 	priv->pid_orig = getpid();
+	/* The callbacks serve the files of a volume */
+	priv->fsops = &volume_fsops;
 
 	/* Check for LANG variable and set it to a working UTF-8 locale if it is unset or
 	 * pointing at an uninstalled locale. Otherwise libfuse's iconv module help calls
@@ -1036,6 +1056,28 @@ int main(int argc, char **argv)
 		}
 	}
 
+	/*
+	 * The device says what it is: a medium changer mounts its tape library, anything else
+	 * is the drive of one tape.
+	 */
+	if (priv->devname && ! priv->index_only) {
+		ret = tapelib_probe(priv);
+		if (ret < 0)
+			return 1;
+		is_tapelib = (ret > 0);
+	}
+	if (priv->drives && ! is_tapelib) {
+		/* -o drives names the drives of a tape library */
+		ltfsmsg(AFS0169E, priv->devname ? priv->devname : "");
+		return 1;
+	}
+	if (is_tapelib && priv->index_cache_dir && priv->capture_dir) {
+		/* As for a single drive, where the mount of the volume says so: here no volume is
+		 * mounted before a request, which would be the first to fail */
+		ltfsmsg(AFS0162E);
+		return 1;
+	}
+
 	/* Make sure we have a device name */
 	if (! priv->devname && ! priv->index_only) {
 		priv->devname = ltfs_default_device_name(priv->tape_plugin.ops);
@@ -1058,7 +1100,10 @@ int main(int argc, char **argv)
 		ltfsmsg(AFS0089E);
 		return 1;
 	}
-	ret = single_drive_main(&args, priv);
+	if (is_tapelib)
+		ret = tapelib_main(&args, priv);
+	else
+		ret = single_drive_main(&args, priv);
 
 	/* Unload plugins */
 	plugin_unload(&priv->iosched_plugin);
@@ -1076,7 +1121,26 @@ int main(int argc, char **argv)
 	return ret;
 }
 
-int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
+/* single_drive_setup() ended the command without anything to mount */
+#define SETUP_NOTHING_TO_SERVE 2
+
+/* A failed setup closes the device, except in a library parent: it keeps the drive
+ * so the failure can be looked at, recovered or retried in the same process */
+static void setup_release(struct ltfs_fuse_data *priv)
+{
+	if (! priv->in_tapelib)
+		ltfs_volume_free(&priv->data);
+}
+
+/**
+ * First half of a single drive mount: open the device, load the tape and mount the volume
+ * in memory. Nothing is mounted on the mount point yet.
+ * A library mount calls this in the parent and forks afterwards.
+ * @return 0 when the volume is ready to be served by single_drive_serve(),
+ *         SETUP_NOTHING_TO_SERVE when the command is done without a mount,
+ *         another positive value on failure (priv->setup_error has the libaltfs code if known)
+ */
+int single_drive_setup(struct fuse_args *args, struct ltfs_fuse_data *priv)
 {
 	int ret, altret, fd = -1;
 	char *index_rules_utf8;
@@ -1086,10 +1150,6 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 #ifdef __APPLE__
 	char *opt_volname = NULL;
 #endif
-	char *mountpoint = NULL;
-	struct fuse_args tmpa=FUSE_ARGS_INIT(0, NULL);
-	int i;
-	int foreground = 0;
 	bool is_worm = false, is_ro = false;
 
 	if (priv->devname) {
@@ -1104,8 +1164,11 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		ltfsmsg(ALC0002E, "fsname");
 		return -ENOMEM;
 	}
-	/*  Setup signal handler to terminate cleanly */
-	ret = ltfs_set_signal_handlers();
+	priv->setup_error = 0;
+
+	/*  Setup signal handler to terminate cleanly.
+	 *  The handlers are process wide: in a library parent they belong to its FUSE session */
+	ret = priv->in_tapelib ? 0 : ltfs_set_signal_handlers();
 	if (ret < 0) {
 		ltfsmsg(ALC0012E);
 		return 1;
@@ -1167,7 +1230,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	}
 
 	/* Allocate the LTFS volume structure */
-	if (ltfs_volume_alloc("altfs", &priv->data) < 0) {
+	if (! priv->data && ltfs_volume_alloc("altfs", &priv->data) < 0) {
 		/* Could not allocate LTFS volume structure */
 		ltfsmsg(AFS0011E);
 		return 1;
@@ -1178,36 +1241,40 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	if (priv->devname) {
 		unsigned long device_waited = 0;
 
-		ret = ltfs_device_open(priv->devname, priv->tape_plugin.ops, priv->data);
+		/* A library parent opens the drive once and keeps it over the mounts */
+		ret = priv->device_opened ? 0 :
+			ltfs_device_open(priv->devname, priv->tape_plugin.ops, priv->data);
 		if (ret == -EDEV_DEVICE_UNOPENABLE && priv->wait_medium && ! priv->release_device) {
 			ret = wait_device(priv, &device_waited);
 			if (ret == -LTFS_INTERRUPTED) {
 				ltfs_volume_free(&priv->data);
 				ltfsmsg(AFS0156I);
-				return 0;
+				return SETUP_NOTHING_TO_SERVE;
 			} else if (ret == 0)
 				ltfsmsg(AFS0155I);
 		}
 		if (ret < 0) {
 			/* Could not open device */
 			ltfsmsg(ALC0005E, priv->devname);
+			priv->setup_error = ret;
 			ltfs_volume_free(&priv->data);
 			return 1;
 		}
+		priv->device_opened = true;
 
 		if (priv->release_device) {
 			/* The reservation is released by the close, also when the unload failed */
 			ret = ltfs_release_medium(priv->data);
 			ltfs_device_close(priv->data);
 			ltfs_volume_free(&priv->data);
-			return (ret < 0) ? 1 : 0;
+			return (ret < 0) ? 1 : SETUP_NOTHING_TO_SERVE;
 		}
 
 		/* Parse backend options */
 		if (ltfs_parse_tape_backend_opts(args, priv->data)) {
 			/* Backend option parsing failed */
 			ltfsmsg(AFS0012E);
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 
@@ -1215,14 +1282,14 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 			if (kmi_init(&priv->kmi_plugin, priv->data) < 0) {
 				/* Encryption function disabled. */
 				ltfsmsg(AFS0074E);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 
 			if (ltfs_parse_kmi_backend_opts(args, priv->data)) {
 				/* Backend option parsing failed */
 				ltfsmsg(AFS0075E);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 
@@ -1254,7 +1321,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 				/* Asked to stop before there was anything to mount: not a failure */
 				ltfs_volume_free(&priv->data);
 				ltfsmsg(AFS0144I);
-				return 0;
+				return SETUP_NOTHING_TO_SERVE;
 			} else if (ret == -EDEV_NO_MEDIUM) {
 				ltfsmsg(AFS0145E, priv->wait_medium_sec);
 			} else if (ret == 0) {
@@ -1267,14 +1334,17 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		}
 		if (ret < 0) {
 			ltfsmsg(AFS0068E);
-			ltfs_volume_free(&priv->data);
+			priv->setup_error = ret;
+			setup_release(priv);
 			return 1;
 		}
 
 		priv->data->append_only_mode = (bool)priv->append_only_mode;
-		if (ltfs_setup_device(priv->data)) {
+		ret = ltfs_setup_device(priv->data);
+		if (ret) {
 			ltfsmsg(AFS0068E);
-			ltfs_volume_free(&priv->data);
+			priv->setup_error = ret;
+			setup_release(priv);
 			return 1;
 		}
 
@@ -1308,13 +1378,13 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		if (priv->index_cache_dir) {
 			if (priv->capture_dir) {
 				ltfsmsg(AFS0162E);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 			/* Either failure has reported itself */
 			if (mkdir_p(priv->index_cache_dir, S_IRWXU | S_IRGRP | S_IXGRP) != 0 ||
 				ltfs_set_index_cache_dir(priv->index_cache_dir, priv->data) < 0) {
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 		}
@@ -1324,13 +1394,15 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		if (priv->index_file) {
 			if (ltfs_mount_indexfile(priv->index_file, true, priv->data) < 0) {
 				ltfsmsg(AFS0013E, "index file");
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 		} else {
-			if (ltfs_mount(false, false, false, false, priv->rollback_gen, priv->data) < 0) {
+			ret = ltfs_mount(false, false, false, false, priv->rollback_gen, priv->data);
+			if (ret < 0) {
 				ltfsmsg(AFS0013E, "device");
-				ltfs_volume_free(&priv->data);
+				priv->setup_error = ret;
+				setup_release(priv);
 				return 1;
 			}
 		}
@@ -1338,7 +1410,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		ret = tape_get_worm_status(priv->data->device, &is_worm);
 		if (ret != 0 || is_worm) {
 			ltfsmsg(AFS0091E, ret);
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 
@@ -1348,7 +1420,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 			if (ret < 0) {
 				/* Could not format data placement rules. */
 				ltfsmsg(AFS0015E, ret);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 			ret = ltfs_override_policy(index_rules_utf8, false, priv->data);
@@ -1359,7 +1431,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 			} else if (ret < 0) {
 				/* Could not parse data placement rules */
 				ltfsmsg(AFS0016E, ret);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 			}
 		}
@@ -1382,7 +1454,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 				/* Fail immidiatly when return code is NOT success or NOT possible R/O related errors */
 				/* Could not get read-only status of medium */
 				ltfsmsg(AFS0017E);
-				ltfs_volume_free(&priv->data);
+				setup_release(priv);
 				return 1;
 				break;
 		}
@@ -1390,7 +1462,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		/* try to mount from index file (meta-only mount) */
 		if (ltfs_mount_indexfile(priv->index_file, false, priv->data) < 0) {
 			ltfsmsg(AFS0013E, "index file");
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 		ret = 0;
@@ -1445,7 +1517,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 				} else {
 					/* Unexpected condition */
 					ltfsmsg(AFS0093E, ret);
-					ltfs_volume_free(&priv->data);
+					setup_release(priv);
 					return 1;
 				}
 				break;
@@ -1466,7 +1538,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		if (ret < 0) {
 			/* Could not set FUSE option */
 			ltfsmsg(AFS0002E, "ro", ret);
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 	}
@@ -1494,7 +1566,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 			}
 		} else {
 			ltfsmsg(ALC0002E, "capture_dir");
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 	} else {
@@ -1504,10 +1576,10 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	}
 
 	/*  Cleanup signal handler */
-	ret = ltfs_unset_signal_handlers();
+	ret = priv->in_tapelib ? 0 : ltfs_unset_signal_handlers();
 	if (ret < 0) {
 		ltfsmsg(ALC0013E);
-		ltfs_volume_free(&priv->data);
+		setup_release(priv);
 		return 1;
 	}
 
@@ -1520,7 +1592,7 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		if (ret < 0) {
 			/* Memory allocation failed */
 			ltfsmsg(ALC0002E, "option string for volume name");
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			return 1;
 		}
 
@@ -1528,12 +1600,31 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		if (ret < 0) {
 			/* Could not set FUSE option */
 			ltfsmsg(AFS0002E, "volname", ret);
-			ltfs_volume_free(&priv->data);
+			setup_release(priv);
 			free(opt_volname);
 			return 1;
 		}
+		free(opt_volname);
 	}
 #endif
+
+	return 0;
+}
+
+/**
+ * Second half of a single drive mount: serve the volume mounted by single_drive_setup()
+ * on the mount point in args until it is unmounted, then close the volume.
+ * In a library child (priv->in_tapelib) the device is left as it is: the parent holds the
+ * same open file description and the reservation, and takes the drive back when the child exits.
+ */
+int single_drive_serve(struct fuse_args *args, struct ltfs_fuse_data *priv)
+{
+	int ret;
+	char *mountpoint = NULL;
+	struct fuse_args tmpa=FUSE_ARGS_INIT(0, NULL);
+	int i;
+	int foreground = 0;
+
 
 	/* Get and store mount point */
 	for ( i=0; i<args->argc; i++) {
@@ -1595,6 +1686,11 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	}
 #endif
 
+	/* A library child ends here. It has handlers of its own, and the device belongs to
+	 * the parent. */
+	if (priv->in_tapelib)
+		return ret;
+
 	/*  Setup signal handler again to terminate cleanly */
 	ret = ltfs_set_signal_handlers();
 	if (ret < 0) {
@@ -1606,10 +1702,6 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 		ltfs_eject_tape(false, priv->data);
 
 	/* close the volume */
-#ifdef __APPLE__
-	if (opt_volname)
-		free(opt_volname);
-#endif
 	if (priv->devname)
 		ltfs_device_close(priv->data);
 	ltfs_volume_free(&priv->data);
@@ -1617,3 +1709,458 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 
 	return ret;
 }
+
+int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
+{
+	int ret;
+
+	ret = single_drive_setup(args, priv);
+	if (ret == SETUP_NOTHING_TO_SERVE)
+		return 0;
+	else if (ret)
+		return ret;
+
+	return single_drive_serve(args, priv);
+}
+
+#ifndef __linux__
+
+/*
+ * The mount of a tape library is for Linux: it finds its volumes in /proc, and the process of
+ * a volume mounts on top of a directory of the file system of the library. Elsewhere no device
+ * is the medium changer of a library, and altfs mounts the single drive it is given.
+ */
+static int tapelib_probe(struct ltfs_fuse_data *priv)
+{
+	(void) priv;
+	return 0;
+}
+
+static int tapelib_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
+{
+	(void) args;
+	(void) priv;
+	return 1;
+}
+
+#else /* __linux__ */
+
+/*
+ * The mount of a tape library (altfs -o devname=<medium changer>). libaltfschanger has the
+ * library: its tree of files (tapelib_fsops), its actions and its volumes. Here is what is of
+ * FUSE: the tree is served by this process, and each mounted volume by a child process, as a
+ * file system of its own on the directory <BARCODE> of the tree, the way altfs serves a
+ * single drive.
+ */
+
+/* The options as given, without the mount point: for the volumes */
+static struct fuse_args tapelib_vol_args;
+static char *tapelib_mountpoint;
+
+/* What is kept for the volumes of one drive */
+struct tapelib_mount {
+	struct ltfs_fuse_data priv;   /* the options of the command, and the volume of the drive */
+	struct fuse_args args;        /* for the volume that is mounted now */
+	char *serial;
+};
+
+/* Is a file system mounted on the path? From the table of the kernel: a stat() of the
+ * directory would come back to this process as a request. */
+static bool is_mounted(const char *path)
+{
+	FILE *f = fopen("/proc/self/mountinfo", "r");
+	char line[PATH_MAX + 256], mnt[PATH_MAX];
+	bool found = false;
+
+	if (! f)
+		return false;
+	while (! found && fgets(line, sizeof(line), f))
+		found = sscanf(line, "%*d %*d %*s %*s %4095s", mnt) == 1 && ! strcmp(mnt, path);
+	fclose(f);
+	return found;
+}
+
+/* fusermount -u [-z] <path>. @return true when it ended with 0 */
+static bool run_fusermount(const char *path, bool lazy)
+{
+	char *argv[] = { "fusermount", "-u", lazy ? "-z" : (char *) path, lazy ? (char *) path : NULL, NULL };
+	int status = 0;
+	pid_t pid;
+
+	if (posix_spawnp(&pid, "fusermount", NULL, NULL, argv, environ) != 0)
+		return false;
+	while (waitpid(pid, &status, 0) < 0)
+		if (errno != EINTR)
+			return false;
+	return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* The child must not hold the FUSE connection of the parent: the file system of the
+ * library would stay connected after the parent is gone. */
+static void child_close_fuse(void)
+{
+	DIR *dir = opendir("/proc/self/fd");
+	char link[64], target[64];
+	struct dirent *e;
+	ssize_t len;
+	int fd;
+
+	if (! dir)
+		return;
+	while ((e = readdir(dir))) {
+		fd = atoi(e->d_name);
+		if (fd <= 2 || fd == dirfd(dir))
+			continue;
+		snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+		len = readlink(link, target, sizeof(target) - 1);
+		if (len <= 0)
+			continue;
+		target[len] = '\0';
+		if (! strcmp(target, "/dev/fuse"))
+			close(fd);
+	}
+	closedir(dir);
+}
+
+/*
+ * In the child: the volume it serves. A signal that ends the child only ends the loop of
+ * FUSE, and the index is written on the way out. libfuse would do the same with its own
+ * handlers, but it takes them away before the unmount writes the index, and a signal
+ * that arrives then (the parent sends one when it stops) kills the process half way. It
+ * leaves handlers alone that are not its own.
+ */
+static struct ltfs_fuse_data *serving;
+
+static void child_stop(int sig)
+{
+	struct fuse *fuse = serving->fuse;
+	(void) sig;
+
+	serving->stop_asked = 1;
+	if (fuse)
+		fuse_exit(fuse);
+}
+
+static int add_arg(struct fuse_args *args, const char *arg)
+{
+	int ret = fuse_opt_add_arg(args, arg);
+
+	if (ret < 0)
+		ltfsmsg(AFS0002E, arg, ret);
+	return ret;
+}
+
+static int copy_args(const struct fuse_args *from, struct fuse_args *to)
+{
+	int i;
+
+	memset(to, 0, sizeof(*to));
+	for (i = 0; i < from->argc; i++) {
+		if (fuse_opt_add_arg(to, from->argv[i]) < 0) {
+			fuse_opt_free_args(to);
+			return -LTFS_NO_MEMORY;
+		}
+	}
+	return 0;
+}
+
+static char *tapelib_volume_path(const char *barcode)
+{
+	char *path;
+
+	return asprintf(&path, "%s/%s", tapelib_mountpoint, barcode) < 0 ? NULL : path;
+}
+
+/* tapelib_host.prepare: the volume gets the options of the command, and the drive that is
+ * open already */
+static int tapelib_prepare(const char *barcode, const char *serial, struct ltfs_volume *vol, bool read_only,
+						   void **mount, void *arg)
+{
+	struct ltfs_fuse_data *priv = arg;
+	struct tapelib_mount *m = *mount;
+	char *path;
+	int ret;
+
+	if (! m) {
+		m = calloc(1, sizeof(*m));
+		if (m)
+			m->serial = strdup(serial);
+		if (m) {
+			m->priv = *priv;
+			m->priv.in_tapelib = true;
+			m->priv.tapelib = NULL;
+			m->priv.fsops = &volume_fsops;
+			m->priv.file_table = NULL;
+			m->serial = strdup(serial);
+		}
+		if (! m || ! m->serial || ltfs_mutex_init(&m->priv.file_table_lock)) {
+			if (m)
+				free(m->serial);
+			free(m);
+			return -LTFS_NO_MEMORY;
+		}
+		*mount = m;
+	}
+	m->priv.devname = m->serial;
+	m->priv.data = vol;
+	m->priv.device_opened = true;
+	m->priv.read_only = read_only;
+	m->priv.index_cache_dir = priv->index_cache_dir;
+
+	path = tapelib_volume_path(barcode);
+	if (! path)
+		return -LTFS_NO_MEMORY;
+	/* libfuse opens the mount point to see that it is empty, and ENXIO is the answer to
+	 * everything inside <BARCODE> here: nonempty skips that look */
+	fuse_opt_free_args(&m->args);
+	ret = copy_args(&tapelib_vol_args, &m->args);
+	if (ret == 0 && (fuse_opt_add_arg(&m->args, path) < 0 || fuse_opt_add_arg(&m->args, "-f") < 0 ||
+					 fuse_opt_add_arg(&m->args, "-ononempty") < 0))
+		ret = -LTFS_NO_MEMORY;
+	free(path);
+	if (ret < 0)
+		return ret;
+
+	if (single_drive_setup(&m->args, &m->priv) != 0)
+		return m->priv.setup_error ? m->priv.setup_error : -LTFS_MOUNT_ERR;
+	return 0;
+}
+
+/* tapelib_host.serve: in the child, which has this thread alone */
+static int tapelib_serve(void *mount, void *arg)
+{
+	struct tapelib_mount *m = mount;
+	struct sigaction sa;
+	sigset_t none;
+	(void) arg;
+
+	serving = &m->priv;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = child_stop;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGHUP, &sa, NULL);
+	/* This thread comes from a worker of FUSE, which blocks these signals: libfuse
+	 * wants them in the thread that runs its loop */
+	sigemptyset(&none);
+	pthread_sigmask(SIG_SETMASK, &none, NULL);
+
+	child_close_fuse();
+	/* The drive is open in this process too: the mount has nothing to open again */
+	m->priv.pid_orig = getpid();
+	return single_drive_serve(&m->args, &m->priv);
+}
+
+/* tapelib_host.is_served */
+static bool tapelib_is_served(const char *barcode, void *arg)
+{
+	char *path = tapelib_volume_path(barcode);
+	bool served = path && is_mounted(path);
+	(void) arg;
+
+	free(path);
+	return served;
+}
+
+/* tapelib_host.release: a plain unmount, which the kernel refuses while a file is open or a
+ * process is inside; a lazy one for what a child that died left behind */
+static bool tapelib_release(const char *barcode, bool lazy, void *arg)
+{
+	char *path = tapelib_volume_path(barcode);
+	bool done = path && run_fusermount(path, lazy);
+	(void) arg;
+
+	free(path);
+	return done;
+}
+
+/* tapelib_host.forget */
+static void tapelib_forget(void *mount, void *arg)
+{
+	struct tapelib_mount *m = mount;
+	(void) arg;
+
+	fuse_opt_free_args(&m->args);
+	ltfs_mutex_destroy(&m->priv.file_table_lock);
+	free(m->serial);
+	free(m);
+}
+
+/* tapelib_host.caller_uid: of the request that FUSE is serving in this thread */
+static uid_t tapelib_caller_uid(void *arg)
+{
+	struct fuse_context *ctx = fuse_get_context();
+	(void) arg;
+
+	return ctx ? ctx->uid : getuid();
+}
+
+/* Does the tape backend know the name as one of its drives? */
+static bool is_tape_drive(const char *devname, struct ltfs_fuse_data *priv)
+{
+	struct tape_ops *ops = priv->tape_plugin.ops;
+	struct tc_drive_info *list;
+	bool found = false;
+	int count, i;
+
+	count = ops && ops->get_device_list ? ops->get_device_list(NULL, 0) : 0;
+	if (count <= 0)
+		return false;
+	list = calloc(count, sizeof(*list));
+	if (! list)
+		return false;
+	count = ops->get_device_list(list, count);
+	for (i = 0; i < count && ! found; i++)
+		found = ! strcmp(list[i].name, devname) || ! strcmp(list[i].serial_number, devname);
+	free(list);
+	return found;
+}
+
+/**
+ * Is the device of -o devname a medium changer? The medium changer backend is asked to open
+ * it: a backend opens nothing but a changer.
+ * @param priv options of the command
+ * @return 1 for a medium changer, 0 for anything else, a negative value for an error that
+ *         was reported
+ */
+static int tapelib_probe(struct ltfs_fuse_data *priv)
+{
+	const char *backend = priv->changer_backend_name;
+	struct libltfs_plugin plugin;
+	struct changer_ops *ops;
+	void *handle = NULL;
+	int ret;
+
+	if (! backend)
+		backend = config_file_get_default_plugin("changer", priv->config);
+	if (! backend || ! strcmp(backend, "none"))
+		return 0;
+
+	memset(&plugin, 0, sizeof(plugin));
+	ret = plugin_load(&plugin, "changer", backend, priv->config);
+	if (ret < 0) {
+		/* A backend that was asked for by name has to be there */
+		if (! priv->changer_backend_name)
+			return 0;
+		ltfsmsg(AFS0164E, backend, ret);
+		return -1;
+	}
+	/*
+	 * Only asked whether it is there: every mount of a single drive comes through here, and
+	 * an open would take the device exclusively and log what it found.
+	 */
+	ops = plugin.ops;
+	if (ops->is_connected)
+		ret = ops->is_connected(priv->devname);
+	else {
+		ret = ops->open(priv->devname, &handle);
+		if (ret == 0)
+			ops->close(handle);
+	}
+	plugin_unload(&plugin);
+	if (ret < 0)
+		return 0;
+
+	/* A serial number can be the one of a drive and of a changer */
+	if (is_tape_drive(priv->devname, priv)) {
+		ltfsmsg(AFS0165E, priv->devname);
+		return -1;
+	}
+	return 1;
+}
+
+/**
+ * Mount a tape library.
+ * @param args FUSE arguments, with the options of altfs already taken out
+ * @param priv options of the command
+ * @return exit code of the command
+ */
+static int tapelib_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
+{
+	const char *backend = priv->changer_backend_name;
+	struct libltfs_plugin plugin;
+	struct tapelib_opts opts;
+	struct tapelib *tl = NULL;
+	char *fsname = NULL;
+	int ret, rc = 1;
+
+	/* tapelib_probe() found the backend and the changer a moment ago */
+	if (! backend)
+		backend = config_file_get_default_plugin("changer", priv->config);
+	memset(&plugin, 0, sizeof(plugin));
+	ret = plugin_load(&plugin, "changer", backend, priv->config);
+	if (ret < 0) {
+		ltfsmsg(AFS0164E, backend, ret);
+		return 1;
+	}
+
+	/* A volume is mounted with the options of this command, on a directory under this
+	 * mount point */
+	if (copy_args(args, &tapelib_vol_args) < 0) {
+		ltfsmsg(ALC0002E, "arguments");
+		goto out_plugin;
+	}
+	if (fuse_parse_cmdline(&tapelib_vol_args, &tapelib_mountpoint, NULL, NULL) < 0 || ! tapelib_mountpoint) {
+		ltfsmsg(AFS0079E, -1);
+		goto out_args;
+	}
+
+	memset(&opts, 0, sizeof(opts));
+	opts.devname = priv->devname;
+	opts.changer_ops = plugin.ops;
+	opts.tape_ops = priv->tape_plugin.ops;
+	opts.args = args;
+	opts.drives = priv->drives;
+	opts.data_dir = priv->tapelib_data_dir;
+	/* The copies of the indexes go to the cache of the library unless an option names
+	 * another place, or asks for the capture of the indexes, which does not go with the
+	 * cache */
+	opts.index_cache = ! priv->index_cache_dir && ! priv->capture_dir;
+	opts.read_only = priv->read_only;
+	opts.mountpoint = tapelib_mountpoint;
+	opts.host.prepare = tapelib_prepare;
+	opts.host.serve = tapelib_serve;
+	opts.host.is_served = tapelib_is_served;
+	opts.host.release = tapelib_release;
+	opts.host.forget = tapelib_forget;
+	opts.host.caller_uid = tapelib_caller_uid;
+	opts.host.priv = priv;
+	if (tapelib_open(&tl, &opts) < 0)
+		goto out_args;
+	if (opts.index_cache && tapelib_cache_dir(tl))
+		priv->index_cache_dir = (char *) tapelib_cache_dir(tl);
+
+	if (asprintf(&fsname, "-ofsname=altfs-library:%s", tapelib_serial(tl)) < 0) {
+		fsname = NULL;
+		ltfsmsg(ALC0002E, "fsname");
+		goto out_close;
+	}
+	/* Every lookup asks this process: what is in the library changes under the kernel */
+	if (add_arg(args, fsname) < 0 ||
+		add_arg(args, "-oentry_timeout=0") < 0 ||
+		add_arg(args, "-oattr_timeout=0") < 0 ||
+		add_arg(args, "-onegative_timeout=0") < 0)
+		goto out_close;
+
+	/* The callbacks of ltfs_fuse.c serve the tree of the library through its table */
+	priv->tapelib = tl;
+	priv->fsops = &tapelib_fsops;
+	rc = fuse_main(args->argc, args->argv, &ltfs_ops, priv);
+	priv->tapelib = NULL;
+
+out_close:
+	if (opts.index_cache)
+		priv->index_cache_dir = NULL;
+	tapelib_close(tl);
+	free(fsname);
+out_args:
+	fuse_opt_free_args(&tapelib_vol_args);
+	free(tapelib_mountpoint);
+	tapelib_mountpoint = NULL;
+out_plugin:
+	plugin_unload(&plugin);
+	return rc;
+}
+
+#endif /* __linux__ */

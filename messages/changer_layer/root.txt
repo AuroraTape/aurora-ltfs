@@ -58,5 +58,52 @@ root:table {
 		ACL0018W:string { "Element %u is not accessible or in exception (%02X/%02X)" }
 		ACL0019E:string { "Cannot open the medium changer %s (%d)" }
 		ACL0020W:string { "No home slot is known for %s, returning it to slot %u" }
+		ACL0021E:string { "Cannot open the medium changer \'%s\' (%d)" }
+		ACL0022I:string { "Mounting the library of the medium changer %s %s (serial number %s): %zu drives, %zu cartridges" }
+		ACL0023E:string { "Cannot parse the options of the medium changer backend (%d)" }
+		ACL0024I:string { "Cartridge %s is not in the library any more: what was recorded about it is forgotten" }
+		ACL0025I:string { "Drive %s is used by this mount (device %s)" }
+		ACL0026W:string { "Cannot use the drive %s (%d). It stays excluded" }
+		ACL0027I:string { "Drive %s is no longer used by this mount" }
+		ACL0028W:string { "Drive %s is named in -o drives, but the library has no such drive" }
+		ACL0029E:string { "Cannot start a thread for the action \'%s\' on the drive %s (%d)" }
+		ACL0030I:string { "Cartridge %s is in the drive %s" }
+		ACL0031W:string { "Cannot move the cartridge %s to the drive %s (%d)" }
+		ACL0032I:string { "Cartridge %s is back in storage from the drive %s" }
+		ACL0033W:string { "Cannot return the cartridge %s from the drive %s (%d)" }
+		ACL0034I:string { "The volume of the cartridge %s is mounted on %s (drive %s)" }
+		ACL0035W:string { "Cannot mount the volume of the cartridge %s in the drive %s (%d)" }
+		ACL0036I:string { "The volume of the cartridge %s is unmounted (drive %s)" }
+		ACL0037W:string { "Cannot unmount the volume of the cartridge %s in the drive %s (%d)" }
+		ACL0038W:string { "The process %d that served the volume of the cartridge %s in the drive %s ended on its own (wait status 0x%x)" }
+		ACL0039I:string { "A read of the cartridge %s failed before (%u times): its volume is mounted read-only" }
+		ACL0040W:string { "No drive that this mount uses can handle the cartridge %s, by what its %s says: it is excluded" }
+		ACL0041E:string { "Cannot make the directory '%s' for what is known of the library (%d): name another one with -o tapelib_data_dir" }
+		ACL0042I:string { "Drive %s is named in -o drives but was taken out of use by a request: it stays out of use" }
+		ACL0043W:string { "Cannot write the decisions about drives and cartridges to '%s' (%d): they do not outlive this mount" }
+		ACL0044I:string { "Cartridge %s is %s by a request" }
+		ACL0045I:string { "Formatting cartridge %s in drive %s" }
+		ACL0046I:string { "Cartridge %s is formatted in drive %s: volume UUID %s" }
+		ACL0047E:string { "Cannot format cartridge %s in drive %s (%d)" }
+		ACL0048I:string { "Drive %s reads a cartridge like %s and does not write it: its volume is mounted read-only" }
+		ACL0049I:string { "Cartridge %s took the place of cartridge %s in drive %s" }
+		ACL0050W:string { "Cannot put cartridge %s in the place of cartridge %s in drive %s (%d)" }
+		ACL0051W:string { "The cartridge in drive %s has the barcode %s on its label and %s in its memory: it was formatted under another barcode" }
+		ACL0052E:string { "Cartridge %s was formatted in drive %s, and its new volume cannot be read back (%d)" }
+		ACL0053I:string { "Checking the volume of cartridge %s in drive %s" }
+		ACL0054I:string { "The volume of cartridge %s in drive %s is checked: %s, index generation %u" }
+		ACL0055E:string { "Cannot check the volume of cartridge %s in drive %s (%d)" }
+		ACL0056I:string { "Rolling back the volume of cartridge %s in drive %s to index generation %u" }
+		ACL0057I:string { "The rollback of cartridge %s in drive %s ended: index generation %u" }
+		ACL0058E:string { "Cannot roll back the volume of cartridge %s in drive %s (%d)" }
+		ACL0059I:string { "Listing the indexes that the volume of cartridge %s in drive %s can go back to" }
+		ACL0060I:string { "The list of cartridge %s in drive %s ended: %u indexes" }
+		ACL0061E:string { "Cannot list the indexes of the volume of cartridge %s in drive %s (%d)" }
+		ACL0062I:string { "The indexes of the volumes of the library are cached in '%s'" }
+		ACL0063W:string { "Cannot make the directory '%s' for the index cache (%d): the volumes are mounted without it" }
+		ACL0064I:string { "Taking the volume off cartridge %s in drive %s%s" }
+		ACL0065I:string { "Cartridge %s in drive %s has no volume any more" }
+		ACL0066E:string { "Cannot take the volume off cartridge %s in drive %s (%d)" }
+		ACL0067E:string { "Cannot parse the options of the tape backend for the drives of the library" }
 	}
 }

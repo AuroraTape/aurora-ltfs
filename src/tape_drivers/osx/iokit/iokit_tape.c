@@ -3732,9 +3732,9 @@ int iokit_parse_opts(void *device, void *opt_args)
 {
 	struct fuse_args *args = (struct fuse_args *) opt_args;
 	int ret;
+	(void) device;
 
-	CHECK_ARG_NULL(device, -LTFS_NULL_ARG);
-
+	/* The options are of the process, not of a device: device may be NULL */
 	ret = fuse_opt_parse(args, &global_data, iokit_global_opts, null_parser);
 	if (ret < 0) {
 		return ret;

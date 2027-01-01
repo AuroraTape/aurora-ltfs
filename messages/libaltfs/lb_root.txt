@@ -34,7 +34,7 @@
 //
 
 root:table {
-	// libaltfs base (ltfs, ltfs_internal, ltfs_fsops_raw)
+	// libaltfs base (ltfs, ltfs_internal, volume_access)
 	messages:table {
 		prefix:string { "ALB" }
 
@@ -329,5 +329,22 @@ root:table {
 		ALB0289I:string { "Index cache: the index is read from %s instead of the tape (Gen = %llu, VCR = %llu)" }
 		ALB0290I:string { "Index cache: %s is not used, the index is read from the tape (%s)" }
 		ALB0291W:string { "Index cache: cannot set the extended attributes of %s (%d). The file will not be used to mount the volume" }
+		ALB0292D:string { "Erasing history from (%c, %llu)" }
+		ALB0293D:string { "Rolling back %s: (%c, %llu)" }
+		ALB0294D:string { "Erase history: spacing to end of index" }
+		ALB0295E:string { "Cannot erase history: failed to space forward 1 file mark (%d)" }
+		ALB0296D:string { "Erase history: spacing back and writing a file mark" }
+		ALB0297E:string { "Cannot erase history: failed to space back 1 file mark (%d)" }
+		ALB0298E:string { "Cannot erase history: failed to write a file mark (%d)" }
+		ALB0299E:string { "Cannot roll back the data partition: failed to erase history (%d)" }
+		ALB0300E:string { "Cannot roll back the data partition: failed to write an index (%d)" }
+		ALB0301E:string { "Cannot roll back the index partition: failed to erase history (%d)" }
+		ALB0302E:string { "Cannot roll back the index partition: failed to write an index (%d)" }
+		ALB0303D:string { "Latest index generation is %d (%c, %llu)" }
+		ALB0304W:string { "Cannot rename %s to %s (%d)" }
+		ALB0305W:string { "Cannot access directory %s, disabled index capture mode (%d)" }
+		ALB0306I:string { "Index will be captured in %s" }
+		ALB0307I:string { "Index will not be captured" }
+		ALB0308W:string { "Cannot write the condition record of the cartridge to %s (%d)" }
 	}
 }

@@ -36,6 +36,9 @@
 lib_LTLIBRARIES = libaltfschanger.la
 
 libaltfschanger_la_SOURCES = changer.c
+if PLATFORM_LINUX
+libaltfschanger_la_SOURCES += tapelib.c tapelib_action.c tapelib_cond.c tapelib_fsops.c tapelib_state.c tapelib_text.c
+endif
 libaltfschanger_la_DEPENDENCIES = ../../messages/libchanger_layer_dat.la ../libltfs/libaltfs.la
 libaltfschanger_la_LIBADD = ../libltfs/libaltfs.la
 libaltfschanger_la_CPPFLAGS = @AM_CPPFLAGS@ @AM_EXTRA_CPPFLAGS@ -I ..

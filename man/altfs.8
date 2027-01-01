@@ -3,7 +3,7 @@
 .\" <http://shell.ipoline.com/~elmert/comp/docbook2X/> 
 .\" Please send any bug reports, improvements, comments, patches, 
 .\" etc. to Steve Cheng <steve@ggi-project.org>.
-.TH "ALTFS" "8" "15 October 2026" "LTFS" "LTFS Command Reference"
+.TH "ALTFS" "8" "31 December 2026" "LTFS" "LTFS Command Reference"
 
 .SH NAME
 altfs \- File system based on a linear tape drive
@@ -26,6 +26,9 @@ Show help information
 \fB-o devname=\fIname\fB\fR
 Tape device name. On Linux, \fIname\fR is like
 \&'/dev/IBMtape0', on OSX, \fIname\fR is like '0'(default: )
+
+When \fIname\fR is the medium changer of a tape library, the
+library is mounted instead of one drive. See TAPE LIBRARY OPTIONS.
 .TP
 \fB-o work_directory=\fIdir\fB\fR
 LTFS work directory (default: )
@@ -156,6 +159,41 @@ LTFS behavior is same as standard symbolic link
 \fBlive\fR
 LTFS replaces mount point path by current mount point
 .RE
+.SH "TAPE LIBRARY OPTIONS (MOUNT OPTIONS)"
+.PP
+With the medium changer of a tape library in \fB-o devname\fR, the mount point
+shows the cartridges and the drives of the library as files: \fItapes/\fR,
+\fIdrives/\fR, \fIie-slot/\fR, \fIexcluded/\fR
+and \fItape-library/status\fR\&. A read returns the state of a cartridge or
+a drive as JSON. A rename moves a cartridge into a drive or back, mounts or unmounts its
+volume, or takes a drive or a cartridge out of use. A mounted volume is the directory
+named after its barcode in the mount point. No cartridge is moved and no volume is mounted
+unless an action asks for it. The other mount options apply to every volume.
+A tape library is mounted on Linux only. A user who is not root has to add
+\fB-o allow_other\fR\&.
+.TP
+\fB-o drives=\fIserial\fB[:\fIserial\fB\&...]\fR
+The drives of the library that the mount opens at its start, by serial number. A
+drive that cannot be opened does not stop the mount. A drive that is not named
+is listed under \fIexcluded/drives/\fR and can be taken into use
+later. A request to use or not to use a drive is kept and stands over this option
+at the next mount.
+.TP
+\fB-o changer_backend=\fIname\fB\fR
+The medium changer plugin (default: the default changer plugin of the
+configuration file)
+.TP
+\fB-o tapelib_data_dir=\fIdir\fB\fR
+Where the mount keeps what it knows of the library, under
+\fIdir\fR/[serial of the library]: the state of each
+cartridge with its read errors, the last error of each drive, and the drives and
+cartridges that a request took out of use (default: /var/lib/altfs/tapelib)
+
+The copies of the indexes of the volumes (see \fB-o index_cache_dir\fR)
+are kept next to it, in \fIdir\fR/[serial of the
+library]/cache, unless \fB-o index_cache_dir\fR names another directory
+or \fB-o capture_index\fR is given. The mount of a tape library keeps
+these copies without being asked.
 .SH "FUSE OPTIONS (MOUNT OPTIONS)"
 .TP
 \fB-o umask=\fIM\fB\fR
@@ -183,7 +221,7 @@ Do not update index if only access times have changed (default)
 tape backend to use (default: )
 .TP
 \fB-o iosched_backend=\fIname\fB\fR
-I/O scheduler implementation to use (default: , use "none" to disable)
+I/O scheduler implementation to use (default: unified). A mount needs one: it cannot be disabled.
 .TP
 \fB-o kmi_backend=\fIname\fB\fR
 Key manager interface implementation to use (default: none, use "none" to disable)

@@ -6,9 +6,14 @@
 #   MOUNTPOINT=  where the volume is mounted
 #   OPTIONS=     further altfs options (-o wait_medium, -o gid=, -o umask=)
 #   DEVICE=      optional, the device to open; defaults to the serial
+#
+# The serial of the medium changer of a tape library makes the instance
+# the mount of that library ("altfsctl add-library"): altfs tells a
+# changer from a drive by itself. OPTIONS= then names the drives the
+# mount uses (-o drives=), and KIND=library is a note for altfsctl.
 # See altfsctl(8).
 [Unit]
-Description=Aurora LTFS mount of drive %i
+Description=Aurora LTFS mount of drive or tape library %i
 Documentation=man:altfsctl(8) man:altfs(8)
 # Units are stopped in the reverse of their start order: being started
 # after altfs.service means this instance unmounts on its own before the

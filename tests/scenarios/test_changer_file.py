@@ -9,6 +9,7 @@ changer rewrites is followed by the tape file backend without any
 change on its side.
 """
 
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -254,6 +255,14 @@ def test_usage_and_version():
     proc = subprocess.run([ALTFSCHANGER, "-e", "file", "bogus"], capture_output=True,
                           text=True, timeout=10)
     assert proc.returncode == 16
+
+
+@pytest.mark.skipif(platform.system() != "Linux", reason="the sg plugin exists on Linux only")
+def test_sg_plugin_lists_nothing_without_hardware():
+    proc = subprocess.run([ALTFSCHANGER, "-e", "sg", "list"], capture_output=True,
+                          text=True, timeout=60)
+    # Either no changer at all, or a real one: both are a clean exit
+    assert proc.returncode == 0
 
 
 # ---------- lasting element faults (the faults file) ----------
