@@ -213,7 +213,7 @@ struct drive {
 		unsigned int n_points;
 		struct ltfs_timespec finished;
 	} checked;
-	char *points;   /* the text of rollback-points: what the last list found */
+	struct tapelib_rollback_points points;   /* what the last list found; tape is "" before the first one */
 
 	/* A request (a rename) said whether the drive is used. It is kept, and stands over
 	 * -o drives in every later life of the mount. */

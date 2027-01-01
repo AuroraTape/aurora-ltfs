@@ -126,7 +126,7 @@ bool tl_drive_snapshot(struct tapelib *tl, const char *serial, struct drive *out
 	out->next = NULL;
 	out->devname = NULL;
 	out->vol = NULL;
-	out->points = NULL;
+	memset(&out->points, 0, sizeof(out->points));
 	return d != NULL;
 }
 
@@ -440,7 +440,7 @@ static void close_drives(struct tapelib *tl)
 		if (d->mount && tl->host.forget)
 			tl->host.forget(d->mount, tl->host.priv);
 		free(d->devname);
-		free(d->points);
+		tapelib_rollback_points_free(&d->points);
 		free(d);
 	}
 	while (tl->tapes_out) {

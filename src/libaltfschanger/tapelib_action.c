@@ -792,7 +792,7 @@ out:
 static int volume_check(struct tapelib *tl, struct drive *d)
 {
 	bool rollback = d->action == TAPELIB_ACTION_ROLLBACK, list = d->action == TAPELIB_ACTION_LIST;
-	struct text points;
+	struct tapelib_rollback_points points;
 	struct ltfs_index_info *point;
 	unsigned int n_points = 0;
 	struct ltfs_check_opts opts;
@@ -851,36 +851,31 @@ out:
 	for (point = result.points; point; point = point->next)
 		n_points++;
 	if (list) {
-		/* The text of rollback-points: what was asked and how it ended, then an index a line */
-		tl_json_open(&points, NULL);
-		tl_json_int(&points, "schema", TEXT_SCHEMA);
-		tl_json_str(&points, "tape", d->action_tape);
-		tl_json_str(&points, "drive", d->serial);
-		tl_json_int(&points, "result", ret < 0 ? -ret : 0);
-		tl_json_int(&points, "points", n_points);
-		tl_json_close(&points);
-		tl_text_add(&points, "\n");
-		for (point = result.points; point; point = point->next) {
-			char partition[2] = { point->selfptr.partition, '\0' };
+		/* The list is kept for tapelib_drive_rollback_points() and for the text of
+		 * rollback-points, whether it ended or not */
+		struct tapelib_rollback_point *p;
 
-			tl_json_open(&points, NULL);
-			if (point->generation == (unsigned int) -1)
-				tl_json_null(&points, "generation");
-			else
-				tl_json_int(&points, "generation", point->generation);
-			tl_json_time(&points, "time", &point->mod_time);
-			tl_json_str(&points, "partition", partition);
-			tl_json_int(&points, "block", point->selfptr.block);
-			tl_json_str(&points, "commit_message", point->commit_message);
-			tl_json_close(&points);
-			tl_text_add(&points, "\n");
-		}
-		if (points.failed) {
-			free(points.buf);
-			points.buf = NULL;
-			if (ret == 0)
+		strcpy(points.tape, d->action_tape);
+		strcpy(points.drive, d->serial);
+		if (n_points) {
+			points.points = calloc(n_points, sizeof(*points.points));
+			if (! points.points && ret == 0)
 				ret = -LTFS_NO_MEMORY;
 		}
+		for (point = result.points, p = points.points; p && point; point = point->next, p++) {
+			p->supported = point->generation != (unsigned int) -1;
+			p->generation = p->supported ? point->generation : 0;
+			p->time = point->mod_time;
+			p->partition = point->selfptr.partition;
+			p->block = point->selfptr.block;
+			if (point->commit_message) {
+				p->commit_message = strdup(point->commit_message);
+				if (! p->commit_message && ret == 0)
+					ret = -LTFS_NO_MEMORY;
+			}
+			points.n_points++;
+		}
+		points.result = ret < 0 ? -ret : 0;
 	}
 
 	if (ret < 0)
@@ -904,11 +899,12 @@ out:
 	d->checked.result.point = NULL;
 	d->checked.result.points = NULL;
 	d->checked.n_points = n_points;
-	if (list) {
-		free(d->points);
-		d->points = points.buf;
-	}
 	get_current_timespec(&d->checked.finished);
+	if (list) {
+		tapelib_rollback_points_free(&d->points);
+		points.finished = d->checked.finished;
+		d->points = points;
+	}
 	pthread_mutex_unlock(&tl->lock);
 
 	ltfs_check_result_free(&result);

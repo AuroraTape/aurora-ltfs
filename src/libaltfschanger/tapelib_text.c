@@ -480,6 +480,37 @@ static void text_tape(struct tapelib *tl, struct text *t, const char *name, cons
 	tl_text_add(t, "\n");
 }
 
+/* The text of rollback-points: what was asked and how it ended, then an index a line */
+static void text_points(struct text *t, const struct tapelib_rollback_points *points)
+{
+	size_t i;
+
+	tl_json_open(t, NULL);
+	tl_json_int(t, "schema", TEXT_SCHEMA);
+	tl_json_str(t, "tape", points->tape);
+	tl_json_str(t, "drive", points->drive);
+	tl_json_int(t, "result", points->result);
+	tl_json_int(t, "points", points->n_points);
+	tl_json_close(t);
+	tl_text_add(t, "\n");
+	for (i = 0; i < points->n_points; i++) {
+		const struct tapelib_rollback_point *p = &points->points[i];
+		char partition[2] = { p->partition, '\0' };
+
+		tl_json_open(t, NULL);
+		if (p->supported)
+			tl_json_int(t, "generation", p->generation);
+		else
+			tl_json_null(t, "generation");
+		tl_json_time(t, "time", &p->time);
+		tl_json_str(t, "partition", partition);
+		tl_json_int(t, "block", p->block);
+		tl_json_str(t, "commit_message", p->commit_message);
+		tl_json_close(t);
+		tl_text_add(t, "\n");
+	}
+}
+
 /*
  * Make the text of a file from one snapshot of the tables.
  * @return 0, -LTFS_NO_DENTRY when the object is gone, or another negative LTFS error code
@@ -532,8 +563,8 @@ static int make_text_once(struct tapelib *tl, const struct where *w, struct text
 			/* Empty until a list has run on the drive */
 			pthread_mutex_lock(&tl->lock);
 			d = tl_drive_record(tl, w->drive, false);
-			if (d && d->points)
-				tl_text_add(t, "%s", d->points);
+			if (d && d->points.tape[0])
+				text_points(t, &d->points);
 			found = d != NULL;
 			pthread_mutex_unlock(&tl->lock);
 			break;

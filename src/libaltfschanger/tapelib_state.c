@@ -498,3 +498,51 @@ int tapelib_tape_get(struct tapelib *tl, const char *barcode, struct tapelib_tap
 
 	return barcode && barcode[0] ? tl_state_read(tl, fill_tape, &get) : -LTFS_BARCODE_NOT_FOUND;
 }
+
+void tapelib_rollback_points_free(struct tapelib_rollback_points *points)
+{
+	size_t i;
+
+	if (! points)
+		return;
+	for (i = 0; i < points->n_points; i++)
+		free(points->points[i].commit_message);
+	free(points->points);
+	memset(points, 0, sizeof(*points));
+}
+
+int tapelib_drive_rollback_points(struct tapelib *tl, const char *serial, struct tapelib_rollback_points *points)
+{
+	struct drive *d;
+	size_t i;
+	int ret = 0;
+
+	memset(points, 0, sizeof(*points));
+	pthread_mutex_lock(&tl->lock);
+	d = serial && serial[0] ? tl_drive_record(tl, serial, false) : NULL;
+	if (! d) {
+		ret = -LTFS_DRIVE_NOT_IN_LIBRARY;
+	} else {
+		*points = d->points;
+		points->points = NULL;
+		points->n_points = 0;
+		if (d->points.n_points) {
+			points->points = calloc(d->points.n_points, sizeof(*points->points));
+			if (! points->points)
+				ret = -LTFS_NO_MEMORY;
+		}
+		for (i = 0; ret == 0 && i < d->points.n_points; i++) {
+			points->points[i] = d->points.points[i];
+			points->n_points++;
+			if (d->points.points[i].commit_message) {
+				points->points[i].commit_message = strdup(d->points.points[i].commit_message);
+				if (! points->points[i].commit_message)
+					ret = -LTFS_NO_MEMORY;
+			}
+		}
+	}
+	pthread_mutex_unlock(&tl->lock);
+	if (ret < 0)
+		tapelib_rollback_points_free(points);
+	return ret;
+}
