@@ -157,6 +157,32 @@ static void tape_judge(struct tapelib *tl, struct tape_rec *r)
 		ltfsmsg(ACL0040W, r->barcode, known ? "drive" : "barcode");
 	r->unsupported = drives && ! able;
 	r->by_drive = known;
+	/* Left out again, or known now: the word of the user about the barcode has done its work */
+	if (r->unsupported || known)
+		r->guess_off = false;
+}
+
+/*
+ * Can this drive use the cartridge? Until a drive has loaded the cartridge, the answer is
+ * a guess from the end of its barcode; after that, it is by the cartridge type and the
+ * density that the drive told. The backend answers from its table of drives and
+ * cartridges: no command is sent. Call with the lock held.
+ * @return false only when the drive is known not to take the cartridge
+ */
+bool tl_tape_fits_drive(struct tapelib *tl, const struct drive *d, const char *barcode)
+{
+	struct tape_rec *r;
+
+	if (! d || ! d->vol || ! d->vol->device || ! barcode || ! barcode[0])
+		return true;
+	r = tl_tape_record(tl, barcode);
+	/* Taken back into use by the user, who says that the barcode is wrong: the load
+	 * finds out */
+	if (! r || (! r->cart_type && r->guess_off))
+		return true;
+	return (r->cart_type
+			? tape_is_mountable(d->vol->device, NULL, r->cart_type, r->density)
+			: tape_is_mountable(d->vol->device, r->barcode, 0, 0)) != MEDIUM_CANNOT_ACCESS;
 }
 
 /* The record of a cartridge, made and judged when it is seen first. Call with the lock held. */
@@ -352,6 +378,10 @@ int tl_tape_use(struct tapelib *tl, const char *barcode)
 		r->unsupported = false;
 		ret = 0;
 	}
+	/* Until a drive has told the kind, the guess from the barcode stops no move into a
+	 * drive either */
+	if (r && ret == 0 && ! r->cart_type)
+		r->guess_off = true;
 	pthread_mutex_unlock(&tl->lock);
 	if (taken_back) {
 		ltfsmsg(ACL0044I, barcode, "back in use");

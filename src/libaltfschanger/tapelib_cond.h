@@ -52,6 +52,7 @@ bool tl_drive_condition_path(struct tapelib *tl, const char *serial, char *path,
 void tl_drive_record_read(struct tapelib *tl, const char *serial);
 void tl_drives_records_read(struct tapelib *tl);
 struct tape_rec *tl_tape_record(struct tapelib *tl, const char *barcode);
+bool tl_tape_fits_drive(struct tapelib *tl, const struct drive *d, const char *barcode);
 void tl_tape_judge_all(struct tapelib *tl);
 bool tl_tape_judge_again(struct tapelib *tl, const char *barcode, struct ltfs_volume *vol);
 bool tl_tape_is_unsupported(struct tapelib *tl, const char *barcode, bool *by_drive);

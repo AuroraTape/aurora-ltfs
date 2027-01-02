@@ -212,6 +212,7 @@ The `mv` itself fails when the request cannot be accepted:
 | `EBUSY` | An action is running on the drive or the cartridge, or the drive is in the wrong state for it |
 | `EIO` | The drive has an error of its own |
 | `EROFS` | A format, an unformat, a check or a rollback of a cartridge that the drive reads and does not write, such as an LTO-5 cartridge in an LTO-7 drive. Move it to a drive that writes it |
+| `EMEDIUMTYPE` | A move, a mount or an exchange that would bring a cartridge into a drive that cannot use it, such as an LTO-6 cartridge into an LTO-8 drive. Until a drive has loaded the cartridge, its kind is read from the end of the barcode. When the barcode is wrong, take the cartridge out of use and back into use: the next move is not stopped, and the load tells what the cartridge is |
 | `EAGAIN` | The changer cannot move cartridges now: the library is `NOT_READY` or `STALE` |
 | `EACCES` | Not root and not the user of the mount |
 | `EPERM` | The rename is not an action |

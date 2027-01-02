@@ -395,6 +395,12 @@ static struct error_map fuse_error_list[] = {
 	{ LTFS_TAPELIB_NO_OP,            "AEI6041E", ENOSYS},
 	{ LTFS_CHANGER_NO_ANSWER,        "AEI6042E", EIO},
 	{ LTFS_TAPELIB_WRITE_ONLY,       "AEI6043E", EACCES},
+	/* Not EINVAL: mv(1) reports that one as a move into a subdirectory of itself */
+#ifdef EMEDIUMTYPE
+	{ LTFS_DRIVE_CANNOT_USE_TAPE,    "AEI6044E", EMEDIUMTYPE},
+#else
+	{ LTFS_DRIVE_CANNOT_USE_TAPE,    "AEI6044E", EOPNOTSUPP},
+#endif /* EMEDIUMTYPE */
 	{ EDEV_NO_SENSE,                 "AED0000E", EIO},
 	{ EDEV_OVERRUN,                  "AED0002E", EIO},
 	{ EDEV_UNDERRUN,                 "AED0003E", ENODATA},

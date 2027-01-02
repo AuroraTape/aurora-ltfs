@@ -352,5 +352,6 @@ root:table {
 		AEI6041E:string { "The tree of the tape library has no such operation" }
 		AEI6042E:string { "The medium changer did not tell what it holds" }
 		AEI6043E:string { "The file takes requests and gives nothing to read" }
+		AEI6044E:string { "The drive cannot use this kind of cartridge" }
 	}
 }

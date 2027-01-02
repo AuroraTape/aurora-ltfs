@@ -245,6 +245,7 @@ struct tape_rec {
 	char barcode[CHANGER_VOLTAG_MAX + 1];
 	bool unsupported;   /* no drive that this mount uses can handle a cartridge of its kind */
 	bool by_drive;      /* judged from what a drive said of it, not from its barcode */
+	bool guess_off;     /* the user took it back into use: its barcode is not asked about its kind */
 	unsigned char cart_type, density;   /* what a drive of this mount said, 0 until one did */
 };
 
