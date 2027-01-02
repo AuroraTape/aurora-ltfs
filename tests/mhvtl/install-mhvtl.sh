@@ -53,6 +53,21 @@ make -C "$SRC/kernel" -j"$(nproc)" >"$SRC/build-kernel.log" 2>&1 || { tail -20 "
 make -C "$SRC" install >"$SRC/install-user.log" 2>&1 || { tail -20 "$SRC/install-user.log"; exit 1; }
 make -C "$SRC/kernel" install >"$SRC/install-kernel.log" 2>&1 || { tail -20 "$SRC/install-kernel.log"; exit 1; }
 
+# The configuration that mhVTL installs has two libraries. The check uses the
+# first one, so the second one and its drives are taken out: fewer devices to
+# start and to wait for. A record of the file ends at a blank line.
+CONF=/etc/mhvtl/device.conf
+FIRST="$(awk '/^Library:/{print $2; exit}' "$CONF")"
+[ -n "$FIRST" ] || { echo "mhVTL: no library in $CONF" >&2; exit 1; }
+awk -v RS= -v ORS='\n\n' -v id="$FIRST" '
+	/^Library:/ { if ($2 == id) print; next }
+	/^Drive:/   { if ($0 ~ "\n Library ID: " id " ") print; next }
+	{ print }' "$CONF" >"$CONF.new"
+mv "$CONF.new" "$CONF"
+for f in /etc/mhvtl/library_contents.*; do
+	[ "$f" = "/etc/mhvtl/library_contents.$FIRST" ] || rm -f "$f"
+done
+
 echo "== start"
 systemctl daemon-reload
 systemctl start mhvtl.target
@@ -60,7 +75,6 @@ systemctl start mhvtl.target
 # its serial number: the daemons take a moment after the unit has started.
 # mhVTL adds its devices one by one, so a list without a gap is not the whole
 # list yet. The configuration says how many devices there will be.
-CONF=/etc/mhvtl/device.conf
 ready() {
 	local want nodes node
 	want="$(grep -c '^\(Library\|Drive\):' "$CONF")"

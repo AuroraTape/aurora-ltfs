@@ -56,7 +56,9 @@ you keep.
 
 The names in the command are those of the configuration that mhVTL installs:
 a library `XYZZY_A` (STK L700) with four drives, and `E01001L8` and
-`E01002L8` among its cartridges.
+`E01002L8` among its cartridges. That configuration has a second library
+(STK L80), which the check does not use; `install-mhvtl.sh` takes it and its
+drives out before it starts mhVTL.
 
 ## The fork of mhVTL
 
