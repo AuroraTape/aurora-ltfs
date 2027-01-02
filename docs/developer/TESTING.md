@@ -296,16 +296,21 @@ or the newer helpers (`crash_altfs_daemon`, `common.recovery`,
 | FS API + scenarios (`scenario.yml`) | Ubuntu 24.04 | `tests/fsapi` and `tests/scenarios` in full, `--enable-warning-as-error`; then builds the cross-platform images and checks them with `tests/xplat` |
 | Volume checks (`scenario.yml`) | macOS 15, FreeBSD 14.3 | `tests/xplat` on the Linux images; FreeBSD also writes its own and Linux reads them back. Tier 2, non-blocking |
 | Library check on mhVTL (`scenario.yml`) | Ubuntu 24.04 | `tests/realdrive/library-check.sh` on mhVTL, a virtual tape library whose kernel module the job builds and loads: the `sg` changer plugin and the `sg` tape backend. Tier 2, non-blocking |
-| Coverage (`scenario.yml`) | Ubuntu 24.04 | The two suites again on a `--coverage` build (`-O0 -g -fprofile-update=atomic`), `lcov`, upload to Codecov |
+| Coverage (`scenario.yml`) | Ubuntu 24.04 | The two suites again on a `--coverage` build (`-O0 -g -fprofile-update=atomic`), then the library check on mhVTL, `lcov`, upload to Codecov |
 | Build (`build.yml`) | Ubuntu 24.04, Rocky Linux 9, Debian 13, Ubuntu 26.04, Rocky Linux 10 | Build only |
 | Build (`build.yml`) | macOS 15 | Build, then `tests/scenarios -m "not mount"`; the hosted runners cannot mount. Non-blocking |
 | Build (`build.yml`) | FreeBSD 14.3, NetBSD 10.1 VMs | Build, `tests/scenarios -m "not mount"`; FreeBSD also runs the mounted tests, exploratory and non-blocking |
 
 Coverage: Codecov's project status fails only when the overall figure drops
 by more than 5 %; the patch status is informational, because CI reaches
-libaltfs through the `file` backend only, and `codecov.yml` leaves the
-hardware backends out of the denominator. A change in a real-drive code path
+the tape through the `file` backend and the IBM LTO drives of mhVTL only.
+The library check on mhVTL brings the sg tape driver and the sg changer
+driver into the figures; `codecov.yml` leaves the backends of the other
+operating systems and the files of the HPE and Quantum drives out of the
+denominator. A change in a code path that only a real drive reaches
 therefore shows as uncovered and is checked with `tests/realdrive` instead.
+When mhVTL does not come up in the coverage job, the job skips the upload to
+Codecov, so that a report without the sg drivers does not show as a drop.
 
 The macOS job cannot mount, so a test that must run there is one that does
 not mount: `mkaltfs`, `altfsck`, `altfsindextool` on the `file` backend, the

@@ -11,10 +11,11 @@ coverage:
         threshold: 5%
     # Patch status: report only, never fail.
     #
-    # CI can only exercise libltfs through the `file` debug backend,
-    # so changes that add real-drive code paths (vendor-specific
-    # branches in tape.c / ltfs.c etc.) are structurally unreachable
-    # from the test harness. Gating on diff coverage turned such PRs
+    # CI exercises libltfs through the `file` debug backend and through
+    # mhVTL, a virtual tape library that shows IBM LTO drives. Changes
+    # that add other real-drive code paths (vendor-specific branches in
+    # tape.c / ltfs.c etc.) are structurally unreachable from the test
+    # harness. Gating on diff coverage turned such PRs
     # red (#49, #50) even though nothing testable was left uncovered.
     patch:
       default:
@@ -22,37 +23,32 @@ coverage:
 
 # Paths excluded from the coverage denominator.
 #
-# The integration test harness only exercises libltfs through the
-# `file` debug backend on a Linux runner. Sources that require
-# other operating systems or real SCSI hardware are unreachable
-# from CI and would distort the percentage if counted.
+# The integration test harness exercises libltfs on a Linux runner,
+# through the `file` debug backend and, for the sg tape driver and the
+# sg changer driver, through mhVTL, a virtual tape library with IBM LTO
+# drives. Sources that require other operating systems or hardware that
+# mhVTL does not show are unreachable from CI and would distort the
+# percentage if counted.
 ignore:
   # Other-OS tape backends.
   - "src/tape_drivers/osx"
   - "src/tape_drivers/freebsd"
   - "src/tape_drivers/netbsd"
 
-  # Linux SCSI generic driver — needs a real tape drive.
-  # NOTE: a bare directory path ignores the folder and all its
-  # contents. The previous "**/*" suffix required an extra
-  # directory level below sg/, so files directly inside it
-  # (sg_tape.c etc.) were not excluded.
-  - "src/tape_drivers/linux/sg"
-
   # ITDT image backend — not exercised by the CI test harness.
   - "src/tape_drivers/generic/itdtimg"
 
-  # Real-drive vendor support files at the top level. The file
-  # backend at src/tape_drivers/generic/file/ does not link
-  # against these; they only ship with the SCSI/IOKit/CAM paths
-  # above.
+  # Support files of the tape drivers that the drives of mhVTL do not
+  # reach: the files of the HPE and Quantum drives, and the CRC of
+  # logical block protection, which the tests do not turn on. The
+  # files of the IBM drives and the ones every drive uses (ibm_tape.c,
+  # vendor_compat.c, open_factor.c) are counted.
+  # NOTE: a bare directory path ignores the folder and all its
+  # contents; a "**/*" suffix would need one more directory level.
   - "src/tape_drivers/crc32c_crc.c"
   - "src/tape_drivers/reed_solomon_crc.c"
   - "src/tape_drivers/hp_tape.c"
-  - "src/tape_drivers/ibm_tape.c"
   - "src/tape_drivers/quantum_tape.c"
-  - "src/tape_drivers/vendor_compat.c"
-  - "src/tape_drivers/open_factor.c"
 
   # AGENTS.md flags fcfs as a sample I/O scheduler that is "not
   # used at all" — the unified scheduler is mandatory.
