@@ -57,17 +57,22 @@ echo "== start"
 systemctl daemon-reload
 systemctl start mhvtl.target
 # The devices are there when each has its sg node and answers an INQUIRY of
-# its serial number: the daemons take a moment after the unit has started
+# its serial number: the daemons take a moment after the unit has started.
+# mhVTL adds its devices one by one, so a list without a gap is not the whole
+# list yet. The configuration says how many devices there will be.
+CONF=/etc/mhvtl/device.conf
 ready() {
-	local nodes node
+	local want nodes node
+	want="$(grep -c '^\(Library\|Drive\):' "$CONF")"
+	[ "$want" -ge 2 ] || return 1
 	nodes="$(lsscsi -g | awk '/ mediumx | tape /{print $NF}')"
-	[ "$(echo "$nodes" | grep -c '^/dev/sg')" -ge 2 ] || return 1
+	[ "$(echo "$nodes" | grep -c '^/dev/sg')" -eq "$want" ] || return 1
 	for node in $nodes; do
 		[ -c "$node" ] || return 1
 		sg_inq --page=0x80 "$node" >/dev/null 2>&1 || return 1
 	done
 }
-for _ in $(seq 1 60); do
+for _ in $(seq 1 120); do
 	udevadm settle 2>/dev/null || true
 	ready && break
 	sleep 1
