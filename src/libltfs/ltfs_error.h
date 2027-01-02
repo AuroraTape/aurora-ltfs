@@ -381,6 +381,7 @@
 #define LTFS_TAPELIB_NO_OP        6041  /* The tree of the tape library has no such operation */
 #define LTFS_CHANGER_NO_ANSWER    6042  /* The medium changer did not tell what it holds */
 #define LTFS_TAPELIB_WRITE_ONLY   6043  /* The file takes requests and gives nothing to read */
+#define LTFS_DRIVE_CANNOT_USE_TAPE 6044 /* The drive cannot use this kind of cartridge */
 
 #define LTFS_ERR_MAX              19999
 

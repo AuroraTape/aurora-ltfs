@@ -2183,6 +2183,60 @@ def test_cartridges_are_judged_again_when_the_drives_change(library):
     assert sorted(os.listdir(excluded)) == ["list"]
 
 
+def test_cartridge_goes_only_into_a_drive_that_can_use_it(library):
+    # Both kinds are in use, so neither cartridge is excluded: the question is the drive
+    m = library(drives="DRV001:DRV002", library_drives=("DRV001.ULTRIUM-TD5", "DRV002.ULTRIUM-HH8"),
+                cartridges={S0: "AAA001L5", S1: "AAA008L8", S2: "AAA009L8"})
+    tapes, five, eight = m.mnt / "tapes", m.mnt / "drives" / "DRV001", m.mnt / "drives" / "DRV002"
+    excluded = m.mnt / "excluded" / "tapes"
+    assert sorted(os.listdir(excluded)) == ["list"]
+
+    # A library moves a cartridge into any drive: the mount refuses before the move
+    for source, target in ((tapes / "AAA008L8", five / "AAA008L8"), (tapes / "AAA008L8", five / "mount"),
+                           (tapes / "AAA001L5", eight / "AAA001L5"), (tapes / "AAA001L5", eight / "mount")):
+        with pytest.raises(OSError) as e:
+            os.rename(source, target)
+        assert e.value.errno == errno.EMEDIUMTYPE, (source, target)
+    assert read(tapes / "AAA008L8")[0]["where"] == "storage" and read(tapes / "AAA008L8")[0]["last_action"] is None
+
+    os.rename(tapes / "AAA001L5", five / "AAA001L5")
+    assert _done(tapes / "AAA001L5", "move")["last_result"] == 0
+    # ... and an exchange brings in a cartridge that the drive can use, too
+    with pytest.raises(OSError) as e:
+        os.rename(five / "AAA001L5", five / "AAA009L8")
+    assert e.value.errno == errno.EMEDIUMTYPE
+
+    # The emulated cartridges are L5 inside, whatever their barcode says. The user says
+    # that the barcode of AAA008L8 is wrong, by taking it out of use and back: the guess
+    # stops the move no more, and the load tells what the cartridge is
+    os.rename(five / "AAA001L5", tapes / "AAA001L5")
+    _done(tapes / "AAA001L5", "return")
+    os.rename(tapes / "AAA008L8", excluded / "AAA008L8")
+    os.rename(excluded / "AAA008L8", tapes / "AAA008L8")
+    os.rename(tapes / "AAA008L8", five / "AAA008L8")
+    tape = _done(tapes / "AAA008L8", "move")
+    assert (tape["last_result"], tape["format_id"], tape["format_id_source"]) == (0, "L5", "drive")
+    os.rename(five / "AAA008L8", tapes / "AAA008L8")
+    _done(tapes / "AAA008L8", "return")
+    # From then on the drive has the word: the drive of generation 8 does not take it
+    with pytest.raises(OSError) as e:
+        os.rename(tapes / "AAA008L8", eight / "AAA008L8")
+    assert e.value.errno == errno.EMEDIUMTYPE
+
+
+def test_check_after_a_format_in_the_same_mount_says_that_it_wrote_nothing(library):
+    m = library(opts=VOLUMES, cartridges={S0: "AAA001L5"})
+    tapes, drive = m.mnt / "tapes", m.mnt / "drives" / "DRV001"
+    os.rename(tapes / "AAA001L5", drive / "AAA001L5")
+    assert _done(tapes / "AAA001L5", "move")["last_result"] == 0
+    # The format writes through the drive, which stays open for the check after it
+    (drive / "format").write_text('{"tape":"AAA001L5"}\n')
+    assert _done(tapes / "AAA001L5", "format")["last_result"] == 0
+    (drive / "check").write_text('{"tape":"AAA001L5"}\n')
+    tape = _done(tapes / "AAA001L5", "check")
+    assert (tape["last_result"], tape["check"]["verdict"]) == (0, "consistent")
+
+
 def test_drive_loads_the_cartridge_after_the_move_and_says_what_it_is(library, tmp_path):
     cache = tmp_path / "tapelib" / "FLIB0001" / "state"
     m = library(opts=VOLUMES, cartridges={S0: "AAA001L5", S1: "AAA002L5"})

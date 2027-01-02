@@ -278,6 +278,18 @@ bool tape_medium_modified(struct device_data *dev)
 }
 
 /**
+ * Forget what was written so far: what is written from now on is what
+ * tape_medium_modified() tells. For an operation on a device that stays open
+ * over several operations, as the drives of a tape library mount do.
+ * @param dev the device
+ */
+void tape_reset_medium_modified(struct device_data *dev)
+{
+	if (dev)
+		dev->medium_modified = false;
+}
+
+/**
  * Record a change of the medium made outside the write functions of this file.
  * @param dev the device
  */

@@ -247,6 +247,9 @@ int ltfs_check_volume(const struct ltfs_check_opts *opts, struct ltfs_check_resu
 	CHECK_ARG_NULL(result, -LTFS_NULL_ARG);
 	CHECK_ARG_NULL(vol, -LTFS_NULL_ARG);
 	_result_init(result);
+	/* The verdict tells what this check wrote. The device may have been open, and
+	 * written through, before: a drive of a tape library mount stays open. */
+	tape_reset_medium_modified(vol->device);
 
 	/* Load tape and read labels */
 	ret = _read_labels(opts, result, vol);

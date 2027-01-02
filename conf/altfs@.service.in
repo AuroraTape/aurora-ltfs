@@ -43,7 +43,13 @@ StateDirectory=altfs/%i
 ExecStart=@bindir@/altfs -f -o devname=${DEVICE} -o allow_other -o work_directory=/var/lib/altfs/%i -o verbose=200 $OPTIONS ${MOUNTPOINT}
 # altfs writes the index and unmounts on SIGTERM (also while it waits for
 # a cartridge); give it the time the shutdown helper of altfs.service gets.
-KillMode=mixed
+# control-group and not mixed: a tape library mount has one process for each
+# mounted volume. When its main process dies alone, those processes see it,
+# write their index and end. With mixed, systemd sends them SIGKILL the
+# moment the main process is gone, and what was written after the last
+# index needs a recovery. With control-group they get SIGTERM, which asks
+# for the same unmount, and SIGKILL only after TimeoutStopSec.
+KillMode=control-group
 TimeoutStopSec=660
 
 [Install]

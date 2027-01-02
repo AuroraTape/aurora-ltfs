@@ -228,7 +228,7 @@ def test_unit_template_matches_altfsctl():
     assert f"EnvironmentFile={confdir}/altfs/%i.conf" in text
     for needle in ("Environment=DEVICE=%i", "-o devname=${DEVICE}", "$OPTIONS ${MOUNTPOINT}",
                    "User=altfs", "AmbientCapabilities=CAP_SYS_RAWIO", "After=",
-                   "altfs.service", "Type=exec", "KillMode=mixed"):
+                   "altfs.service", "Type=exec", "KillMode=control-group"):
         assert needle in text
     assert "NoNewPrivileges" not in text.replace("No NoNewPrivileges=", "")
 

@@ -1070,6 +1070,10 @@ static int action_check(struct tapelib *tl, const struct drive *d, enum tapelib_
 		return -LTFS_VOLUME_NOT_MOUNTED;
 	if (action == TAPELIB_ACTION_MOVE && d->volume != TAPELIB_VOL_NONE)
 		return -LTFS_DRIVE_HAS_VOLUME;
+	/* A cartridge goes into a drive that can use it only. A library moves it into any
+	 * drive, and the failure would come from the load. */
+	if ((action == TAPELIB_ACTION_MOUNT || action == TAPELIB_ACTION_MOVE) && ! tl_tape_fits_drive(tl, d, tape))
+		return -LTFS_DRIVE_CANNOT_USE_TAPE;
 	/* A cartridge comes into the drive, as with a move; the one in it may be mounted */
 	if (action == TAPELIB_ACTION_EXCHANGE && d->dev_error)
 		return -LTFS_DRIVE_HAS_ERROR;
@@ -1366,6 +1370,9 @@ static int exchange(struct tapelib *tl, const char *old, const char *next, const
 	for (other = tl->drives; other && ret == 0; other = other->next)
 		if (tl_drive_action_has(other, next))
 			ret = -LTFS_TAPE_ACTION_RUNNING;
+	/* The cartridge that comes in is one that the drive can use, as with a move */
+	if (ret == 0 && ! tl_tape_fits_drive(tl, d, next))
+		ret = -LTFS_DRIVE_CANNOT_USE_TAPE;
 	if (ret == 0)
 		snprintf(d->action_other, sizeof(d->action_other), "%s", next);
 	pthread_mutex_unlock(&tl->lock);

@@ -146,6 +146,7 @@ int tape_device_open(struct device_data *dev, const char *devname, struct tape_o
 int tape_device_reopen(struct device_data *device, const char *devname);
 bool tape_medium_modified(struct device_data *dev);
 void tape_set_medium_modified(struct device_data *dev);
+void tape_reset_medium_modified(struct device_data *dev);
 
 void _tape_device_close(struct device_data *device, void * const kmi_handle,
 						bool skip_aom_setting, bool force_release);
